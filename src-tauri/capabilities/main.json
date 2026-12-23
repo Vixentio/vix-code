@@ -1,0 +1,12 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "main",
+  "description": "The main window: hearing the core's events, and dragging the window by its top bar (a double-click there zooms it, as every macOS window does). App commands are Vix Code's own (src/commands.rs) and need no core permission. Nothing else: no menu, tray, image, path, app, emit or webview control, and no shell, file system or HTTP plugin.",
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-listen",
+    "core:event:allow-unlisten",
+    "core:window:allow-start-dragging",
+    "core:window:allow-internal-toggle-maximize"
+  ]
+}

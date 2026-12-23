@@ -1,0 +1,39 @@
+/* A pull request's page (PullRequestPage.tsx, MergeRequestPage.tsx). */
+
+/* A person's initials, until their picture covers them: six quiet hues, so people are told apart at a glance and none is as strong as a state's red,
+   amber or green. The words on them are at least 6.5:1 in every theme (app/tests/pullFaces.test.ts). */
+.pull-face { background: oklch(0.91 0.045 var(--hue)); color: oklch(0.36 0.075 var(--hue)); }
+[data-theme="dark"] .pull-face { background: oklch(0.36 0.055 var(--hue)); color: oklch(0.93 0.035 var(--hue)); }
+.pull-face[data-hue="0"] { --hue: 255; }
+.pull-face[data-hue="1"] { --hue: 305; }
+.pull-face[data-hue="2"] { --hue: 350; }
+.pull-face[data-hue="3"] { --hue: 60; }
+.pull-face[data-hue="4"] { --hue: 175; }
+.pull-face[data-hue="5"] { --hue: 215; }
+
+/* A description: read, not skimmed. A document's sizes, where a chat's Markdown (markdown.css) keeps its own. */
+.md.md-read { font-size: 15px; line-height: 25px; }
+/* The base's own paragraph height (packages/ui base.css) doesn't follow its container. */
+.md.md-read :is(p, li) { line-height: 25px; }
+.md.md-read > * + * { margin-top: 14px; }
+.md.md-read :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: 70ch; }
+.md.md-read .md-h1 { font-size: 20px; line-height: 28px; letter-spacing: -0.4px; }
+.md.md-read .md-h2 { font-size: 18px; line-height: 26px; letter-spacing: -0.3px; }
+.md.md-read .md-h3 { font-size: 16px; line-height: 24px; letter-spacing: -0.15px; }
+.md.md-read :is(.md-h4, .md-h5, .md-h6) { font-size: 15px; line-height: 24px; }
+.md.md-read > :is(h3, h4, h5, h6):not(:first-child) { margin-top: 28px; }
+.md.md-read > :is(h3, h4, h5, h6) + * { margin-top: 8px; }
+.md.md-read .md-tight > li + li { margin-top: 5px; }
+.md.md-read li > :is(ul, ol) { margin-top: 5px; }
+.md.md-read .md-box { top: 6px; }
+.md.md-read :is(td, th) { font-size: 14px; line-height: 21px; padding-block: 7px; }
+.md.md-read .md-code { font-size: 13px; }
+
+/* A fold's end fades into what it sits on. */
+.pull-fold { mask-image: linear-gradient(to top, transparent, black 72px); }
+
+/* A comment's few lines of code: the diff's own washes, wrapped nowhere. */
+.pull-code { font-family: var(--font-mono); font-size: 11.5px; line-height: 19px; white-space: pre; overflow-x: auto; tab-size: 2; }
+.pull-code > span { display: block; min-width: max-content; padding-inline: 12px; }
+.pull-code > [data-mark="+"] { background: var(--vx-success-wash); }
+.pull-code > [data-mark="-"] { background: var(--vx-danger-wash); }

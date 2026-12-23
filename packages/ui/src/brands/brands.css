@@ -1,0 +1,100 @@
+/* The integrations' marks' own colours, for BrandMark.tsx only and nowhere else in the UI: never for text, status or
+   selection. Each is the colour in the vendor's published file (SOURCES.md beside this file), the same in light and
+   dark. Single-colour marks (git, GitHub, Vercel, Notion, Linear, Sentry, Intercom, Airtable, Zendesk) take the text's colour and
+   have none here.
+   `static` keeps every one emitted, since the marks read them through fill-* classes. */
+
+@theme static {
+  /* Google's Gmail logo (2020), from Google's own file. */
+  --color-brand-gmail-red: #EA4335;
+  --color-brand-gmail-dark-red: #C5221F;
+  --color-brand-gmail-yellow: #FBBC04;
+  --color-brand-gmail-blue: #4285F4;
+  --color-brand-gmail-green: #34A853;
+  /* Google's Calendar logo (2020), from Google's own file; its page is white in both themes, as Google draws it. */
+  --color-brand-gcal-page: #FFFFFF;
+  --color-brand-gcal-blue: #4285F4;
+  --color-brand-gcal-dark-blue: #1967D2;
+  --color-brand-gcal-red: #EA4335;
+  --color-brand-gcal-yellow: #FBBC04;
+  --color-brand-gcal-green: #34A853;
+  --color-brand-gcal-dark-green: #188038;
+  /* Microsoft's Outlook icon (16 px), from Microsoft's own file; its soft shadows are black at 10 and 50 %. */
+  --color-brand-outlook-navy: #0A2767;
+  --color-brand-outlook-dark-blue: #0364B8;
+  --color-brand-outlook-light-blue: #28A8EA;
+  --color-brand-outlook-cyan: #50D9FF;
+  --color-brand-outlook-blue: #0078D4;
+  --color-brand-outlook-mid-blue: #1490DF;
+  --color-brand-outlook-shade: #000000;
+  --color-brand-outlook-white: #FFFFFF;
+  /* Google's Drive logo (2020), from Google's own file. */
+  --color-brand-gdrive-red: #EA4335;
+  --color-brand-gdrive-dark-green: #188038;
+  --color-brand-gdrive-dark-blue: #1967D2;
+  --color-brand-gdrive-yellow: #FBBC04;
+  --color-brand-gdrive-blue: #4285F4;
+  --color-brand-gdrive-green: #34A853;
+  /* Google's Docs logo (2020), from Google's own file. */
+  --color-brand-gdocs-white: #FFFFFF;
+  --color-brand-gdocs-dark-blue: #1967D2;
+  --color-brand-gdocs-blue: #4285F4;
+  /* Google's Sheets logo (2020), from Google's own file. */
+  --color-brand-gsheets-dark-green: #188038;
+  --color-brand-gsheets-green: #34A853;
+  --color-brand-gsheets-white: #FFFFFF;
+  /* Google's Tasks logo, from Google's own file. */
+  --color-brand-gtasks-dark-blue: #0066DA;
+  --color-brand-gtasks-blue: #2684FC;
+  /* Google's Analytics logo, from Google's own file. */
+  --color-brand-ganalytics-yellow: #F6AA1B;
+  --color-brand-ganalytics-orange: #E27625;
+  /* Google's Search Console icon, from Google's own file. */
+  --color-brand-gsc-yellow: #FBBC04;
+  --color-brand-gsc-blue: #4285F4;
+  --color-brand-gsc-green: #34A853;
+  --color-brand-gsc-dark-blue: #1967D2;
+  --color-brand-gsc-red: #EA4335;
+  /* Microsoft's Teams icon (16 px), from Microsoft's own file; its soft shadows are black at 10 and 50 %. */
+  --color-brand-teams-indigo: #5059C9;
+  --color-brand-teams-violet: #7B83EB;
+  --color-brand-teams-shade: #000000;
+  --color-brand-teams-blue: #4B53BC;
+  --color-brand-teams-white: #FFFFFF;
+  /* Microsoft's OneDrive icon (16 px), from Microsoft's own file. */
+  --color-brand-onedrive-dark-blue: #0364B8;
+  --color-brand-onedrive-blue: #0078D4;
+  --color-brand-onedrive-mid-blue: #1490DF;
+  --color-brand-onedrive-light-blue: #28A8EA;
+  /* Stripe's icon, from Stripe's own file. */
+  --color-brand-stripe-purple: #533AFD;
+  --color-brand-stripe-white: #FFFFFF;
+  /* Todoist's icon, from Doist's own files; on dark its tile is white, as Doist asks (BrandMark.tsx). */
+  --color-brand-todoist-red: #E44232;
+  --color-brand-todoist-white: #FFFFFF;
+  /* Trello's app tile, from Atlassian's own file. */
+  --color-brand-trello-blue: #1558BC;
+  --color-brand-trello-white: #FFFFFF;
+  /* Confluence's app tile, from Atlassian's own file. */
+  --color-brand-confluence-blue: #1868DB;
+  --color-brand-confluence-white: #FFFFFF;
+  /* Asana's coral, the only colour it allows for its symbol. */
+  --color-brand-asana-coral: #F06A6A;
+  /* monday.com's symbol, from monday.com's own file. */
+  --color-brand-monday-red: #FB275D;
+  --color-brand-monday-yellow: #FFCC00;
+  --color-brand-monday-green: #00CA72;
+  /* Calendly's icon, from Calendly's own file. */
+  --color-brand-calendly-blue: #006BFF;
+  --color-brand-calendly-cyan: #0AE8F0;
+  /* Figma's icon, from Figma's own file. */
+  --color-brand-figma-green: #24CB71;
+  --color-brand-figma-orange: #FF7237;
+  --color-brand-figma-blue: #00B6FF;
+  --color-brand-figma-red: #FF3737;
+  --color-brand-figma-purple: #874FFF;
+  /* Supabase's symbol, from Supabase's own file; the dark green and the black (at 20 %) are its shading. */
+  --color-brand-supabase-green: #3ECF8E;
+  --color-brand-supabase-dark-green: #249361;
+  --color-brand-supabase-shade: #000000;
+}

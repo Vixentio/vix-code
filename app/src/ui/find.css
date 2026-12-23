@@ -1,0 +1,36 @@
+/* Find in a lane (FindBar.tsx). Matches are painted with the CSS Custom Highlight API, so no row is re-rendered to
+   show them; the current one is stronger and underlined, and its row is outlined, so it isn't told by colour alone.
+   A row whose words can't be marked one by one (a tool card's folded detail) is washed whole. Text on a mark is
+   primary text: tokens.test.ts measures both themes. */
+
+::highlight(vx-find) {
+  background-color: var(--vx-find);
+  color: var(--vx-text-primary);
+}
+
+::highlight(vx-find-current) {
+  background-color: var(--vx-find-current);
+  color: var(--vx-text-primary);
+  text-decoration: underline 2px;
+  text-underline-offset: 2px;
+}
+
+/* The wash and the outline sit 4 px outside the row's text, so neither hugs the words; the spread is a shadow, so no
+   row moves. */
+[data-find-row] {
+  --vx-find-wash: color-mix(in srgb, var(--vx-find) 50%, var(--vx-surface-content));
+  border-radius: var(--radius-row);
+  background-color: var(--vx-find-wash);
+  box-shadow: 0 0 0 4px var(--vx-find-wash);
+}
+
+[data-find-current] {
+  border-radius: var(--radius-row);
+  outline: 1px solid var(--vx-focus);
+  outline-offset: 4px;
+}
+
+/* While the bar is open the lane's words start below it, so a match in the first row is never under the bar. */
+[data-find-scope]:has(> search) [data-stream-area] {
+  padding-top: 52px;
+}

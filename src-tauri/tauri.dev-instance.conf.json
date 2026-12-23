@@ -1,0 +1,9 @@
+{
+  "productName": "Vix Code Dev",
+  "identifier": "ai.vixentio.code.dev",
+  "plugins": {
+    "deep-link": {
+      "desktop": { "schemes": ["vixentio-code-dev"] }
+    }
+  }
+}

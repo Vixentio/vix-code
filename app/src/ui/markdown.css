@@ -1,0 +1,168 @@
+/* Agents' Markdown (Markdown.tsx). Colours, radii and type come only from the theme's tokens (packages/ui), so both
+   themes and Increase Contrast follow. Sized for a chat, not a document: an agent's "#" is a section title at most. */
+
+.md {
+  min-width: 0;
+  line-height: 20px;
+  overflow-wrap: anywhere;
+}
+/* A conversation's words (Events.tsx): a step above the 13 px rows around them. */
+.md.md-talk { font-size: 14px; line-height: 22px; }
+.md > * + *,
+.md li > * + *,
+.md blockquote > * + * { margin-top: 8px; }
+.md :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: 72ch; }
+
+.md :is(h3, h4, h5, h6) { color: var(--vx-text-primary); font-weight: 600; }
+.md .md-h1 { font-size: 15px; line-height: 20px; letter-spacing: -0.005em; }
+.md .md-h2 { font-size: 14px; line-height: 20px; }
+.md :is(.md-h3, .md-h4, .md-h5, .md-h6) { font-size: 13px; line-height: 20px; }
+.md > :is(h3, h4, h5, h6):not(:first-child) { margin-top: 16px; }
+
+.md strong { font-weight: 600; }
+.md em { font-style: italic; }
+.md del { text-decoration: line-through; color: var(--vx-text-secondary); }
+
+.md :is(ul, ol) { padding-left: 20px; }
+.md ul { list-style: disc; }
+.md ul ul { list-style: circle; }
+.md ul ul ul { list-style: square; }
+.md ol { list-style: decimal; }
+.md li::marker { color: var(--vx-text-tertiary); font-variant-numeric: tabular-nums; }
+.md .md-tight > li + li { margin-top: 2px; }
+.md .md-loose > li + li { margin-top: 8px; }
+.md li > :is(ul, ol) { margin-top: 2px; }
+.md li.md-task { list-style: none; position: relative; }
+.md .md-box { position: absolute; left: -20px; top: 3px; color: var(--vx-text-secondary); }
+.md li > .md-box + * { margin-top: 0; }
+
+.md blockquote {
+  border-left: 2px solid var(--vx-hairline);
+  padding-left: 12px;
+  color: var(--vx-text-secondary);
+}
+.md hr { border: 0; border-top: 1px solid var(--vx-hairline); margin-block: 16px; }
+
+:is(.md, .md-inline) .md-code {
+  font-family: var(--font-mono);
+  font-size: var(--vx-code-size, 12px);
+  padding: 1px 4px;
+  border-radius: 4px;
+  background: var(--vx-surface-chrome);
+  box-shadow: inset 0 0 0 1px var(--vx-hairline);
+  overflow-wrap: anywhere;
+}
+
+:is(.md, .md-inline) .md-link-label {
+  text-decoration: underline;
+  text-decoration-color: var(--vx-border-control);
+  text-underline-offset: 2px;
+}
+:is(.md, .md-inline) .md-address {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--vx-text-tertiary);
+}
+.md-copy-address {
+  display: inline-flex;
+  width: 18px;
+  height: 18px;
+  margin-left: 2px;
+  vertical-align: -3px;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  color: var(--vx-text-tertiary);
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.md-copy-address:hover { background: var(--vx-hover-wash); color: var(--vx-text-primary); }
+:is(.md, .md-inline) .md-image { color: var(--vx-text-secondary); }
+:is(.md, .md-inline) .md-image-icon { display: inline; margin-right: 4px; vertical-align: -1px; }
+
+/* A code block: the recessed surface, a quiet language label and a copy button that copies exactly the code. */
+.md .md-codeblock {
+  max-width: 100%;
+  overflow: hidden;
+  border-radius: var(--radius-panel, 10px);
+  background: var(--vx-surface-chrome);
+  box-shadow: inset 0 0 0 1px var(--vx-hairline);
+}
+.md .md-codeblock-bar {
+  display: flex;
+  height: 28px;
+  padding: 0 4px 0 12px;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid var(--vx-hairline);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.md .md-lang { font: 11px/16px var(--font-mono); color: var(--vx-text-tertiary); }
+.md .md-copy {
+  display: inline-flex;
+  height: 22px;
+  padding: 0 6px;
+  align-items: center;
+  gap: 4px;
+  border-radius: var(--radius-control, 6px);
+  font-size: 12px;
+  color: var(--vx-text-secondary);
+  cursor: pointer;
+}
+.md .md-copy:hover { background: var(--vx-hover-wash); color: var(--vx-text-primary); }
+.md pre {
+  margin: 0;
+  padding: 10px 12px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: var(--vx-code-size, 12px);
+  line-height: 1.5;
+  white-space: pre;
+  overflow-wrap: normal;
+  tab-size: 4;
+  color: var(--vx-text-primary);
+}
+
+.md .md-note { max-width: none; padding: 6px 12px; border-top: 1px solid var(--vx-hairline); font-size: 12px; color: var(--vx-text-secondary); }
+
+/* A drawn diagram: a picture (ui/Diagram.tsx), at its own size until the message is narrower. */
+.md .md-diagram { padding: 12px; overflow-x: auto; border-radius: 0 0 var(--radius-panel, 10px) var(--radius-panel, 10px); background: var(--vx-surface-content); box-shadow: inset 0 0 0 1px var(--vx-hairline); }
+.md .md-diagram img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
+
+/* Math (ui/MathText.tsx), drawn by the webview from MathML. */
+:is(.md, .md-inline) .md-math { white-space: normal; }
+:is(.md, .md-inline) .md-math math { font-size: 1.1em; }
+:is(.md, .md-inline) .md-math annotation { display: none; }
+.md div.md-math { overflow-x: auto; padding-block: 4px; text-align: center; }
+
+/* A table scrolls sideways inside the message instead of widening the pane. */
+.md .md-table { max-width: 100%; overflow-x: auto; }
+.md table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.md :is(th, td) {
+  padding: 5px 16px 5px 0;
+  border-bottom: 1px solid var(--vx-hairline);
+  text-align: left;
+  vertical-align: top;
+  min-width: 6ch;
+  max-width: 48ch;
+  overflow-wrap: break-word;
+}
+.md th { font-size: 12px; font-weight: 500; color: var(--vx-text-secondary); white-space: nowrap; }
+.md tbody tr:last-child td { border-bottom: 0; }
+.md .md-center { text-align: center; }
+.md .md-right { text-align: right; }
+
+/* Syntax colours (highlight.js's class names), from the status and agent roles; never the accent. */
+.md pre :is(.hljs-comment, .hljs-quote) { color: var(--vx-text-tertiary); font-style: italic; }
+.md pre :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-template-tag) { color: var(--vx-agent); }
+.md pre :is(.hljs-string, .hljs-regexp, .hljs-symbol, .hljs-char, .hljs-template-variable) { color: var(--vx-success); }
+.md pre :is(.hljs-number, .hljs-literal, .hljs-built_in, .hljs-type, .hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable.language_) { color: var(--vx-warning); }
+.md pre :is(.hljs-title, .hljs-section) { color: var(--vx-text-primary); font-weight: 600; }
+.md pre :is(.hljs-name, .hljs-selector-class, .hljs-selector-id, .hljs-selector-pseudo, .hljs-bullet, .hljs-link) { color: var(--vx-danger); }
+.md pre :is(.hljs-meta, .hljs-params, .hljs-subst) { color: var(--vx-text-secondary); }
+.md pre .hljs-emphasis { font-style: italic; }
+.md pre .hljs-strong { font-weight: 600; }
+.md pre .hljs-addition { color: var(--vx-success); background: var(--vx-success-wash); }
+.md pre .hljs-deletion { color: var(--vx-danger); background: var(--vx-danger-wash); }

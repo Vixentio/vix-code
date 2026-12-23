@@ -1,0 +1,38 @@
+/* xterm.js's own stylesheet, bundled as a file (the content security policy allows only 'self' styles), plus the
+   scrollbar colours its viewport would otherwise inject inline. Loaded only with the terminal. */
+@import "@xterm/xterm/css/xterm.css";
+
+/* The window's text runs 0.1 px tighter than its font (split.css). A terminal's letters sit on a grid of cells instead:
+   xterm measured them with that spacing, made each cell up for it and cut every row at the grid's width, so the last
+   letter or two of a full line were gone. */
+.vix-terminal {
+  letter-spacing: normal;
+  word-spacing: normal;
+  font-feature-settings: normal;
+}
+
+/* xterm cuts a row at a whole number of pixels, a little short of its letters on a wide pane. The row reaches 4 px into
+   the 14 px kept clear for the scrollbar, so its last letter is never cut. */
+.vix-terminal .xterm-rows > div {
+  box-sizing: content-box;
+  padding-right: 4px;
+}
+
+/* The padding is TERMINAL_PADDING in src/terminal/geometry.ts; keep the two in step. */
+.vix-terminal .xterm {
+  height: 100%;
+  padding: 4px 0 0 24px;
+}
+
+.vix-terminal .xterm-viewport {
+  background-color: transparent !important;
+}
+
+.vix-terminal .xterm .xterm-scrollable-element > .scrollbar > .slider {
+  background: var(--vx-hairline);
+  border-radius: 4px;
+}
+
+/* A row's slice of a picture a program printed (pictureView.ts). It takes no clicks: selecting text works through it. */
+.vix-terminal .xterm-decoration:has(.vix-terminal-picture) { pointer-events: none; }
+.vix-terminal-picture { display: block; width: 100%; height: 100%; }

@@ -1,0 +1,64 @@
+name: Release (macOS)
+# A notarized, universal Vix Code for macOS, attached to a draft release. Runs only from a `v*` tag or by hand, in the
+# protected `macos-release` environment, which holds:
+#   secrets: APPLE_CERTIFICATE (base64 .p12, Developer ID Application), APPLE_CERTIFICATE_PASSWORD,
+#            APPLE_SIGNING_IDENTITY, APPLE_ID, APPLE_PASSWORD (app-specific), APPLE_TEAM_ID,
+#            VIXENTIO_ENGINE_TOKEN (read access to the app repository's engine releases)
+#   variables: VIXCODE_BACKEND_URL, VIXCODE_BACKEND_KEY (the publishable key; never a secret key)
+# Without the Apple secrets the build is unsigned (Tauri skips signing) and still uploaded for inspection. Nothing is
+# published: the release stays a draft for a person to check.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 60
+    environment: macos-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+          cache: npm
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - run: npm ci
+      - name: Fetch the engine (pinned in engine.json, checked by SHA-256)
+        env:
+          GH_TOKEN: ${{ secrets.VIXENTIO_ENGINE_TOKEN }}
+        run: scripts/fetch-engine.sh macos-universal
+      - name: Build, sign and notarize
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          VIXCODE_BACKEND_URL: ${{ vars.VIXCODE_BACKEND_URL }}
+          VIXCODE_BACKEND_KEY: ${{ vars.VIXCODE_BACKEND_KEY }}
+          # "on" once the hosted Auth lists the loopback redirect addresses; until then the build hides Google.
+          VIXCODE_GOOGLE_SIGN_IN: ${{ vars.VIXCODE_GOOGLE_SIGN_IN }}
+        run: npx tauri build --target universal-apple-darwin
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: vix-code-macos
+          path: src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+          retention-days: 30
+      - name: Attach to a draft release (tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF#refs/tags/}"
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" --draft --prerelease --title "Vix Code $tag" --notes "Draft: check before publishing."
+          gh release upload "$tag" src-tauri/target/universal-apple-darwin/release/bundle/dmg/*.dmg --clobber

@@ -1,0 +1,77 @@
+[package]
+name = "vix-code"
+version = "0.1.0"
+description = "Vix Code: run your coding agents side by side"
+authors = ["Vixentio"]
+license = "AGPL-3.0-only"
+edition = "2021"
+rust-version = "1.85"
+
+[lib]
+name = "vix_code_lib"
+crate-type = ["rlib"]
+
+[[bin]]
+name = "vix-code"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+# `macos-proxy`: the HTML preview window's own proxy, so its page has no network (src/file_preview.rs).
+tauri = { version = "2", features = ["tray-icon", "macos-proxy"] }
+tauri-plugin-dialog = "2"
+tauri-plugin-single-instance = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["process", "io-util", "net", "sync", "time", "macros", "rt-multi-thread"] }
+hyper = { version = "1", default-features = false, features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", default-features = false, features = ["tokio"] }
+http-body-util = { version = "0.1", default-features = false }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+thiserror = "2"
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "2"
+# Canonical paths without Windows' verbatim `\\?\` prefix, which the engine (and most tools) refuse.
+dunce = "1"
+# Already built for rustls and reqwest: SHA-256 and the OS's CSPRNG for Google sign-in's PKCE, and base64url.
+ring = { version = "0.17", default-features = false }
+base64 = "0.22"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink"] }
+portable-pty = { version = "0.9", default-features = false }
+# Updates (src/updater.rs): inert unless a release build bakes in a feed and a key. Its minisign check is the plugin's;
+# minisign-verify (already in the build through it) only checks that the baked key parses.
+tauri-plugin-updater = "2"
+minisign-verify = "0.3"
+
+# Already in the build through nearly everything: finds a search's words in megabytes of history at once (src/needle.rs).
+memchr = "2"
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# Already in the build (tokio, mio): the job object that ends the engine and what it started with it (src/job.rs).
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSResponder", "NSWorkspace", "NSRunningApplication"] }
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSAppleEventDescriptor", "NSAppleEventManager", "NSBundle", "NSError", "NSGeometry", "NSProcessInfo", "NSNotification", "NSOperation", "NSString", "block2"] }
+objc2-user-notifications = { version = "0.3", default-features = false, features = ["UNNotification", "UNNotificationContent", "UNNotificationRequest", "UNNotificationResponse", "UNNotificationTrigger", "UNUserNotificationCenter", "bitflags", "block2"] }
+block2 = "0.6"
+# Already in the build through objc2-app-kit: the quit hook replies to AppKit from the main run loop (tray/macos.rs).
+objc2-core-foundation = { version = "0.3", default-features = false, features = ["CFRunLoop", "block2"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+# Tauri's own mock runtime, to ask Tauri what a preview window's page may call (src/preview_window.rs `ipc_tests`).
+tauri = { version = "2", features = ["tray-icon", "test"] }
+
+[profile.release]
+codegen-units = 1
+lto = true
+strip = true

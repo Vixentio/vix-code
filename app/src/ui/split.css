@@ -1,0 +1,135 @@
+.split {
+  /* The tree holds cards (a bot's face, a request's branch, an agent's model and age), so it is the references' width:
+     256 px up to about 1440 wide (one width, so its rows' word budgets hold), a little wider on a large display. */
+  --tree: clamp(256px, 18vw, 296px);
+  letter-spacing: -0.1px;
+}
+.split .lucide { flex-shrink: 0; stroke-width: 1.65; }
+.split :is(summary, select, button:enabled) { cursor: pointer; }
+.split summary { list-style: none; }
+.split summary::-webkit-details-marker { display: none; }
+/* A key cap as the mockups draw it: 18 px, a hairline edge, tertiary text; inside a filled button it takes the button's ink. */
+.split kbd {
+  display: inline-flex;
+  height: 18px;
+  min-width: 18px;
+  align-items: center;
+  justify-content: center;
+  font: 11px/1 var(--font-sans);
+  letter-spacing: 0;
+  padding-inline: 4px;
+  border: 1px solid var(--vx-hairline);
+  border-radius: 4px;
+  color: var(--vx-text-tertiary);
+}
+.split :is(.bg-accent-fill, .bg-fill, .bg-danger) kbd {
+  height: 16px;
+  min-width: 16px;
+  color: inherit;
+  border-color: currentColor;
+  opacity: .68;
+}
+.split .tree-row {
+  display: flex;
+  width: 100%;
+  min-height: 34px;
+  padding-inline: 8px;
+  align-items: center;
+  text-align: left;
+  gap: 8px;
+  white-space: nowrap;
+  border-radius: var(--radius-row);
+}
+.split :is(summary, button:enabled).tree-row:hover { background: var(--vx-hover-wash); }
+.split .tree-row[aria-current="page"], .split .tree-row[aria-current="page"]:hover {
+  color: var(--vx-text-primary);
+  background: var(--vx-selection);
+}
+.split .tree-row:disabled { color: var(--vx-text-tertiary); }
+/* The tree's items (Tree.tsx): the item takes focus and the states, its row shows them, as the row did on its own. */
+.split .tree-item { outline: none; cursor: default; }
+.split .tree-item > .tree-row { cursor: pointer; }
+/* Inside the row, so the ring lines up with the selection and hover washes and never touches the next row. */
+.split .tree-item:focus-visible > .tree-row { outline: 2px solid var(--vx-focus); outline-offset: -2px; }
+.split .tree-item:not([aria-disabled="true"]) > .tree-row:hover { background: var(--vx-hover-wash); }
+.split .tree-item[aria-current="page"]:not(.tree-quiet) > .tree-row, .split .tree-item[aria-current="page"]:not(.tree-quiet) > .tree-row:hover {
+  color: var(--vx-text-primary);
+  background: var(--vx-selection);
+}
+.split .tree-item[aria-disabled="true"] > .tree-row { color: var(--vx-text-tertiary); cursor: default; }
+/* A status line cut to fit, whole while its item has keyboard focus (TreeLine.tsx). */
+.split .tree-line-whole { display: none; }
+.split .tree-item:focus-visible > .tree-row .tree-line-clip { display: none; }
+.split .tree-item:focus-visible > .tree-row .tree-line-whole { display: inline; }
+.split .message:not(:first-child) { margin-top: 18px; }
+.split .message:not(:last-child) { margin-bottom: 10px; }
+
+.split .ui-rszc {
+  --ui-rszc-line: var(--vx-hairline);
+  --ui-rszc-line-active: var(--vx-border-control);
+  --ui-rszc-grip: var(--vx-border-control);
+  --ui-rszc-focus: var(--vx-focus);
+}
+.split .ui-rszc[data-direction="horizontal"] > .ui-rszc__handle > .ui-rszc__grip { width: 3px; height: 34px; box-shadow: none; }
+.split .ui-rszc[data-direction="vertical"] > .ui-rszc__handle > .ui-rszc__grip { height: 3px; width: 34px; box-shadow: none; }
+.split .ui-rszc[data-snap] > .ui-rszc__panel { transition: none; }
+
+.split :is(.ui-tcc, .ui-tcc-group) {
+  --ui-tcc-card: var(--vx-surface-content);
+  --ui-tcc-line: var(--vx-hairline);
+  --ui-tcc-shadow: none;
+  --ui-tcc-ink: var(--vx-text-primary);
+  --ui-tcc-strong: var(--vx-text-primary);
+  --ui-tcc-text: var(--vx-text-secondary);
+  --ui-tcc-muted: var(--vx-text-secondary);
+  --ui-tcc-icon: var(--vx-text-secondary);
+  --ui-tcc-faint: var(--vx-text-tertiary);
+  --ui-tcc-accent: var(--vx-text-secondary);
+  --ui-tcc-code: var(--vx-surface-chrome);
+  --ui-tcc-red: var(--vx-danger);
+  --ui-tcc-red-line: var(--vx-hairline);
+  --ui-tcc-red-bg: var(--vx-danger-wash);
+  --ui-tcc-key: var(--vx-text-primary);
+  --ui-tcc-str: var(--vx-text-primary);
+  --ui-tcc-num: var(--vx-text-primary);
+  --ui-tcc-lit: var(--vx-text-primary);
+  --ui-tcc-wash: var(--vx-hover-wash);
+  --ui-tcc-wash-big: var(--vx-hover-wash);
+  --ui-tcc-focus: var(--vx-focus);
+  --ui-tcc-mono: var(--font-mono);
+  width: 100%;
+  max-width: none;
+  font: 13px var(--font-sans);
+  border-radius: var(--radius-row);
+  box-shadow: none;
+}
+.split :is(.ui-tcc, .ui-tcc-group) * { animation: none; transition: none; }
+.split :is(.ui-tcc__head, .ui-tcc-group__head) { min-height: 35px; padding: 6px 3px; gap: 7px; font-size: 13px; }
+.split .ui-tcc__icon { width: 16px; height: 16px; }
+.split .ui-tcc__name { font: 13px var(--font-sans); }
+.split .ui-tcc__summary { font: 12px var(--font-mono); }
+.split .ui-tcc__time, .split .ui-tcc__ok, .split .ui-tcc-group__time,
+.split .ui-tcc-group__stack .ui-tcc__icon + .ui-tcc__icon { display: none; }
+.split .ui-tcc[data-status="error"] .ui-tcc__time { display: inline; }
+.split .ui-tcc-group__list { gap: 0; padding-left: 18px; }
+.split .ui-tcc__shine { background: none; color: var(--vx-text-secondary); -webkit-text-fill-color: currentColor; }
+/* The team's month of Vix: a thin bar, its track a hairline, the used part the secondary ink. */
+.split meter.vix-meter {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 66px;
+  height: 4px;
+  border: 0;
+  border-radius: 2px;
+  background: var(--vx-hairline);
+}
+.split meter.vix-meter::-webkit-meter-bar { height: 4px; border: 0; border-radius: 2px; background: var(--vx-hairline); }
+.split meter.vix-meter::-webkit-meter-optimum-value { border-radius: 2px; background: var(--vx-text-secondary); }
+.split meter.vix-meter::-moz-meter-bar { border-radius: 2px; background: var(--vx-text-secondary); }
+/* An agent's own usage limit in the status bar: shorter, and the warning or danger ink near or at the limit. */
+.split meter.vix-meter.vix-meter--short { width: 40px; }
+.split meter.vix-meter.vix-meter--wide { width: 100%; }
+.split meter.vix-meter[data-tone="warning"]::-webkit-meter-optimum-value { background: var(--vx-warning); }
+.split meter.vix-meter[data-tone="warning"]::-moz-meter-bar { background: var(--vx-warning); }
+.split meter.vix-meter[data-tone="reached"]::-webkit-meter-optimum-value { background: var(--vx-danger); }
+.split meter.vix-meter[data-tone="reached"]::-moz-meter-bar { background: var(--vx-danger); }

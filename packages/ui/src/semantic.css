@@ -1,0 +1,137 @@
+/* The app's semantic roles, mirrored from the Mac (Theme.Developer.Semantic in
+   Vixentio/Developer/Shared/Theme+Semantic.swift). The values are src/styles/vectors/semantic-tokens.json
+   (checked against the Swift file by scripts/check-token-vectors.mjs, and for contrast by
+   src/editor/appearance/tests/semanticTokens.test.ts); docs/platform/web-design-system.md in the app
+   repository explains each role. Imported by the editor's stylesheet after tokens.css; the marketing
+   site keeps its own theme.
+
+   - One blue accent (the primary action, selection, the current step); violet only for agents.
+   - Light and dark follow `data-theme` on <html> (the app's `src/main.tsx` sets it from the system's appearance before the first paint);
+     Increase Contrast follows `prefers-contrast: more`.
+   - Utilities: bg-surface-content, text-fg, text-fg-secondary, text-accent, bg-accent-fill,
+     text-on-accent, text-agent, text-success/warning/danger, border-hairline, border-control,
+     bg-selection, rounded-control/row/panel, and the type-* roles below. */
+
+:root {
+  --vx-surface-content: #FBFCFE;
+  --vx-surface-chrome: #EEF2F8;
+  --vx-surface-raised: #FFFFFF;
+  --vx-text-primary: #0B1023;
+  --vx-text-secondary: #4A556B;
+  --vx-text-tertiary: #5F6B83;
+  --vx-accent-text: #1F5FD6;
+  --vx-accent-fill: #1F5FD6;
+  --vx-accent-label: #FFFFFF;
+  --vx-agent: #6D3FD9;
+  --vx-success: #1C7146;
+  --vx-warning: #8A5300;
+  --vx-danger: #B4302A;
+  --vx-danger-label: #FFFFFF;
+  --vx-focus: #3B82F6;
+  --vx-selection: #DCE6FA;
+  --vx-hairline: #CBD3E1;
+  --vx-border-control: #7A859C;
+  /* Derived steps: a pressed or hovered accent fill, a hover wash over any surface, and the diff and
+     status washes (success 12 %, danger 10 % over the content surface, as on the Mac). */
+  --vx-accent-fill-hover: #184DB0;
+  --vx-hover-wash: rgb(11 16 35 / 0.05);
+  --vx-success-wash: color-mix(in srgb, var(--vx-success) 12%, var(--vx-surface-content));
+  --vx-danger-wash: color-mix(in srgb, var(--vx-danger) 10%, var(--vx-surface-content));
+  --vx-warning-wash: color-mix(in srgb, var(--vx-warning) 10%, var(--vx-surface-content));
+  --vx-agent-wash: color-mix(in srgb, var(--vx-agent) 10%, var(--vx-surface-content));
+  --vx-shadow-raised: 0 0 0 1px rgb(11 16 35 / 0.08), 0 8px 24px -10px rgb(11 16 35 / 0.22);
+}
+
+:root[data-theme="dark"] {
+  --vx-surface-content: #121622;
+  --vx-surface-chrome: #0B1023;
+  --vx-surface-raised: #1A2030;
+  --vx-text-primary: #E9EDF6;
+  --vx-text-secondary: #A6B0C5;
+  --vx-text-tertiary: #8691A8;
+  --vx-accent-text: #7FAEFA;
+  --vx-accent-fill: #7FAEFA;
+  --vx-accent-label: #0B1023;
+  --vx-agent: #B49BFB;
+  --vx-success: #5CC98E;
+  --vx-warning: #E8B04A;
+  --vx-danger: #F07A6E;
+  --vx-danger-label: #0B1023;
+  --vx-focus: #5B9BFF;
+  --vx-selection: #1E2C4F;
+  --vx-hairline: #343C50;
+  --vx-border-control: #66718A;
+  --vx-accent-fill-hover: #A6C6FC;
+  --vx-hover-wash: rgb(233 237 246 / 0.06);
+  --vx-shadow-raised: 0 0 0 1px rgb(233 237 246 / 0.1), 0 10px 28px -10px rgb(0 0 0 / 0.7);
+}
+
+@media (prefers-contrast: more) {
+  :root {
+    --vx-text-tertiary: #4A556B;
+    --vx-hairline: #5F6B83;
+    --vx-border-control: #4A556B;
+  }
+  :root[data-theme="dark"] {
+    --vx-text-tertiary: #A6B0C5;
+    --vx-hairline: #8691A8;
+    --vx-border-control: #A6B0C5;
+  }
+}
+
+@theme inline {
+  --color-surface-content: var(--vx-surface-content);
+  --color-surface-chrome: var(--vx-surface-chrome);
+  --color-surface-raised: var(--vx-surface-raised);
+  --color-fg: var(--vx-text-primary);
+  --color-fg-secondary: var(--vx-text-secondary);
+  --color-fg-tertiary: var(--vx-text-tertiary);
+  --color-accent: var(--vx-accent-text);
+  --color-accent-fill: var(--vx-accent-fill);
+  --color-accent-fill-hover: var(--vx-accent-fill-hover);
+  --color-on-accent: var(--vx-accent-label);
+  --color-agent: var(--vx-agent);
+  --color-agent-wash: var(--vx-agent-wash);
+  --color-success: var(--vx-success);
+  --color-success-wash: var(--vx-success-wash);
+  --color-warning: var(--vx-warning);
+  --color-warning-wash: var(--vx-warning-wash);
+  --color-danger: var(--vx-danger);
+  --color-danger-wash: var(--vx-danger-wash);
+  --color-on-danger: var(--vx-danger-label);
+  --color-focus: var(--vx-focus);
+  --color-selection: var(--vx-selection);
+  --color-hairline: var(--vx-hairline);
+  --color-control: var(--vx-border-control);
+  --color-hover: var(--vx-hover-wash);
+  --shadow-raised: var(--vx-shadow-raised);
+}
+
+@theme {
+  --radius-control: 6px;
+  --radius-row: 6px;
+  --radius-panel: 10px;
+  --breakpoint-md: 760px;
+  --breakpoint-lg: 980px;
+  --breakpoint-xl: 1280px;
+  --spacing-topbar: 48px;
+  --spacing-sidebar: 240px;
+  --spacing-navigator: 232px;
+  --spacing-inspector: 300px;
+  --container-readable: 860px;
+}
+
+/* `dark:` for the app's attribute strategy (never the system setting on its own: `main.tsx` decides). */
+@custom-variant dark (&:where([data-theme="dark"], [data-theme="dark"] *));
+
+/* Type roles (the Mac's Theme.Developer.Typography, one step up for body text). A `type-` prefix so
+   they never clash with the text-* color utilities. */
+@utility type-page-title { font-size: 1.5rem; line-height: 2rem; font-weight: 600; letter-spacing: -0.015em; }
+@utility type-title { font-size: 1.125rem; line-height: 1.5rem; font-weight: 600; letter-spacing: -0.01em; }
+@utility type-section-title { font-size: 0.9375rem; line-height: 1.25rem; font-weight: 600; }
+@utility type-section { font-size: 0.75rem; line-height: 1rem; font-weight: 600; color: var(--vx-text-secondary); }
+@utility type-body { font-size: 0.875rem; line-height: 1.25rem; font-weight: 400; }
+@utility type-secondary { font-size: 0.8125rem; line-height: 1.125rem; font-weight: 400; }
+@utility type-caption { font-size: 0.75rem; line-height: 1rem; font-weight: 400; }
+@utility type-code { font-family: var(--font-mono); font-size: 0.8125rem; line-height: 1.25rem; font-weight: 400; }
+@utility type-kpi { font-size: 1.5rem; line-height: 2rem; font-weight: 600; font-variant-numeric: tabular-nums; }

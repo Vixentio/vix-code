@@ -1,0 +1,4 @@
+[
+  { "trigger": { "url-filter": ".*" }, "action": { "type": "block" } },
+  { "trigger": { "url-filter": "^http://[0-9a-f]+\\.localhost:[0-9]+/" }, "action": { "type": "ignore-previous-rules" } }
+]

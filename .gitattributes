@@ -1,0 +1,2 @@
+# The same bytes on every system: tests and `include_str!` read these files, and Git for Windows would turn LF into CRLF.
+* text=auto eol=lf

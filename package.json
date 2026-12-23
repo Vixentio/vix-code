@@ -1,0 +1,24 @@
+{
+  "name": "vix-code",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "workspaces": ["app", "packages/*"],
+  "scripts": {
+    "notices": "node scripts/build-notices.mjs",
+    "notices:check": "node scripts/build-notices.mjs --check",
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "typecheck": "npm run typecheck -w app",
+    "test": "npm run test -w app",
+    "web:build": "npm run build -w app",
+    "tauri": "tauri"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.11.0"
+  },
+  "engines": {
+    "node": ">=24"
+  }
+}

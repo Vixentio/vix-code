@@ -1,0 +1,26 @@
+@import "tailwindcss" source(none);
+@source "./";
+@source not "./generated";
+@source "../../packages/ui/src";
+@import "@vixentio/ui/semantic.css";
+@import "@vixentio/ui/neutral.css";
+@import "@vixentio/ui/agents.css";
+@import "@vixentio/ui/brands.css";
+@import "@vixentio/ui/base.css";
+
+/* The setting chosen in Settings' search (settingsShow.ts): a line around its row and the selection's wash in it, gone
+   after two seconds. They fade; under Reduce Motion they stay still until they're taken off. The row has the focus too,
+   which the line shows. */
+[data-setting][tabindex="-1"]:focus { outline: none; }
+[data-marked] {
+  border-radius: calc(var(--radius-card) - 1px);
+  background-color: var(--vx-selection);
+  box-shadow: inset 0 0 0 1.5px var(--vx-text-secondary);
+}
+section[data-marked] { background-color: transparent; box-shadow: 0 0 0 8px var(--vx-surface-content), 0 0 0 9.5px var(--vx-text-secondary); }
+@media (prefers-reduced-motion: no-preference) {
+  [data-marked] { animation: vx-marked 2s cubic-bezier(0.9, 0, 1, 1) both; }
+}
+@keyframes vx-marked {
+  to { background-color: transparent; box-shadow: 0 0 0 0 transparent; }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "@vixentio/ui",
+  "private": true,
+  "version": "0.1.0",
+  "license": "AGPL-3.0-only",
+  "type": "module",
+  "description": "Vix Code's tokens and Vixentio-owned components. Becomes the website's shared package after the 2027-01-05 launch (docs/plans/2026-12-17-vix-code-design.md \u00a7 10.4).",
+  "exports": {
+    ".": "./src/index.ts",
+    "./window": "./src/window.ts",
+    "./semantic.css": "./src/semantic.css",
+    "./base.css": "./src/base.css",
+    "./neutral.css": "./src/neutral.css",
+    "./agents.css": "./src/agents.css",
+    "./brands.css": "./src/brands/brands.css",
+    "./affect/*": "./src/affect/*.tsx"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  }
+}

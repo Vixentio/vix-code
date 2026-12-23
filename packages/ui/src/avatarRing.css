@@ -1,0 +1,27 @@
+/* The state ring round a bot's picture (AvatarRing.tsx): working is a quiet arc travelling round it over a faint track
+   (a still, whole ring under Reduce Motion); waiting on the person and failed are whole rings in the needs-you and
+   failed tones (StatusDot's). Imported by AvatarRing.tsx itself; the TSX names classes only, never a colour. */
+
+.vx-avatar-ring {
+  fill: none;
+}
+.vx-avatar-ring-track { stroke: var(--vx-hairline); }
+.vx-avatar-ring-working {
+  stroke: var(--vx-accent-text);
+  stroke-linecap: round;
+  stroke-dasharray: 28 72;
+  animation: vx-avatar-travel 2.4s linear infinite;
+}
+.vx-avatar-ring-waiting { stroke: var(--vx-warning); }
+.vx-avatar-ring-failed { stroke: var(--vx-danger); }
+
+@keyframes vx-avatar-travel {
+  to { stroke-dashoffset: -100; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vx-avatar-ring-working {
+    animation: none;
+    stroke-dasharray: none;
+  }
+}

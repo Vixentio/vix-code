@@ -1,0 +1,2571 @@
+//! The lane browser (macOS): a browser of each lane's own, for the person to see what they made and for the lane's
+//! agent to drive (`docs/security-notes.md` › The lane browser; rules in `browser_policy.rs`).
+//!
+//! A page is untrusted content, so it never goes into the main window: each tab is a native window of its own,
+//! labelled `browser-<lane>-<tab>`, that no capability file names, and a lane's tabs are merged into one native tabbed
+//! window. As with the preview window (`preview_window.rs`), Tauri decides IPC by the page's URL, and a remote URL
+//! reaches no app command, plugin command or event; so a tab never shows the app's own origin, and the navigation rule
+//! holds in every frame. The browser's controls (tabs, address, back, forward, reload, console, the agent's banner
+//! and Stop) are the main window's, each a command naming the lane; the tab windows have only their native title bar.
+//!
+//! A tab's cookies and storage are its lane's own and kept in memory (`WKWebsiteDataStore.nonPersistentDataStore`),
+//! unless the person turns on the lane's own profile (a persistent store named for the lane, `profile_identifier`), so
+//! they can stay signed in to their own app for that lane. Downloads are off; files dropped on a tab are the page's.
+//!
+//! Agents: the engine registers the browser tools as Vixentio MCP tools, decides each call with the guard in the
+//! lane's permission mode, and asks Rust over reverse JSON-RPC (`browser.call`, `handle_call`). Rust checks the lane,
+//! every argument (`browser_policy::parse_call`) and every address again, and while an agent drives a lane's browser
+//! only the origins the guard allowed (and this computer) load, in every frame. What the agent does runs as Vix Code's
+//! own fixed script (`browser_page.js`) in a content world of Vix Code's own; it never reads or types into a password or
+//! payment field. The person sees it happen in the same tab (the title says an agent is using it, a ring marks each
+//! click) and Stop ends the agent's control at once.
+
+use std::collections::{BTreeSet, HashMap};
+use std::future::Future;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::{json, Value};
+use tauri::{AppHandle, Emitter, Manager, State};
+use tokio::sync::{oneshot, watch, Notify};
+use url::Url;
+use uuid::Uuid;
+
+use crate::browser_policy::{
+    self as policy, agent_address, clean_console, clean_snapshot, navigation_allowed, origin_of, typed_address, web_address, Call, Origins,
+    Tool, Wait, MAX_TABS,
+};
+use crate::commands::AppState;
+use crate::failure::Failure;
+use crate::preview_window::{self, Answer, PickOutcome};
+
+const LABEL_PREFIX: &str = "browser-";
+/// The agent's script, run in Vix Code's own content world. Fixed text; Rust passes only plain data arguments.
+const PAGE: &str = include_str!("browser_page.js");
+/// The console recorder, added at document start to each tab's main frame in the page's world.
+const RECORDER: &str = include_str!("browser_console.js");
+/// Reads the recorder's lines (the page's world); `after` is a number Rust wrote, and `origin` the page Rust checked for
+/// an agent (empty for the person's own look: any page).
+const READER: &str = "if (origin && new URL(document.URL).origin !== origin) return \"moved\";\n\
+    const reader = window[Symbol.for(\"vixcode.console\")];\nreturn reader ? String(reader.read(Number(after) || 0)) : null;";
+/// How long after its last call ended an agent still counts as using the lane's browser.
+const AGENT_FOR: Duration = Duration::from_secs(90);
+/// One agent call, end to end (the engine waits 35 s).
+const CALL_WAIT: Duration = Duration::from_secs(30);
+/// A call that may start the lane's dev server (the engine waits 140 s): the server's own patience, then the page's.
+const SERVER_CALL_WAIT: Duration = Duration::from_secs(135);
+/// How long an agent waits for its lane's dev server to answer before it's told it's still starting.
+const SERVER_WAIT: Duration = Duration::from_secs(115);
+/// A page load an agent's navigation waits for.
+const LOAD_WAIT: Duration = Duration::from_secs(15);
+/// One script run in a page.
+#[cfg(target_os = "macos")]
+const SCRIPT_WAIT: Duration = Duration::from_secs(5);
+/// A new tab's size, in points.
+const OPENS_AT: (f64, f64) = (1200.0, 820.0);
+/// How long after a click, a key or typing Rust looks for a page load it started.
+const SETTLE: Duration = Duration::from_millis(400);
+/// The picker gives up by itself at 60 s.
+const PICK_WAIT: Duration = Duration::from_secs(65);
+
+/// A tab window's label: one lane, one tab.
+pub(crate) fn label(thread: Uuid, tab: u64) -> String {
+    format!("{LABEL_PREFIX}{}-{tab}", thread.as_hyphenated())
+}
+
+/// The lane and tab a label names; only the exact form `label` makes.
+pub(crate) fn tab_of(window: &str) -> Option<(Uuid, u64)> {
+    let rest = window.strip_prefix(LABEL_PREFIX)?;
+    let (thread, tab) = (rest.get(..36)?, rest.get(36..)?.strip_prefix('-')?);
+    let (thread, tab): (Uuid, u64) = (thread.parse().ok()?, tab.parse().ok()?);
+    (label(thread, tab) == window).then_some((thread, tab))
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+struct Tab {
+    id: u64,
+    url: String,
+    title: String,
+    loading: bool,
+    can_back: bool,
+    can_forward: bool,
+    /// The page's width now, in points.
+    width: u32,
+    /// Counts finished loads, so a navigation can wait for its own.
+    loads: watch::Sender<u64>,
+    pick: Option<(u64, oneshot::Sender<Answer>)>,
+    /// Opened by the agent (or by a page while it drove): only these may an agent close.
+    by_agent: bool,
+}
+
+impl Tab {
+    /// Where the tab is, as an agent reads it: on a page it may not use, only that page's origin.
+    fn for_agent(&self, own: &[Url], origins: &Origins) -> Value {
+        let (url, title) = match Url::parse(&self.url) {
+            Ok(url) if policy::agent_page(&url, own, origins).is_ok() => (self.url.clone(), self.title.clone()),
+            Ok(url) => (origin_of(&url), String::new()),
+            Err(_) => (String::new(), String::new()),
+        };
+        json!({ "tab": self.id, "url": url, "title": title })
+    }
+}
+
+struct Agent {
+    origins: Origins,
+    /// Its last call's start, then its end.
+    at: Instant,
+    at_ms: u64,
+    action: String,
+}
+
+#[derive(Default)]
+struct Lane {
+    tabs: Vec<Tab>,
+    active: Option<u64>,
+    /// The tab the agent's calls act on: one opened for it, or one it switched to.
+    agent_tab: Option<u64>,
+    agent: Option<Agent>,
+    /// The agent's calls running now (`Acting`): it drives for as long as one runs.
+    calls: usize,
+    /// The person pressed Stop: agent calls are refused until they let it use the browser again.
+    stopped: bool,
+    stop: Arc<Notify>,
+    /// One agent call at a time per lane.
+    turn: Arc<tokio::sync::Mutex<()>>,
+    /// An origin a page tried to reach while the agent drove it, refused (for the call's answer).
+    blocked: Option<String>,
+}
+
+impl Lane {
+    fn tab(&mut self, id: u64) -> Option<&mut Tab> {
+        self.tabs.iter_mut().find(|tab| tab.id == id)
+    }
+
+    fn agent_using(&self) -> bool {
+        !self.stopped
+            && self
+                .agent
+                .as_ref()
+                .is_some_and(|agent| self.calls > 0 || agent.at.elapsed() < AGENT_FOR)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TabView {
+    id: u64,
+    url: String,
+    title: String,
+    loading: bool,
+    can_back: bool,
+    can_forward: bool,
+    width: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct AgentView {
+    using: bool,
+    action: Option<String>,
+    at: Option<u64>,
+}
+
+/// What the main window gets of a lane's browser.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct LaneView {
+    thread: Uuid,
+    tabs: Vec<TabView>,
+    active: Option<u64>,
+    keep: bool,
+    agent: AgentView,
+    stopped: bool,
+}
+
+/// One agent call under way: the agent drives the lane's browser until this is dropped, and `AGENT_FOR` starts then.
+struct Acting {
+    browsers: Arc<Browsers>,
+    thread: Uuid,
+}
+
+impl Drop for Acting {
+    fn drop(&mut self) {
+        self.browsers.lane(self.thread, |lane| {
+            // An archived lane started over at none.
+            lane.calls = lane.calls.saturating_sub(1);
+            // Stop took the agent away: the call's end doesn't bring it back.
+            if let Some(agent) = &mut lane.agent {
+                agent.at = Instant::now();
+            }
+        });
+    }
+}
+
+/// Every lane's browser.
+#[derive(Default)]
+pub(crate) struct Browsers {
+    lanes: Mutex<HashMap<Uuid, Lane>>,
+    next: AtomicU64,
+    /// Lanes whose own profile is on (sign-ins kept), and where that list is saved.
+    keep: Mutex<BTreeSet<Uuid>>,
+    keep_file: Option<PathBuf>,
+    /// Cloud runs' live previews: each run's lane. What the window gets of one names no address and no title.
+    previews: Mutex<HashMap<Uuid, Uuid>>,
+}
+
+impl Browsers {
+    /// The lanes' browsers, with the lanes that keep sign-ins read from `file` (a missing or unreadable file keeps none).
+    pub(crate) fn new(file: PathBuf) -> Self {
+        let keep = std::fs::read(&file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Vec<Uuid>>(&bytes).ok())
+            .map(|lanes| lanes.into_iter().take(1000).collect())
+            .unwrap_or_default();
+        Browsers {
+            keep: Mutex::new(keep),
+            keep_file: Some(file),
+            ..Default::default()
+        }
+    }
+
+    fn lane<R>(&self, thread: Uuid, f: impl FnOnce(&mut Lane) -> R) -> R {
+        f(self.lanes.lock().unwrap().entry(thread).or_default())
+    }
+
+    fn next_id(&self) -> u64 {
+        self.next.fetch_add(1, Ordering::Relaxed) + 1
+    }
+
+    pub(crate) fn keeps(&self, thread: Uuid) -> bool {
+        self.keep.lock().unwrap().contains(&thread)
+    }
+
+    fn set_keep(&self, thread: Uuid, keep: bool) -> Result<(), Failure> {
+        let list = {
+            let mut lanes = self.keep.lock().unwrap();
+            if keep {
+                lanes.insert(thread);
+            } else {
+                lanes.remove(&thread);
+            }
+            lanes.iter().copied().collect::<Vec<_>>()
+        };
+        let Some(file) = &self.keep_file else { return Ok(()) };
+        let saved = file
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(file, serde_json::to_vec(&list).unwrap_or_default()));
+        saved.map_err(|_| Failure::new("browserFailed", "Vix Code couldn't save that setting."))
+    }
+
+    pub(crate) fn view(&self, thread: Uuid) -> LaneView {
+        let keep = self.keeps(thread);
+        let preview = self.is_preview(thread);
+        let shown = |text: &str| if preview { String::new() } else { text.to_string() };
+        let lanes = self.lanes.lock().unwrap();
+        let lane = lanes.get(&thread);
+        let using = lane.is_some_and(Lane::agent_using);
+        LaneView {
+            thread,
+            tabs: lane
+                .map(|lane| {
+                    lane.tabs
+                        .iter()
+                        .map(|tab| TabView {
+                            id: tab.id,
+                            url: shown(&tab.url),
+                            title: shown(&tab.title),
+                            loading: tab.loading,
+                            can_back: tab.can_back,
+                            can_forward: tab.can_forward,
+                            width: tab.width,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default(),
+            active: lane.and_then(|lane| lane.active),
+            keep,
+            agent: AgentView {
+                using,
+                action: lane
+                    .and_then(|lane| lane.agent.as_ref())
+                    .filter(|_| using)
+                    .map(|agent| agent.action.clone()),
+                at: lane.and_then(|lane| lane.agent.as_ref()).map(|agent| agent.at_ms),
+            },
+            stopped: lane.is_some_and(|lane| lane.stopped),
+        }
+    }
+
+    /// `lane` shows `run`'s live preview from now on; answers the lane that did.
+    fn start_preview(&self, run: Uuid, lane: Uuid) -> Option<Uuid> {
+        let mut previews = self.previews.lock().unwrap();
+        let before = previews.insert(run, lane);
+        // Kept private until its tabs are gone, under a key of its own.
+        if let Some(before) = before {
+            previews.insert(before, before);
+        }
+        before
+    }
+
+    fn forget_preview(&self, lane: Uuid) {
+        self.previews.lock().unwrap().retain(|_, each| *each != lane);
+    }
+
+    fn is_preview(&self, lane: Uuid) -> bool {
+        self.previews.lock().unwrap().values().any(|each| *each == lane)
+    }
+
+    fn preview_lanes(&self) -> Vec<Uuid> {
+        self.previews.lock().unwrap().values().copied().collect()
+    }
+
+    fn add_tab(&self, thread: Uuid, id: u64, url: &str, by_agent: bool) -> Result<(), Failure> {
+        self.lane(thread, |lane| {
+            if lane.tabs.len() >= MAX_TABS {
+                return Err(Failure::new(
+                    "browserTooManyTabs",
+                    &format!("A lane's browser has at most {MAX_TABS} tabs. Close one first."),
+                ));
+            }
+            lane.tabs.push(Tab {
+                id,
+                url: url.to_string(),
+                title: String::new(),
+                loading: true,
+                can_back: false,
+                can_forward: false,
+                width: OPENS_AT.0 as u32,
+                loads: watch::channel(0).0,
+                pick: None,
+                by_agent,
+            });
+            lane.active = Some(id);
+            Ok(())
+        })
+    }
+
+    /// A tab's window went: it is forgotten, its pick ends with nothing, and another tab becomes the active one.
+    fn tab_closed(&self, thread: Uuid, id: u64) {
+        self.lane(thread, |lane| {
+            if let Some(index) = lane.tabs.iter().position(|tab| tab.id == id) {
+                let tab = lane.tabs.remove(index);
+                if let Some((_, send)) = tab.pick {
+                    let _ = send.send(Answer::Nothing);
+                }
+            }
+            if lane.active == Some(id) {
+                lane.active = lane.tabs.last().map(|tab| tab.id);
+            }
+            if lane.agent_tab == Some(id) {
+                lane.agent_tab = None;
+            }
+        });
+    }
+
+    fn has_tab(&self, thread: Uuid, id: u64) -> bool {
+        self.lane(thread, |lane| lane.tabs.iter().any(|tab| tab.id == id))
+    }
+
+    fn set_active(&self, thread: Uuid, id: u64) {
+        self.lane(thread, |lane| {
+            if lane.tabs.iter().any(|tab| tab.id == id) {
+                lane.active = Some(id);
+            }
+        });
+    }
+
+    fn page_started(&self, thread: Uuid, id: u64, url: &Url) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                tab.loading = true;
+                // The last page's title never shows as this one's.
+                if Url::parse(&tab.url).is_ok_and(|last| last.origin() != url.origin()) {
+                    tab.title = String::new();
+                }
+                tab.url = url.to_string();
+                // A navigation while picking ends the pick: the picker's page is gone.
+                if let Some((_, send)) = tab.pick.take() {
+                    let _ = send.send(Answer::Navigated);
+                }
+            }
+        });
+    }
+
+    fn page_finished(&self, thread: Uuid, id: u64, url: &Url) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                tab.loading = false;
+                tab.url = url.to_string();
+                tab.loads.send_modify(|count| *count += 1);
+            }
+        });
+    }
+
+    fn set_title(&self, thread: Uuid, id: u64, title: &str) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                tab.title = policy::title(title);
+            }
+        });
+    }
+
+    fn set_history(&self, thread: Uuid, id: u64, back: bool, forward: bool) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                tab.can_back = back;
+                tab.can_forward = forward;
+            }
+        });
+    }
+
+    /// The page's new width; false when it's the one already known.
+    fn set_width(&self, thread: Uuid, id: u64, width: u32) -> bool {
+        self.lane(thread, |lane| {
+            lane.tab(id).is_some_and(|tab| std::mem::replace(&mut tab.width, width) != width)
+        })
+    }
+
+    fn loads(&self, thread: Uuid, id: u64) -> Option<watch::Receiver<u64>> {
+        self.lane(thread, |lane| lane.tab(id).map(|tab| tab.loads.subscribe()))
+    }
+
+    fn loading(&self, thread: Uuid, id: u64) -> bool {
+        self.lane(thread, |lane| lane.tab(id).is_some_and(|tab| tab.loading))
+    }
+
+    fn tab_page(&self, thread: Uuid, id: u64) -> (String, String) {
+        self.lane(thread, |lane| {
+            lane.tab(id).map(|tab| (tab.url.clone(), tab.title.clone())).unwrap_or_default()
+        })
+    }
+
+    /// The origins an agent's pages may reach in this lane now, or None when no agent is driving it.
+    pub(crate) fn agent_origins(&self, thread: Uuid) -> Option<Origins> {
+        self.lanes
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .filter(|lane| lane.agent_using())
+            .and_then(|lane| lane.agent.as_ref().map(|agent| agent.origins.clone()))
+    }
+
+    fn note_blocked(&self, thread: Uuid, origin: String) {
+        self.lane(thread, |lane| lane.blocked = Some(origin));
+    }
+
+    /// An agent call begins: refused after Stop; otherwise the agent drives the lane's browser with these origins until
+    /// the answer is dropped, and for `AGENT_FOR` after.
+    fn agent_acts(self: &Arc<Self>, thread: Uuid, origins: Origins, action: String) -> Result<Acting, Failure> {
+        self.lane(thread, |lane| {
+            if lane.stopped {
+                return Err(stopped());
+            }
+            lane.blocked = None;
+            lane.agent = Some(Agent {
+                origins,
+                at: Instant::now(),
+                at_ms: now_ms(),
+                action,
+            });
+            lane.calls += 1;
+            Ok(())
+        })?;
+        Ok(Acting {
+            browsers: self.clone(),
+            thread,
+        })
+    }
+
+    fn take_blocked(&self, thread: Uuid) -> Option<String> {
+        self.lane(thread, |lane| lane.blocked.take())
+    }
+
+    /// Stop: the agent's control ends now; the call running fails and later ones are refused.
+    pub(crate) fn stop(&self, thread: Uuid) {
+        self.lane(thread, |lane| {
+            lane.stopped = true;
+            lane.agent = None;
+            lane.stop.notify_waiters();
+        });
+    }
+
+    pub(crate) fn allow(&self, thread: Uuid) {
+        self.lane(thread, |lane| lane.stopped = false);
+    }
+
+    /// The tab an agent's call acts on: opened for it, or switched to by it. Never the person's active tab for want of one.
+    fn agent_tab(&self, thread: Uuid) -> Option<u64> {
+        self.lane(thread, |lane| lane.agent_tab.filter(|id| lane.tabs.iter().any(|tab| tab.id == *id)))
+    }
+
+    fn set_agent_tab(&self, thread: Uuid, id: u64) {
+        self.lane(thread, |lane| {
+            lane.agent_tab = Some(id);
+            lane.active = Some(id);
+        });
+    }
+
+    /// The lane's tabs as an agent reads them.
+    fn agent_tabs(&self, thread: Uuid, own: &[Url], origins: &Origins) -> Value {
+        let current = self.agent_tab(thread);
+        self.lane(thread, |lane| {
+            lane.tabs
+                .iter()
+                .map(|tab| {
+                    let mut seen = tab.for_agent(own, origins);
+                    seen["current"] = json!(Some(tab.id) == current);
+                    seen
+                })
+                .collect()
+        })
+    }
+
+    /// A tab opened for the agent that isn't among `known` (a link it clicked opened it).
+    fn opened_for_agent(&self, thread: Uuid, known: &[(u64, String)]) -> Option<u64> {
+        self.lane(thread, |lane| {
+            lane.tabs
+                .iter()
+                .find(|tab| tab.by_agent && !known.iter().any(|(id, _)| *id == tab.id))
+                .map(|tab| tab.id)
+        })
+    }
+
+    /// Whether an agent may close the tab: only one opened for it.
+    fn agent_may_close(&self, thread: Uuid, id: u64) -> Result<(), Failure> {
+        self.lane(thread, |lane| match lane.tab(id) {
+            None => Err(no_such_tab()),
+            Some(tab) if !tab.by_agent => Err(Failure::new(
+                "browserRefused",
+                "The person opened that tab, so it stays. You can close the tabs you opened.",
+            )),
+            Some(_) => Ok(()),
+        })
+    }
+
+    fn tab_ids(&self, thread: Uuid) -> Vec<(u64, String)> {
+        self.lane(thread, |lane| lane.tabs.iter().map(|tab| (tab.id, tab.url.clone())).collect())
+    }
+
+    fn start_pick(&self, thread: Uuid, id: u64, pick: u64, send: oneshot::Sender<Answer>) -> Result<(), Failure> {
+        self.lane(thread, |lane| {
+            let tab = lane.tab(id).ok_or_else(no_tab)?;
+            if tab.pick.is_some() {
+                return Err(Failure::new(
+                    "pickBusy",
+                    "Already picking in this tab. Click an element there, or press Esc.",
+                ));
+            }
+            tab.pick = Some((pick, send));
+            Ok(())
+        })
+    }
+
+    fn end_pick(&self, thread: Uuid, id: u64, pick: u64, answer: Answer) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                if tab.pick.as_ref().is_some_and(|(current, _)| *current == pick) {
+                    if let Some((_, send)) = tab.pick.take() {
+                        let _ = send.send(answer);
+                    }
+                }
+            }
+        });
+    }
+}
+
+fn stopped() -> Failure {
+    Failure::new(
+        "browserStopped",
+        "The person stopped your control of this lane's browser. Don't use the browser again unless they ask you to.",
+    )
+}
+
+fn no_tab() -> Failure {
+    Failure::new("browserNoPage", "That tab isn't open any more.")
+}
+
+fn no_such_tab() -> Failure {
+    Failure::new("browserNoPage", "That tab isn't open. vixentio_web_tabs lists the open ones.")
+}
+
+fn unavailable() -> Failure {
+    Failure::new(
+        "browserUnavailable",
+        "The browser is available on macOS. Open the page in your own browser.",
+    )
+}
+
+fn failed() -> Failure {
+    Failure::new("browserFailed", "The browser couldn't do that. Try again.")
+}
+
+/// The window's title: the page's title, and that an agent is using it while one is.
+fn native_title(title: &str, agent: bool) -> String {
+    let page = if title.is_empty() { "Browser" } else { title };
+    if agent {
+        format!("Agent is using the browser · {page}")
+    } else {
+        page.to_string()
+    }
+}
+
+fn emit(app: &AppHandle, browsers: &Browsers, thread: Uuid) {
+    let view = browsers.view(thread);
+    let preview = browsers.is_preview(thread);
+    for tab in &view.tabs {
+        if let Some(window) = app.get_webview_window(&label(thread, tab.id)) {
+            let title = if preview {
+                "Live preview".to_string()
+            } else {
+                native_title(&tab.title, view.agent.using)
+            };
+            let _ = window.set_title(&title);
+        }
+    }
+    let _ = app.emit_to("main", "browser://state", json!({ "thread": thread, "lane": view }));
+}
+
+fn browsers(app: &AppHandle) -> Arc<Browsers> {
+    app.state::<Arc<Browsers>>().inner().clone()
+}
+
+#[derive(Debug, Serialize)]
+pub(crate) struct Support {
+    available: bool,
+    pick: bool,
+    profiles: bool,
+}
+
+#[tauri::command]
+pub(crate) fn browser_support() -> Support {
+    let available = cfg!(target_os = "macos");
+    Support {
+        available,
+        pick: available && preview_window::macos_pick_available(),
+        // The lane's own persistent store needs macOS 14, which the app requires.
+        profiles: available,
+    }
+}
+
+/// Whether this computer has the browser at all.
+pub(crate) fn available() -> Result<(), Failure> {
+    if cfg!(target_os = "macos") {
+        Ok(())
+    } else {
+        Err(unavailable())
+    }
+}
+
+/// Opens a cloud run's live preview (cloud_preview.rs) in a lane of its own: a tab that posts `form` to `enter` itself, so
+/// nothing in it is ever part of an address. A preview of the same run that was open closes. Answers the lane's id.
+pub(crate) fn open_preview(app: &AppHandle, run: Uuid, enter: Url, form: String) -> Result<Uuid, Failure> {
+    let browsers = browsers(app);
+    let lane = Uuid::new_v4();
+    if let Some(before) = browsers.start_preview(run, lane) {
+        close_lane(app, before);
+        emit(app, &browsers, before);
+        browsers.forget_preview(before);
+    }
+    let blank = Url::parse("about:blank").map_err(|_| failed())?;
+    let (_, window) = build_tab(app, lane, &enter, blank, true, false)?;
+    let posted = window.with_webview(move |webview| post(&webview, &enter, &form));
+    if posted.is_err() {
+        close_lane(app, lane);
+        return Err(failed());
+    }
+    Ok(lane)
+}
+
+/// Closes every live preview: the account that could open them signed out.
+pub(crate) fn close_previews(app: &AppHandle) {
+    let browsers = browsers(app);
+    for lane in browsers.preview_lanes() {
+        close_lane(app, lane);
+        emit(app, &browsers, lane);
+        browsers.forget_preview(lane);
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn post(webview: &tauri::webview::PlatformWebview, address: &Url, form: &str) {
+    macos::post(webview.inner(), address.as_str(), form);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn post(_webview: &tauri::webview::PlatformWebview, _address: &Url, _form: &str) {}
+
+/// Opens a tab of the lane's browser at `url`. `focus`: bring it forward (the person's own tabs; an agent's open
+/// beside what the person is doing). `by_agent`: opened for an agent, which may close it again.
+fn open_tab(app: &AppHandle, thread: Uuid, url: Url, focus: bool, by_agent: bool) -> Result<u64, Failure> {
+    // A machine's own port lets this window in by a one-time address (machine_ports.rs); any other address is as it is.
+    let start = app
+        .try_state::<Arc<crate::machine_ports::Ports>>()
+        .map_or_else(|| url.clone(), |ports| ports.entry(thread, &url));
+    build_tab(app, thread, &url, start, focus, by_agent).map(|(id, _)| id)
+}
+
+/// The tab's window, known as `url` and first loading `start`.
+fn build_tab(
+    app: &AppHandle,
+    thread: Uuid,
+    url: &Url,
+    start: Url,
+    focus: bool,
+    by_agent: bool,
+) -> Result<(u64, tauri::WebviewWindow), Failure> {
+    available()?;
+    let browsers = browsers(app);
+    let id = browsers.next_id();
+    browsers.add_tab(thread, id, url.as_str(), by_agent)?;
+    let own = preview_window::own_origins(app);
+    let keep = browsers.keeps(thread);
+    let navigation = browsers.clone();
+    let rules = own.clone();
+    let opener = app.clone();
+    let loads = browsers.clone();
+    let titles = browsers.clone();
+    let mut builder = tauri::WebviewWindowBuilder::new(app, label(thread, id), tauri::WebviewUrl::External(start))
+        .title(native_title("", false))
+        .inner_size(OPENS_AT.0, OPENS_AT.1)
+        .min_inner_size(360.0, 280.0)
+        .focused(focus)
+        .on_navigation(move |url| {
+            let agent = navigation.agent_origins(thread);
+            let allowed = navigation_allowed(url, &rules, agent.as_ref());
+            if !allowed && agent.is_some() && web_address(url, &rules) {
+                navigation.note_blocked(thread, origin_of(url));
+            }
+            allowed
+        })
+        // A page's new window becomes a tab of the lane's browser when it may go there; never a window of its own.
+        .on_new_window(move |url, _| {
+            let app = opener.clone();
+            let agent = browsers_of(&app).agent_origins(thread);
+            if navigation_allowed(&url, &preview_window::own_origins(&app), agent.as_ref()) && url.scheme() != "about" {
+                tauri::async_runtime::spawn(async move {
+                    let _ = open_tab(&app, thread, url, agent.is_none(), agent.is_some());
+                });
+            }
+            tauri::webview::NewWindowResponse::Deny
+        })
+        // Downloads are off.
+        .on_download(|_, _| false)
+        .on_page_load(move |window, payload| {
+            let app = window.app_handle().clone();
+            match payload.event() {
+                tauri::webview::PageLoadEvent::Started => loads.page_started(thread, id, payload.url()),
+                tauri::webview::PageLoadEvent::Finished => {
+                    loads.page_finished(thread, id, payload.url());
+                    let history = loads.clone();
+                    let events = app.clone();
+                    let _ = window.with_webview(move |webview| {
+                        let (back, forward) = history_of(&webview);
+                        history.set_history(thread, id, back, forward);
+                        emit(&events, &history, thread);
+                    });
+                }
+            }
+            emit(&app, &loads, thread);
+        })
+        .on_document_title_changed(move |window, title| {
+            titles.set_title(thread, id, &title);
+            emit(window.app_handle(), &titles, thread);
+        })
+        // The console recorder: the page's own console lines and dialogs, for the person and the agent to read.
+        .initialization_script(RECORDER)
+        .disable_drag_drop_handler()
+        .devtools(cfg!(debug_assertions));
+    #[cfg(target_os = "macos")]
+    {
+        builder = builder.tabbing_identifier(&format!("vixcode-browser-{}", thread.as_hyphenated()));
+    }
+    builder = if keep {
+        // The lane's own store, kept between launches, apart from every other lane's and the app's.
+        builder.incognito(false).profile_identifier(*thread.as_bytes())
+    } else {
+        // Cookies and storage in memory only, gone with the tab.
+        builder.incognito(true)
+    };
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(_) => {
+            browsers.tab_closed(thread, id);
+            return Err(Failure::new("browserFailed", "Vix Code couldn't open the browser."));
+        }
+    };
+    let closed = browsers.clone();
+    let events = app.clone();
+    let page = window.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Destroyed => {
+            closed.tab_closed(thread, id);
+            emit(&events, &closed, thread);
+        }
+        tauri::WindowEvent::Resized(size) => {
+            let width = size.to_logical::<f64>(page.scale_factor().unwrap_or(1.0)).width.round() as u32;
+            if closed.set_width(thread, id, width) {
+                emit(&events, &closed, thread);
+            }
+        }
+        _ => {}
+    });
+    group(app, thread, id, &window);
+    emit(app, &browsers, thread);
+    Ok((id, window))
+}
+
+fn browsers_of(app: &AppHandle) -> Arc<Browsers> {
+    browsers(app)
+}
+
+/// Puts a new tab into the window of the lane's other tabs (macOS's own tabs).
+fn group(app: &AppHandle, thread: Uuid, id: u64, window: &tauri::WebviewWindow) {
+    #[cfg(target_os = "macos")]
+    {
+        let other = app
+            .webview_windows()
+            .into_iter()
+            .find(|(name, _)| tab_of(name).is_some_and(|(lane, tab)| lane == thread && tab != id))
+            .map(|(_, window)| window);
+        if let Some(other) = other {
+            let new = window.clone();
+            let _ = app.run_on_main_thread(move || {
+                if let (Ok(existing), Ok(added)) = (other.ns_window(), new.ns_window()) {
+                    macos::add_tab(existing, added);
+                }
+            });
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, thread, id, window);
+}
+
+fn tab_window(app: &AppHandle, thread: Uuid, tab: u64) -> Result<tauri::WebviewWindow, Failure> {
+    if !browsers(app).has_tab(thread, tab) {
+        return Err(no_tab());
+    }
+    app.get_webview_window(&label(thread, tab)).ok_or_else(no_tab)
+}
+
+#[tauri::command]
+pub(crate) fn browser_state(browsers: State<'_, Arc<Browsers>>, thread: Uuid) -> LaneView {
+    browsers.view(thread)
+}
+
+/// A new tab at the typed address, or at the lane's dev server when `address` is None.
+#[tauri::command]
+pub(crate) async fn browser_open(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread: Uuid,
+    address: Option<String>,
+) -> Result<LaneView, Failure> {
+    let own = preview_window::own_origins(&app);
+    let url = match address {
+        Some(address) => typed_address(&address, &own)?,
+        None => {
+            let port = preview_window::running_port(&state, thread)
+                .await
+                .map_err(|_| Failure::new("browserNoServer", "Start the dev server first, or type an address."))?;
+            preview_window::pinned_address(&format!("http://127.0.0.1:{port}/"), port, &own)?
+        }
+    };
+    open_tab(&app, thread, url, true, false)?;
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_navigate(app: AppHandle, thread: Uuid, tab: u64, address: String) -> Result<LaneView, Failure> {
+    let url = typed_address(&address, &preview_window::own_origins(&app))?;
+    tab_window(&app, thread, tab)?.navigate(url).map_err(|_| failed())?;
+    browsers(&app).set_active(thread, tab);
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_back(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
+    go(&tab_window(&app, thread, tab)?, true)?;
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_forward(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
+    go(&tab_window(&app, thread, tab)?, false)?;
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_reload(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
+    tab_window(&app, thread, tab)?.reload().map_err(|_| failed())?;
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_show(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
+    let window = tab_window(&app, thread, tab)?;
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    browsers(&app).set_active(thread, tab);
+    emit(&app, &browsers(&app), thread);
+    Ok(browsers(&app).view(thread))
+}
+
+/// Makes the page `width` points wide, as an agent's page size does. The view says the width it got: a small screen may
+/// give less.
+#[tauri::command]
+pub(crate) async fn browser_width(app: AppHandle, thread: Uuid, tab: u64, width: u32) -> Result<LaneView, Failure> {
+    let window = tab_window(&app, thread, tab)?;
+    let scale = window.scale_factor().map_err(|_| failed())?;
+    let height = window.inner_size().map_err(|_| failed())?.to_logical::<f64>(scale).height;
+    let (width, height) =
+        policy::width_size(width, height).ok_or_else(|| Failure::invalid("A page can be 360 to 2560 points wide here."))?;
+    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+    Ok(browsers(&app).view(thread))
+}
+
+#[tauri::command]
+pub(crate) async fn browser_close(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
+    if let Ok(window) = tab_window(&app, thread, tab) {
+        window.destroy().map_err(|_| failed())?;
+    }
+    browsers(&app).tab_closed(thread, tab);
+    Ok(browsers(&app).view(thread))
+}
+
+/// Picks an element in one of the lane's tabs, as in the preview window (design mode included).
+#[tauri::command]
+pub(crate) async fn browser_pick(app: AppHandle, thread: Uuid, tab: u64) -> Result<PickOutcome, Failure> {
+    if !preview_window::macos_pick_available() {
+        return Err(Failure::new("pickUnsupported", "Picking an element needs a newer macOS."));
+    }
+    let window = tab_window(&app, thread, tab)?;
+    let browsers = browsers(&app);
+    let (send, answer) = oneshot::channel();
+    let pick = browsers.next_id();
+    browsers.start_pick(thread, tab, pick, send)?;
+    let _ = window.set_focus();
+    let ending = browsers.clone();
+    if let Err(failure) = preview_window::run_picker(&window, move |answer| ending.end_pick(thread, tab, pick, answer)) {
+        browsers.end_pick(thread, tab, pick, Answer::Failed);
+        return Err(failure);
+    }
+    let answer = tokio::time::timeout(PICK_WAIT, answer).await;
+    browsers.end_pick(thread, tab, pick, Answer::Nothing);
+    let Ok(Ok(answer)) = answer else {
+        return Ok(PickOutcome::Cancelled);
+    };
+    preview_window::finish_pick(&app, &window, thread, answer).await
+}
+
+#[tauri::command]
+pub(crate) async fn browser_console(app: AppHandle, thread: Uuid, tab: u64, after: u64) -> Result<policy::ConsoleRead, Failure> {
+    let window = tab_window(&app, thread, tab)?;
+    read_console(&window, "", after, &[], policy::CONSOLE_ENTRIES).await
+}
+
+/// `origin`: the page an agent's call was checked for; empty for the person's own look.
+async fn read_console(page: &impl Page, origin: &str, after: u64, levels: &[String], limit: usize) -> Result<policy::ConsoleRead, Failure> {
+    let empty = policy::ConsoleRead {
+        entries: Vec::new(),
+        next: after,
+        dropped: 0,
+    };
+    let arguments = vec![("after", after.to_string()), ("origin", origin.to_string())];
+    match page.run(World::Page, READER, arguments).await? {
+        Some(raw) if raw == "moved" => Err(page_refusal("moved")),
+        Some(raw) => Ok(clean_console(&raw, after, levels, limit).unwrap_or(empty)),
+        None => Ok(empty),
+    }
+}
+
+/// Turns the lane's own profile on or off; the lane's open tabs open again at their addresses in the chosen store.
+#[tauri::command]
+pub(crate) async fn browser_set_profile(app: AppHandle, thread: Uuid, keep: bool) -> Result<LaneView, Failure> {
+    let browsers = browsers(&app);
+    if browsers.keeps(thread) != keep {
+        browsers.set_keep(thread, keep)?;
+        reopen(&app, thread).await;
+    }
+    Ok(browsers.view(thread))
+}
+
+async fn reopen(app: &AppHandle, thread: Uuid) {
+    let tabs = browsers(app).tab_ids(thread);
+    close_lane(app, thread);
+    for (_, address) in tabs {
+        if let Ok(url) = Url::parse(&address) {
+            if web_address(&url, &preview_window::own_origins(app)) {
+                let _ = open_tab(app, thread, url, false, false);
+            }
+        }
+    }
+}
+
+fn tabs_at(app: &AppHandle, thread: Uuid, address: &Url) -> Vec<u64> {
+    let at = |url: &str| Url::parse(url).is_ok_and(|url| url.origin() == address.origin());
+    let tabs = browsers(app).tab_ids(thread).into_iter();
+    tabs.filter(|(_, url)| at(url)).map(|(id, _)| id).collect()
+}
+
+/// Shows a machine's port (machine_ports.rs): in the window it has, taken to `address` when `go`, or in a new one.
+pub(crate) fn show_page(app: &AppHandle, thread: Uuid, address: Url, go: bool) -> Result<(), Failure> {
+    let Some(window) = tabs_at(app, thread, &address)
+        .first()
+        .and_then(|&tab| app.get_webview_window(&label(thread, tab)))
+    else {
+        return open_tab(app, thread, address, true, false).map(|_| ());
+    };
+    if go {
+        window.navigate(address).map_err(|_| failed())?;
+    }
+    let _ = window.unminimize();
+    let _ = window.show();
+    let _ = window.set_focus();
+    Ok(())
+}
+
+pub(crate) fn close_pages(app: &AppHandle, thread: Uuid, address: &Url) {
+    for tab in tabs_at(app, thread, address) {
+        if let Some(window) = app.get_webview_window(&label(thread, tab)) {
+            let _ = window.destroy();
+        }
+        browsers(app).tab_closed(thread, tab);
+    }
+}
+
+pub(crate) fn close_lane(app: &AppHandle, thread: Uuid) {
+    let browsers = browsers(app);
+    for (id, _) in browsers.tab_ids(thread) {
+        if let Some(window) = app.get_webview_window(&label(thread, id)) {
+            let _ = window.destroy();
+        }
+        browsers.tab_closed(thread, id);
+    }
+}
+
+/// Closes the lane's tabs and deletes the sign-ins its own profile kept.
+#[tauri::command]
+pub(crate) async fn browser_forget_profile(app: AppHandle, thread: Uuid) -> Result<LaneView, Failure> {
+    let browsers = browsers(&app);
+    close_lane(&app, thread);
+    browsers.set_keep(thread, false)?;
+    emit(&app, &browsers, thread);
+    // WebKit deletes a store only once no web view uses it: the closed tabs' web views go a moment after.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    forget_store(&app, thread).await?;
+    Ok(browsers.view(thread))
+}
+
+#[cfg(target_os = "macos")]
+async fn forget_store(app: &AppHandle, thread: Uuid) -> Result<(), Failure> {
+    let (send, done) = oneshot::channel();
+    app.run_on_main_thread(move || {
+        macos::forget(thread, move |ok| {
+            let _ = send.send(ok);
+        })
+    })
+    .map_err(|_| failed())?;
+    match tokio::time::timeout(Duration::from_secs(5), done).await {
+        Ok(Ok(true)) => Ok(()),
+        _ => Err(Failure::new(
+            "browserForgetFailed",
+            "Vix Code couldn't delete this lane's sign-ins yet. Try again in a moment.",
+        )),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn forget_store(_app: &AppHandle, _thread: Uuid) -> Result<(), Failure> {
+    Ok(())
+}
+
+#[tauri::command]
+pub(crate) fn browser_stop_agent(app: AppHandle, thread: Uuid) -> LaneView {
+    let browsers = browsers(&app);
+    browsers.stop(thread);
+    emit(&app, &browsers, thread);
+    browsers.view(thread)
+}
+
+#[tauri::command]
+pub(crate) fn browser_allow_agent(app: AppHandle, thread: Uuid) -> LaneView {
+    let browsers = browsers(&app);
+    browsers.allow(thread);
+    emit(&app, &browsers, thread);
+    browsers.view(thread)
+}
+
+/// Every tab of every lane, at quit.
+pub(crate) fn close_all(app: &AppHandle) {
+    for (name, window) in app.webview_windows() {
+        if tab_of(&name).is_some() {
+            let _ = window.destroy();
+        }
+    }
+}
+
+fn go(window: &tauri::WebviewWindow, back: bool) -> Result<(), Failure> {
+    window.with_webview(move |webview| history_go(&webview, back)).map_err(|_| failed())
+}
+
+#[cfg(target_os = "macos")]
+fn history_go(webview: &tauri::webview::PlatformWebview, back: bool) {
+    macos::go(webview.inner(), back);
+}
+
+#[cfg(not(target_os = "macos"))]
+fn history_go(_webview: &tauri::webview::PlatformWebview, _back: bool) {}
+
+#[cfg(target_os = "macos")]
+fn history_of(webview: &tauri::webview::PlatformWebview) -> (bool, bool) {
+    macos::history(webview.inner())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn history_of(_webview: &tauri::webview::PlatformWebview) -> (bool, bool) {
+    (false, false)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum World {
+    /// Vix Code's own content world: the page's scripts can't see or call it.
+    Own,
+    /// The page's own world (the console recorder lives there).
+    Page,
+}
+
+/// Runs a fixed script in the tab's main frame with plain string arguments, and answers its string (None when it
+/// answered nothing).
+#[cfg(target_os = "macos")]
+async fn script(
+    window: &tauri::WebviewWindow,
+    world: World,
+    body: &'static str,
+    arguments: Vec<(&'static str, String)>,
+) -> Result<Option<String>, Failure> {
+    let (send, answer) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            macos::run(webview.inner(), body, &arguments, world, move |answer| {
+                let _ = send.send(answer);
+            })
+        })
+        .map_err(|_| failed())?;
+    match tokio::time::timeout(SCRIPT_WAIT, answer).await {
+        Ok(Ok(Answer::Text(text))) => Ok(Some(text)),
+        Ok(Ok(Answer::Nothing)) => Ok(None),
+        Ok(Ok(Answer::Navigated)) => Err(Failure::new(
+            "browserNoPage",
+            "The page changed while Vix Code was reading it. Try again.",
+        )),
+        Ok(Ok(Answer::Failed)) | Ok(Err(_)) => Err(failed()),
+        Err(_) => Err(Failure::new("browserTimeout", "The page didn't answer in time.")),
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn script(
+    _window: &tauri::WebviewWindow,
+    _world: World,
+    _body: &'static str,
+    _arguments: Vec<(&'static str, String)>,
+) -> Result<Option<String>, Failure> {
+    let _ = (PAGE, World::Own, World::Page);
+    Err(unavailable())
+}
+
+/// What an agent's call uses of a tab's window (a test gives it a page of its own).
+trait Page: Sync {
+    /// The address the window is at now, or is going to; None when nothing is loaded.
+    fn address(&self) -> Option<Url>;
+    fn run(
+        &self,
+        world: World,
+        body: &'static str,
+        arguments: Vec<(&'static str, String)>,
+    ) -> impl Future<Output = Result<Option<String>, Failure>> + Send;
+}
+
+impl Page for tauri::WebviewWindow {
+    fn address(&self) -> Option<Url> {
+        self.url().ok()
+    }
+
+    async fn run(&self, world: World, body: &'static str, arguments: Vec<(&'static str, String)>) -> Result<Option<String>, Failure> {
+        script(self, world, body, arguments).await
+    }
+}
+
+/// The tab one agent call uses. The person can go anywhere in it at any time, so its page is checked right before each
+/// use (`check`), by the script itself once it runs in the page (`origin`), and again before anything read is answered.
+struct AgentTab<'a, P> {
+    id: u64,
+    page: P,
+    own: &'a [Url],
+    origins: &'a Origins,
+}
+
+impl<P: Page> AgentTab<'_, P> {
+    /// The page's origin, when the agent may use the page the tab is on now.
+    fn check(&self) -> Result<String, Failure> {
+        let address = self.page.address().ok_or_else(|| {
+            Failure::new(
+                "browserNoPage",
+                "Your tab has no page loaded. Go to one with vixentio_web_navigate.",
+            )
+        })?;
+        policy::agent_page(&address, self.own, self.origins)
+    }
+
+    /// The person is on a page of their own there.
+    fn is_the_persons(&self) -> bool {
+        self.page
+            .address()
+            .is_some_and(|address| policy::agent_page(&address, self.own, self.origins).is_err())
+    }
+
+    /// Runs one operation of the agent's script.
+    async fn act(&self, op: &str, fill: &[(&'static str, String)]) -> Result<Value, Failure> {
+        page_op(&self.page, &self.check()?, op, fill).await
+    }
+
+    /// The same for what the agent gets to read: thrown away when the tab has left the page meanwhile.
+    async fn read(&self, op: &str, fill: &[(&'static str, String)]) -> Result<Value, Failure> {
+        let answer = self.act(op, fill).await?;
+        self.check()?;
+        Ok(answer)
+    }
+
+    async fn console(&self, after: u64, levels: &[String]) -> Result<policy::ConsoleRead, Failure> {
+        let read = read_console(&self.page, &self.check()?, after, levels, 100).await?;
+        self.check()?;
+        Ok(read)
+    }
+}
+
+/// The agent's script with its arguments; every argument is always given (the script reads each by name).
+async fn page_op(page: &impl Page, origin: &str, op: &str, fill: &[(&'static str, String)]) -> Result<Value, Failure> {
+    let mut arguments: Vec<(&'static str, String)> = [
+        "op",
+        "origin",
+        "ref",
+        "text",
+        "submit",
+        "key",
+        "direction",
+        "amount",
+        "option",
+        "to",
+    ]
+    .into_iter()
+    .map(|name| (name, String::new()))
+    .collect();
+    arguments[0].1 = op.to_string();
+    arguments[1].1 = origin.to_string();
+    for (name, value) in fill {
+        if let Some(slot) = arguments.iter_mut().find(|(key, _)| key == name) {
+            slot.1 = value.clone();
+        }
+    }
+    let raw = page.run(World::Own, PAGE, arguments).await?.ok_or_else(failed)?;
+    if raw.len() > policy::SNAPSHOT_RAW {
+        return Err(failed());
+    }
+    let value: Value = serde_json::from_str(&raw).map_err(|_| failed())?;
+    match value.get("error").and_then(Value::as_str) {
+        None => Ok(value),
+        Some(error) => Err(page_refusal(error)),
+    }
+}
+
+/// The agent's script's refusals, as the agent reads them.
+pub(crate) fn page_refusal(error: &str) -> Failure {
+    match error {
+        "moved" => Failure::new(
+            "browserNoPage",
+            "Your tab was going to another page, so nothing was read or done. Wait for the page, then try again.",
+        ),
+        "stale" => Failure::new("browserStaleRef", "That element isn't on the page any more. Take a new snapshot."),
+        "file" => Failure::new(
+            "browserFileInput",
+            "Choosing files is the person's to do: Vix Code doesn't click file choosers for an agent.",
+        ),
+        "secret" => Failure::new(
+            "browserSecretField",
+            "That's a password, payment or one-time code field. Vix Code never types into those for an agent; ask the person to fill it in.",
+        ),
+        "notEditable" => Failure::new(
+            "browserFailed",
+            "That element doesn't take typing. Pick a text field from the snapshot.",
+        ),
+        "useSelect" => Failure::new(
+            "browserFailed",
+            "That's a drop-down list. Choose one of its options with vixentio_web_select.",
+        ),
+        "notSelect" => Failure::new(
+            "browserFailed",
+            "That isn't a native drop-down list. Click it, take a new snapshot and click the option.",
+        ),
+        "noOption" => Failure::new(
+            "browserFailed",
+            "The list has no option with that label or value. The snapshot shows its options.",
+        ),
+        "disabled" => Failure::new("browserFailed", "The page has that turned off, so it can't be chosen."),
+        "noDrop" => Failure::new("browserFailed", "The page didn't accept the drop there."),
+        _ => failed(),
+    }
+}
+
+/// `browser.call` from the engine: an agent's call the guard has allowed, checked again here and run in the lane's
+/// browser.
+pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value, Failure> {
+    let call = policy::parse_call(&params)?;
+    if !cfg!(target_os = "macos") {
+        return Err(unavailable());
+    }
+    // Only a lane this app knows: started, forked or put back by this session, or with a copy on disk.
+    let known_to_engine = match app.try_state::<AppState>() {
+        Some(state) => match state.engine.session().await {
+            Ok(session) => session.project_of(call.thread).await.is_some(),
+            Err(_) => false,
+        },
+        None => false,
+    };
+    let has_copy = app
+        .try_state::<Arc<crate::terminal::Terminals>>()
+        .is_some_and(|terminals| terminals.lane_copy(call.thread).is_some());
+    if !known_to_engine && !has_copy {
+        return Err(Failure::new("browserUnavailable", "Vix Code doesn't know that lane."));
+    }
+    let browsers = browsers(app);
+    let (turn, stop) = browsers.lane(call.thread, |lane| (lane.turn.clone(), lane.stop.clone()));
+    let _turn = turn.lock().await;
+    let stopping = stop.notified();
+    tokio::pin!(stopping);
+    stopping.as_mut().enable();
+    let acting = browsers.agent_acts(call.thread, call.origins.clone(), call.tool.action())?;
+    emit(app, &browsers, call.thread);
+    let patience = if call.tool.starts_server() { SERVER_CALL_WAIT } else { CALL_WAIT };
+    let answer = tokio::select! {
+        answer = tokio::time::timeout(patience, run(app, &browsers, &call)) => {
+            answer.unwrap_or_else(|_| Err(Failure::new("browserTimeout", "The browser didn't finish that in time.")))
+        }
+        _ = &mut stopping => Err(stopped()),
+    };
+    drop(acting);
+    expire_later(app.clone(), call.thread);
+    answer
+}
+
+/// Once an agent has been quiet for `AGENT_FOR`, the window and the title say so.
+fn expire_later(app: AppHandle, thread: Uuid) {
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(AGENT_FOR + Duration::from_secs(1)).await;
+        let browsers = browsers(&app);
+        if !browsers.view(thread).agent.using {
+            emit(&app, &browsers, thread);
+        }
+    });
+}
+
+async fn wait_load(browsers: &Browsers, thread: Uuid, tab: u64, mut loads: watch::Receiver<u64>) -> bool {
+    let seen = *loads.borrow_and_update();
+    let done = tokio::time::timeout(LOAD_WAIT, async {
+        loop {
+            if loads.changed().await.is_err() {
+                return false;
+            }
+            if *loads.borrow() != seen && !browsers.loading(thread, tab) {
+                return true;
+            }
+        }
+    })
+    .await;
+    done.unwrap_or(false)
+}
+
+/// After a click, a key or typing: when the page started loading, wait for it.
+async fn settle(browsers: &Browsers, thread: Uuid, tab: u64, loads: watch::Receiver<u64>, before: &str) -> bool {
+    tokio::time::sleep(SETTLE).await;
+    if browsers.loading(thread, tab) {
+        wait_load(browsers, thread, tab, loads).await;
+    }
+    browsers.tab_page(thread, tab).0 != before
+}
+
+/// The lane's dev server's port and state (`policy::server_note`), when the lane has an environment.
+async fn server_state(app: &AppHandle, thread: Uuid) -> Option<(u16, &'static str)> {
+    let state = app.try_state::<AppState>()?;
+    let session = state.engine.session().await.ok()?;
+    let (port, word) = session.environments.server(thread)?;
+    let stopped = session.environments.stopped_by_person(thread);
+    Some((port, if stopped { "stoppedByPerson" } else { word }))
+}
+
+/// The same for a navigation's answer (`policy::dev_server`).
+async fn dev_server(app: &AppHandle, thread: Uuid) -> Option<Value> {
+    server_state(app, thread).await.map(|(port, word)| policy::dev_server(port, word))
+}
+
+/// The lane's own page without its server (it stops when a request is published) can't load again or show the change:
+/// the agent hears at once what to do, rather than after a wait that can't end.
+async fn needs_server(app: &AppHandle, thread: Uuid, tab: &AgentTab<'_, tauri::WebviewWindow>) -> Result<(), Failure> {
+    let Some((port, word)) = server_state(app, thread).await else {
+        return Ok(());
+    };
+    match policy::server_note(word) {
+        Some(note) if tab.page.address().is_some_and(|url| policy::is_lanes_app(&url, Some(port))) => {
+            Err(Failure::new("browserNoPage", note))
+        }
+        _ => Ok(()),
+    }
+}
+
+fn add_dev_server(answer: &mut Value, dev_server: Option<Value>) {
+    if let Some(dev_server) = dev_server {
+        answer["devServer"] = dev_server;
+    }
+}
+
+/// The lane's dev server for an agent: started when it's stopped (only the dev command the person approved), waited for
+/// until it answers. Err only when Vix Code won't start it; a server that failed or still starts is an answer.
+async fn started_server(app: &AppHandle, thread: Uuid) -> Result<(u16, &'static str, Value), Failure> {
+    let state = app.try_state::<AppState>().ok_or_else(failed)?;
+    let variables = app.try_state::<Arc<crate::personal_env::PersonalEnv>>().ok_or_else(failed)?;
+    let (port, word, output) = crate::environments::agent_start(&state, &variables, thread, SERVER_WAIT).await?;
+    Ok((port, word, policy::started_server(port, word, &output)))
+}
+
+/// Opens a tab for the agent and waits for its page.
+async fn agent_open(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call, own: &[Url], url: Url) -> Result<Value, Failure> {
+    let thread = call.thread;
+    let tab = open_tab(app, thread, url, false, true)?;
+    browsers.set_agent_tab(thread, tab);
+    let loaded = match browsers.loads(thread, tab) {
+        Some(loads) if browsers.loading(thread, tab) => wait_load(browsers, thread, tab, loads).await,
+        _ => true,
+    };
+    let mut answer = page_answer(browsers, call, own, tab);
+    answer["loaded"] = json!(loaded);
+    add_dev_server(&mut answer, dev_server(app, thread).await);
+    Ok(answer)
+}
+
+/// What the agent's tab shows now, as the JPEG an agent gets.
+async fn agent_picture(tab: &AgentTab<'_, tauri::WebviewWindow>) -> Result<(Vec<u8>, u64, u64), Failure> {
+    // The click ring is Vix Code's, not the page's: it goes before the picture. The script also checks the page,
+    // before the picture and after it.
+    tab.act("clear", &[]).await?;
+    let picture = viewport_picture(&tab.page)
+        .await
+        .ok_or_else(|| Failure::new("browserFailed", "The picture couldn't be taken."))?;
+    tab.read("clear", &[]).await?;
+    Ok(picture)
+}
+
+fn with_picture(mut answer: Value, (bytes, width, height): (Vec<u8>, u64, u64)) -> Value {
+    use base64::Engine as _;
+    answer["width"] = json!(width);
+    answer["height"] = json!(height);
+    answer["image"] = json!({ "mimeType": "image/jpeg", "data": base64::engine::general_purpose::STANDARD.encode(bytes) });
+    answer
+}
+
+/// Proof is of the lane's own app only: the page the tab is on now must be its dev server's.
+async fn lanes_app(app: &AppHandle, thread: Uuid, tab: &AgentTab<'_, tauri::WebviewWindow>) -> Result<(), Failure> {
+    let port = match app.try_state::<AppState>() {
+        Some(state) => state.engine.session().await?.environments.server(thread).map(|(port, _)| port),
+        None => None,
+    };
+    if tab.page.address().is_some_and(|url| policy::is_lanes_app(&url, port)) {
+        Ok(())
+    } else {
+        Err(Failure::new(
+            "browserRefused",
+            "Proof is of this lane's own app only. Open it with vixentio_web_open and no address.",
+        ))
+    }
+}
+
+fn page_answer(browsers: &Browsers, call: &Call, own: &[Url], tab: u64) -> Value {
+    browsers.lane(call.thread, |lane| {
+        lane.tab(tab)
+            .map(|tab| tab.for_agent(own, &call.origins))
+            .unwrap_or_else(|| json!({ "tab": tab, "url": "", "title": "" }))
+    })
+}
+
+async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<Value, Failure> {
+    let thread = call.thread;
+    let own = preview_window::own_origins(app);
+    let own = own.as_slice();
+    let agents = |id: u64| {
+        Ok::<_, Failure>(AgentTab {
+            id,
+            page: tab_window(app, thread, id)?,
+            own,
+            origins: &call.origins,
+        })
+    };
+    // The agent's tab, on a page it may use.
+    let current = || {
+        let id = browsers.agent_tab(thread).ok_or_else(|| {
+            Failure::new(
+                "browserNoPage",
+                "You have no tab open. Open one with vixentio_web_open, or go on in one of vixentio_web_tabs with vixentio_web_switch_tab.",
+            )
+        })?;
+        let tab = agents(id)?;
+        tab.check()?;
+        Ok::<_, Failure>(tab)
+    };
+    match &call.tool {
+        Tool::StartServer => {
+            let (_, _, server) = started_server(app, thread).await?;
+            Ok(json!({ "devServer": server }))
+        }
+        Tool::Open(None) => {
+            let (port, word, server) = started_server(app, thread).await?;
+            if word != "running" {
+                return Ok(json!({ "loaded": false, "devServer": server }));
+            }
+            let url = agent_address(&format!("http://127.0.0.1:{port}/"), own, &call.origins)?;
+            agent_open(app, browsers, call, own, url).await
+        }
+        Tool::Open(Some(address)) => {
+            let url = agent_address(address, own, &call.origins)?;
+            agent_open(app, browsers, call, own, url).await
+        }
+        Tool::Navigate(address) => {
+            let url = agent_address(address, own, &call.origins)?;
+            // Without a tab, or when the person is on a page of their own in it, the agent gets a new one.
+            let Some(tab) = browsers.agent_tab(thread) else {
+                return agent_open(app, browsers, call, own, url).await;
+            };
+            let tab = agents(tab)?;
+            if tab.is_the_persons() {
+                return agent_open(app, browsers, call, own, url).await;
+            }
+            browsers.set_agent_tab(thread, tab.id);
+            let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
+            tab.page.navigate(url).map_err(|_| failed())?;
+            let loaded = wait_load(browsers, thread, tab.id, loads).await;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["loaded"] = json!(loaded);
+            answer_blocked(browsers, thread, &mut answer);
+            add_dev_server(&mut answer, dev_server(app, thread).await);
+            Ok(answer)
+        }
+        Tool::Tabs => Ok(json!({ "tabs": browsers.agent_tabs(thread, own, &call.origins) })),
+        Tool::SwitchTab(id) => {
+            if !browsers.has_tab(thread, *id) {
+                return Err(no_such_tab());
+            }
+            // The page there is one the agent may use, as if it had opened it.
+            agents(*id)?.check()?;
+            browsers.set_agent_tab(thread, *id);
+            emit(app, browsers, thread);
+            Ok(page_answer(browsers, call, own, *id))
+        }
+        Tool::CloseTab(id) => {
+            browsers.agent_may_close(thread, *id)?;
+            let tab = agents(*id)?;
+            if tab.is_the_persons() {
+                return Err(Failure::new("browserRefused", "The person is using that tab now, so it stays."));
+            }
+            tab.page.destroy().map_err(|_| failed())?;
+            browsers.tab_closed(thread, *id);
+            emit(app, browsers, thread);
+            Ok(json!({ "closed": true, "tabs": browsers.agent_tabs(thread, own, &call.origins) }))
+        }
+        Tool::PageSize(size) => {
+            let tab = current()?;
+            let (width, height) = policy::page_size(size).ok_or_else(failed)?;
+            tab.page.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+            tokio::time::sleep(SETTLE).await;
+            // What the page got, not what was asked for: a small screen may give less height.
+            let seen = tab.read("viewport", &[]).await?;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["width"] = seen["width"].clone();
+            answer["height"] = seen["height"].clone();
+            Ok(answer)
+        }
+        Tool::Back | Tool::Forward | Tool::Reload => {
+            let tab = current()?;
+            if call.tool == Tool::Reload {
+                needs_server(app, thread, &tab).await?;
+            }
+            let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
+            if call.tool == Tool::Reload {
+                tab.page.reload().map_err(|_| failed())?;
+            } else {
+                go(&tab.page, call.tool == Tool::Back)?;
+            }
+            let loaded = wait_load(browsers, thread, tab.id, loads).await;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["loaded"] = json!(loaded);
+            answer_blocked(browsers, thread, &mut answer);
+            add_dev_server(&mut answer, dev_server(app, thread).await);
+            Ok(answer)
+        }
+        Tool::Snapshot => {
+            let tab = current()?;
+            let raw = tab.read("snapshot", &[]).await?;
+            let (text, refs, truncated) = clean_snapshot(&raw.to_string()).ok_or_else(failed)?;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["text"] = json!(text);
+            answer["refs"] = json!(refs);
+            answer["truncated"] = json!(truncated);
+            Ok(answer)
+        }
+        Tool::Click(_)
+        | Tool::Hover(_)
+        | Tool::Select { .. }
+        | Tool::Drag { .. }
+        | Tool::Type { .. }
+        | Tool::Press(_)
+        | Tool::Scroll { .. } => {
+            let tab = current()?;
+            let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
+            let before = browsers.tab_page(thread, tab.id).0;
+            let tabs = browsers.tab_ids(thread);
+            match &call.tool {
+                Tool::Click(target) => tab.act("click", &[("ref", target.clone())]).await?,
+                Tool::Hover(target) => tab.act("hover", &[("ref", target.clone())]).await?,
+                Tool::Select { target, option } => tab.act("select", &[("ref", target.clone()), ("option", option.clone())]).await?,
+                Tool::Drag { target, onto } => tab.act("drag", &[("ref", target.clone()), ("to", onto.clone())]).await?,
+                Tool::Type { target, text, submit } => {
+                    tab.act(
+                        "type",
+                        &[("ref", target.clone()), ("text", text.clone()), ("submit", submit.to_string())],
+                    )
+                    .await?
+                }
+                Tool::Press(key) => tab.act("press", &[("key", key.clone())]).await?,
+                Tool::Scroll { direction, amount, target } => {
+                    tab.act(
+                        "scroll",
+                        &[
+                            ("ref", target.clone().unwrap_or_default()),
+                            ("direction", direction.clone().unwrap_or_default()),
+                            ("amount", amount.to_string()),
+                        ],
+                    )
+                    .await?
+                }
+                _ => unreachable!(),
+            };
+            let navigated = settle(browsers, thread, tab.id, loads, &before).await;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["navigated"] = json!(navigated);
+            // A link that opens a new tab opens it beside this one; the agent goes there with vixentio_web_switch_tab.
+            if let Some(opened) = browsers.opened_for_agent(thread, &tabs) {
+                answer["openedTab"] = json!(opened);
+            }
+            answer_blocked(browsers, thread, &mut answer);
+            Ok(answer)
+        }
+        Tool::Screenshot => {
+            let tab = current()?;
+            let picture = agent_picture(&tab).await?;
+            Ok(with_picture(page_answer(browsers, call, own, tab.id), picture))
+        }
+        Tool::Proof(size) => {
+            let tab = current()?;
+            needs_server(app, thread, &tab).await?;
+            // The lane's own app before the picture and after it: a page may move while it's taken.
+            lanes_app(app, thread, &tab).await?;
+            let earlier = match size {
+                Some(size) => {
+                    let (width, height) = policy::page_size(size).ok_or_else(failed)?;
+                    let earlier = tab.page.inner_size().map_err(|_| failed())?;
+                    tab.page.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+                    tokio::time::sleep(SETTLE).await;
+                    Some(earlier)
+                }
+                None => None,
+            };
+            let picture = agent_picture(&tab).await;
+            // Back to the size the person sees, whatever came of the picture.
+            if let Some(earlier) = earlier {
+                let _ = tab.page.set_size(earlier);
+            }
+            lanes_app(app, thread, &tab).await?;
+            Ok(with_picture(page_answer(browsers, call, own, tab.id), picture?))
+        }
+        Tool::Console { after, levels } => {
+            let tab = current()?;
+            let read = tab.console(*after, levels).await?;
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["entries"] = json!(read.entries);
+            answer["next"] = json!(read.next);
+            answer["dropped"] = json!(read.dropped);
+            Ok(answer)
+        }
+        Tool::Wait(wait) => {
+            let tab = current()?;
+            let met = match wait {
+                Wait::Time(ms) => {
+                    tokio::time::sleep(Duration::from_millis(*ms)).await;
+                    true
+                }
+                Wait::Text(text) => {
+                    poll(|| async {
+                        tab.check()?;
+                        // A page still loading has no text yet: the next look decides.
+                        Ok(tab
+                            .read("hasText", &[("text", text.clone())])
+                            .await
+                            .is_ok_and(|answer| answer["met"] == true))
+                    })
+                    .await?
+                }
+                Wait::Url(part) => {
+                    poll(|| async {
+                        tab.check()?;
+                        Ok(tab
+                            .page
+                            .address()
+                            .is_some_and(|url| policy::agent_page(&url, own, &call.origins).is_ok() && url.as_str().contains(part)))
+                    })
+                    .await?
+                }
+            };
+            let mut answer = page_answer(browsers, call, own, tab.id);
+            answer["met"] = json!(met);
+            Ok(answer)
+        }
+    }
+}
+
+fn answer_blocked(browsers: &Browsers, thread: Uuid, answer: &mut Value) {
+    if let Some(origin) = browsers.take_blocked(thread) {
+        answer["blocked"] = json!(origin);
+        answer["note"] = json!(format!(
+            "The page tried to go to {origin}, which the person hasn't allowed. To ask them, call vixentio_web_navigate with that address."
+        ));
+    }
+}
+
+/// Checks `met` every quarter second for up to 10 seconds, or until it refuses.
+async fn poll<F, Fut>(mut met: F) -> Result<bool, Failure>
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<bool, Failure>>,
+{
+    let until = Instant::now() + Duration::from_secs(10);
+    loop {
+        if met().await? {
+            return Ok(true);
+        }
+        if Instant::now() >= until {
+            return Ok(false);
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+}
+
+#[cfg(target_os = "macos")]
+async fn viewport_picture(window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
+    let (send, answer) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            macos::viewport_jpeg(webview.inner(), move |picture| {
+                let _ = send.send(picture);
+            })
+        })
+        .ok()?;
+    tokio::time::timeout(SCRIPT_WAIT, answer).await.ok()?.ok()?
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn viewport_picture(_window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
+    None
+}
+
+/// WKWebView and NSWindow on the main thread, through objc2's `msg_send!` as `preview_window.rs` does. Scripts run with
+/// `callAsyncJavaScript` (`preview_window::macos::call`) in Vix Code's own content world (`worldWithName:`) or the
+/// page's (`pageWorld`); history is WebKit's own (`goBack`, `canGoBack`); the agent's picture is
+/// `takeSnapshotWithConfiguration` of what the tab shows, made a JPEG through AppKit; a lane's tabs are merged with
+/// `addTabbedWindow:ordered:`; and its kept sign-ins are deleted with `removeDataStoreForIdentifier:` (macOS 14).
+#[cfg(target_os = "macos")]
+mod macos {
+    use std::ffi::c_void;
+    use std::sync::Mutex;
+
+    use block2::RcBlock;
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::{AnyClass, AnyObject, Bool};
+    use objc2::{class, msg_send, sel};
+    use objc2_foundation::{NSError, NSRect, NSString};
+    use uuid::Uuid;
+
+    use super::{Answer, World};
+    use crate::browser_policy::{SCREENSHOT_BYTES, SCREENSHOT_WIDTH};
+
+    const WORLD: &str = "VixCodeBrowser";
+    /// `NSBitmapImageFileTypeJPEG`.
+    const JPEG: usize = 3;
+    /// `NSWindowAbove`.
+    const ABOVE: isize = 1;
+
+    thread_local! {
+        /// Vix Code's content world, made once and kept for the app's life (scripts run on the main thread only).
+        /// WebKit forgets a named world as soon as the last `WKContentWorld` for it is released, and the next
+        /// `worldWithName:` with the same name is a new world with an empty global: made per call, everything the
+        /// agent's script keeps between calls (its refs) was gone by the next call, and every click by ref read as
+        /// stale. `scripts/check-lane-browser-webkit.swift` shows both in real WebKit.
+        static OWN_WORLD: Retained<AnyObject> = {
+            let name = NSString::from_str(WORLD);
+            // SAFETY: a class method on a live class, with a string Rust made.
+            unsafe { msg_send![class!(WKContentWorld), worldWithName: &*name] }
+        };
+    }
+
+    /// Vix Code's own content world: the same object on every call.
+    pub(super) fn own_world() -> Retained<AnyObject> {
+        OWN_WORLD.with(Retained::clone)
+    }
+
+    pub fn run(webview: *mut c_void, body: &str, arguments: &[(&'static str, String)], world: World, done: impl FnOnce(Answer) + 'static) {
+        // SAFETY: class methods on live classes, with strings Rust made, on the main thread.
+        let (world, dictionary): (Retained<AnyObject>, Retained<AnyObject>) = unsafe {
+            let world: Retained<AnyObject> = match world {
+                World::Own => own_world(),
+                World::Page => msg_send![class!(WKContentWorld), pageWorld],
+            };
+            let dictionary: Retained<AnyObject> = msg_send![class!(NSMutableDictionary), dictionary];
+            for (key, value) in arguments {
+                let key = NSString::from_str(key);
+                let value = NSString::from_str(value);
+                let _: () = msg_send![&*dictionary, setObject: &*value, forKey: &*key];
+            }
+            (world, dictionary)
+        };
+        crate::preview_window::macos::call(webview, body, Some(&dictionary), &world, done);
+    }
+
+    pub fn go(webview: *mut c_void, back: bool) {
+        // SAFETY: Tauri's live WKWebView on the main thread.
+        unsafe {
+            let webview = &*(webview as *mut AnyObject);
+            let _: *mut AnyObject = if back {
+                msg_send![webview, goBack]
+            } else {
+                msg_send![webview, goForward]
+            };
+        }
+    }
+
+    /// Loads `address` with `form` as the body of a POST.
+    pub fn post(webview: *mut c_void, address: &str, form: &str) {
+        let Some(request) = form_request(address, form) else { return };
+        // SAFETY: Tauri's live WKWebView on the main thread, with a live NSMutableURLRequest.
+        unsafe {
+            let webview = &*(webview as *mut AnyObject);
+            let _: *mut AnyObject = msg_send![webview, loadRequest: &*request];
+        }
+    }
+
+    pub(super) fn form_request(address: &str, form: &str) -> Option<Retained<AnyObject>> {
+        let (address, post) = (NSString::from_str(address), NSString::from_str("POST"));
+        let (kind, field) = (
+            NSString::from_str("application/x-www-form-urlencoded"),
+            NSString::from_str("Content-Type"),
+        );
+        // SAFETY: class methods on live classes, with strings Rust made; NSData copies the bytes.
+        unsafe {
+            let url: Option<Retained<AnyObject>> = msg_send![class!(NSURL), URLWithString: &*address];
+            let request: Retained<AnyObject> = msg_send![class!(NSMutableURLRequest), requestWithURL: &*url?];
+            let body: Retained<AnyObject> = msg_send![class!(NSData), dataWithBytes: form.as_ptr().cast::<c_void>(), length: form.len()];
+            let _: () = msg_send![&*request, setHTTPMethod: &*post];
+            let _: () = msg_send![&*request, setValue: &*kind, forHTTPHeaderField: &*field];
+            let _: () = msg_send![&*request, setHTTPBody: &*body];
+            Some(request)
+        }
+    }
+
+    pub fn history(webview: *mut c_void) -> (bool, bool) {
+        // SAFETY: Tauri's live WKWebView on the main thread.
+        unsafe {
+            let webview = &*(webview as *mut AnyObject);
+            let back: Bool = msg_send![webview, canGoBack];
+            let forward: Bool = msg_send![webview, canGoForward];
+            (back.as_bool(), forward.as_bool())
+        }
+    }
+
+    pub fn add_tab(existing: *mut c_void, added: *mut c_void) {
+        // SAFETY: two live NSWindows Tauri made, on the main thread.
+        unsafe {
+            let existing = &*(existing as *mut AnyObject);
+            let added = &*(added as *mut AnyObject);
+            let _: () = msg_send![existing, addTabbedWindow: added, ordered: ABOVE];
+        }
+    }
+
+    /// What the tab shows, at most `SCREENSHOT_WIDTH` points wide, as a JPEG within `SCREENSHOT_BYTES` (a second,
+    /// smaller try at lower quality), with its pixel size.
+    pub fn viewport_jpeg(webview: *mut c_void, done: impl FnOnce(Option<(Vec<u8>, u64, u64)>) + 'static) {
+        let done = Mutex::new(Some(done));
+        let handler = RcBlock::new(move |image: *mut AnyObject, _error: *mut NSError| {
+            let Some(done) = done.lock().unwrap().take() else { return };
+            // SAFETY: WebKit passes a live NSImage (or nil) for the handler's duration.
+            done(unsafe { image.as_ref().and_then(|image| jpeg(image)) });
+        });
+        // SAFETY: Tauri's live WKWebView on the main thread; WebKit copies the handler and keeps the configuration.
+        unsafe {
+            let webview = &*(webview as *mut AnyObject);
+            let bounds: NSRect = msg_send![webview, bounds];
+            let configuration: Retained<AnyObject> = msg_send![class!(WKSnapshotConfiguration), new];
+            let width: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: bounds.size.width.min(SCREENSHOT_WIDTH)];
+            let _: () = msg_send![&*configuration, setSnapshotWidth: &*width];
+            let _: () = msg_send![&*configuration, setAfterScreenUpdates: Bool::YES];
+            let _: () = msg_send![webview, takeSnapshotWithConfiguration: &*configuration, completionHandler: &*handler];
+        }
+    }
+
+    unsafe fn jpeg(image: &AnyObject) -> Option<(Vec<u8>, u64, u64)> {
+        let tiff: Option<Retained<AnyObject>> = msg_send![image, TIFFRepresentation];
+        let rep: Option<Retained<AnyObject>> = msg_send![class!(NSBitmapImageRep), imageRepWithData: &*tiff?];
+        let rep = rep?;
+        let width: isize = msg_send![&*rep, pixelsWide];
+        let height: isize = msg_send![&*rep, pixelsHigh];
+        for quality in [0.6, 0.35] {
+            let key = NSString::from_str("NSImageCompressionFactor");
+            let factor: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: quality];
+            let properties: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionaryWithObject: &*factor, forKey: &*key];
+            let data: Option<Retained<AnyObject>> = msg_send![&*rep, representationUsingType: JPEG, properties: &*properties];
+            let Some(data) = data else { continue };
+            let length: usize = msg_send![&*data, length];
+            let bytes: *const u8 = msg_send![&*data, bytes];
+            if !bytes.is_null() && length > 0 && length <= SCREENSHOT_BYTES {
+                return Some((
+                    std::slice::from_raw_parts(bytes, length).to_vec(),
+                    width.max(0) as u64,
+                    height.max(0) as u64,
+                ));
+            }
+        }
+        None
+    }
+
+    /// Deletes the store a lane's own profile used. `done(true)` once WebKit removed it (or there was none).
+    pub fn forget(thread: Uuid, done: impl FnOnce(bool) + 'static) {
+        let done = Mutex::new(Some(done));
+        let Some(store) = AnyClass::get(c"WKWebsiteDataStore") else {
+            if let Some(done) = done.lock().unwrap().take() {
+                done(false);
+            }
+            return;
+        };
+        // SAFETY: a class method check on a live class.
+        let can: Bool = unsafe { msg_send![store, respondsToSelector: sel!(removeDataStoreForIdentifier:completionHandler:)] };
+        if !can.as_bool() {
+            if let Some(done) = done.lock().unwrap().take() {
+                done(false);
+            }
+            return;
+        }
+        let handler = RcBlock::new(move |error: *mut NSError| {
+            if let Some(done) = done.lock().unwrap().take() {
+                done(error.is_null());
+            }
+        });
+        // SAFETY: an NSUUID made from Rust's string and a class method on a live class, on the main thread.
+        unsafe {
+            let text = NSString::from_str(&thread.as_hyphenated().to_string().to_uppercase());
+            let allocated: Allocated<AnyObject> = msg_send![class!(NSUUID), alloc];
+            let uuid: Option<Retained<AnyObject>> = msg_send![allocated, initWithUUIDString: &*text];
+            let Some(uuid) = uuid else { return };
+            let _: () = msg_send![store, removeDataStoreForIdentifier: &*uuid, completionHandler: &*handler];
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_name_one_lane_and_tab_in_one_exact_form() {
+        let thread = Uuid::parse_str("6F1C8A2E-1D2B-4C3D-8E4F-5A6B7C8D9E0F").unwrap();
+        assert_eq!(label(thread, 7), "browser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f-7");
+        assert_eq!(tab_of(&label(thread, 7)), Some((thread, 7)));
+        for other in [
+            "main",
+            "browser-",
+            "browser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f",
+            "browser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f-",
+            "browser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f-07",
+            "browser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f-x",
+            "browser-6F1C8A2E-1D2B-4C3D-8E4F-5A6B7C8D9E0F-7",
+            "preview-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f",
+            "xbrowser-6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f-7",
+        ] {
+            assert_eq!(tab_of(other), None, "{other}");
+        }
+        // A tab window is never a preview window, and the reverse.
+        assert_eq!(preview_window::thread_of(&label(thread, 7)), None);
+        assert_eq!(tab_of(&preview_window::label(thread)), None);
+    }
+
+    /// The ticket goes in the body, never in the address.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn a_posted_form_is_the_requests_body_and_not_its_address() {
+        use objc2::runtime::AnyObject;
+        use objc2::{msg_send, rc::Retained};
+        use objc2_foundation::NSString;
+        let request = macos::form_request("https://sb-1.preview.example/__vixentio/enter", "ticket=vxg1.abc").unwrap();
+        // SAFETY: getters of a live NSMutableURLRequest.
+        let (method, kind, address, length) = unsafe {
+            let method: Retained<NSString> = msg_send![&*request, HTTPMethod];
+            let kind: Retained<NSString> = msg_send![&*request, valueForHTTPHeaderField: &*NSString::from_str("Content-Type")];
+            let url: Retained<AnyObject> = msg_send![&*request, URL];
+            let address: Retained<NSString> = msg_send![&*url, absoluteString];
+            let body: Retained<AnyObject> = msg_send![&*request, HTTPBody];
+            let length: usize = msg_send![&*body, length];
+            (method, kind, address, length)
+        };
+        assert_eq!(method.to_string(), "POST");
+        assert_eq!(kind.to_string(), "application/x-www-form-urlencoded");
+        assert_eq!(address.to_string(), "https://sb-1.preview.example/__vixentio/enter");
+        assert_eq!(length, "ticket=vxg1.abc".len());
+    }
+
+    /// The window never gets a live preview's address or title, also while an older one of the same run is closing.
+    #[test]
+    fn a_live_previews_address_never_reaches_the_window() {
+        let browsers = Browsers::default();
+        let (run, first, second, other) = (Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4());
+        assert_eq!(browsers.start_preview(run, first), None);
+        for lane in [first, second, other] {
+            browsers.add_tab(lane, 1, "https://sb-1.preview.example/", false).unwrap();
+            browsers.set_title(lane, 1, "Secret plans");
+        }
+        assert_eq!(browsers.start_preview(run, second), Some(first));
+        for lane in [first, second] {
+            let view = serde_json::to_string(&browsers.view(lane)).unwrap();
+            assert!(!view.contains("preview.example") && !view.contains("Secret"), "{view}");
+            assert_eq!(browsers.view(lane).tabs.len(), 1);
+        }
+        assert_eq!(browsers.view(other).tabs[0].title, "Secret plans");
+        browsers.forget_preview(first);
+        assert_eq!(browsers.preview_lanes(), [second]);
+    }
+
+    #[test]
+    fn a_lane_has_at_most_eight_tabs_and_closing_one_picks_another() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        for id in 1..=MAX_TABS as u64 {
+            browsers.add_tab(thread, id, "http://127.0.0.1:41000/", false).unwrap();
+        }
+        assert_eq!(
+            browsers.add_tab(thread, 99, "http://127.0.0.1:41000/", false).unwrap_err().reason,
+            "browserTooManyTabs"
+        );
+        assert_eq!(browsers.view(thread).active, Some(8));
+        browsers.set_active(thread, 3);
+        browsers.set_active(thread, 42);
+        assert_eq!(browsers.view(thread).active, Some(3));
+        browsers.tab_closed(thread, 3);
+        assert_eq!(browsers.view(thread).active, Some(8));
+        assert_eq!(browsers.view(thread).tabs.len(), MAX_TABS - 1);
+        // Another lane's tabs are its own.
+        assert!(browsers.view(Uuid::new_v4()).tabs.is_empty());
+        assert!(!browsers.has_tab(Uuid::new_v4(), 8));
+    }
+
+    #[test]
+    fn the_agent_drives_with_its_origins_until_stop_or_quiet() {
+        let browsers = Arc::new(Browsers::default());
+        let thread = Uuid::new_v4();
+        assert_eq!(browsers.agent_origins(thread), None, "nobody drives a lane's browser at first");
+        let listed = Origins::Listed(["https://example.com".to_string()].into());
+        browsers.agent_acts(thread, listed.clone(), "Clicked e3".into()).unwrap();
+        assert_eq!(browsers.agent_origins(thread), Some(listed.clone()));
+        let view = browsers.view(thread);
+        assert!(view.agent.using && !view.stopped);
+        assert_eq!(view.agent.action.as_deref(), Some("Clicked e3"));
+        // Quiet for longer than AGENT_FOR: the person's own browsing goes anywhere again.
+        browsers.lane(thread, |lane| {
+            lane.agent.as_mut().unwrap().at = Instant::now().checked_sub(AGENT_FOR + Duration::from_secs(1)).unwrap()
+        });
+        assert_eq!(browsers.agent_origins(thread), None);
+        assert!(!browsers.view(thread).agent.using);
+        // Stop: control ends, a waiting call hears it, and later calls are refused until the person allows it again.
+        browsers.agent_acts(thread, listed.clone(), "Read the page".into()).unwrap();
+        let stop = browsers.lane(thread, |lane| lane.stop.clone());
+        let heard = stop.notified();
+        tokio::pin!(heard);
+        heard.as_mut().enable();
+        browsers.stop(thread);
+        assert!(futures_util::FutureExt::now_or_never(heard).is_some());
+        assert_eq!(browsers.agent_origins(thread), None);
+        assert!(browsers.view(thread).stopped);
+        assert_eq!(
+            browsers.agent_acts(thread, listed.clone(), "x".into()).err().unwrap().reason,
+            "browserStopped"
+        );
+        browsers.allow(thread);
+        assert!(browsers.agent_acts(thread, listed, "x".into()).is_ok());
+    }
+
+    /// A call longer than `AGENT_FOR` (a server start may take 135 s) keeps the lane driven to its end, and the quiet
+    /// time starts there.
+    #[test]
+    fn the_agent_drives_for_as_long_as_its_call_runs() {
+        let browsers = Arc::new(Browsers::default());
+        let thread = Uuid::new_v4();
+        let ago = |by: Duration| {
+            browsers.lane(thread, |lane| {
+                lane.agent.as_mut().unwrap().at = Instant::now().checked_sub(by).unwrap()
+            });
+        };
+        let only = Origins::parse(Some(&json!([]))).unwrap();
+        let call = browsers.agent_acts(thread, only.clone(), "Started the dev server".into()).unwrap();
+        ago(Duration::from_secs(134));
+        assert_eq!(
+            browsers.agent_origins(thread),
+            Some(only),
+            "its origins still hold for what it opens"
+        );
+        assert!(browsers.view(thread).agent.using, "and the person still has Stop");
+        drop(call);
+        assert!(browsers.view(thread).agent.using, "the 90 seconds start when the call ends");
+        ago(AGENT_FOR + Duration::from_secs(1));
+        assert!(!browsers.view(thread).agent.using);
+        // Stop during a call ends the control at once, and the call's end doesn't bring it back.
+        let call = browsers.agent_acts(thread, Origins::Any, "Started the dev server".into()).unwrap();
+        browsers.stop(thread);
+        assert!(!browsers.view(thread).agent.using);
+        drop(call);
+        browsers.allow(thread);
+        assert!(!browsers.view(thread).agent.using);
+        assert_eq!(browsers.agent_origins(thread), None);
+    }
+
+    #[test]
+    fn an_agent_reads_its_tabs_and_closes_only_its_own() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, "https://mail.example.com/inbox?q=1", false).unwrap();
+        browsers.set_title(thread, 1, "Inbox (3)");
+        browsers.add_tab(thread, 2, "http://127.0.0.1:41000/form", true).unwrap();
+        browsers.set_title(thread, 2, "Sign up");
+        browsers.set_agent_tab(thread, 2);
+        let only = Origins::parse(Some(&json!([]))).unwrap();
+        assert_eq!(
+            browsers.agent_tabs(thread, &[], &only),
+            json!([
+                { "tab": 1, "url": "https://mail.example.com", "title": "", "current": false },
+                { "tab": 2, "url": "http://127.0.0.1:41000/form", "title": "Sign up", "current": true },
+            ]),
+            "a page the agent may not reach shows only its origin"
+        );
+        let any = Origins::parse(Some(&json!("any"))).unwrap();
+        assert_eq!(browsers.agent_tabs(thread, &[], &any)[0]["title"], "Inbox (3)");
+        assert_eq!(browsers.agent_may_close(thread, 1).unwrap_err().reason, "browserRefused");
+        assert!(browsers.agent_may_close(thread, 2).is_ok());
+        assert_eq!(browsers.agent_may_close(thread, 9).unwrap_err().reason, "browserNoPage");
+    }
+
+    #[test]
+    fn a_refused_origin_is_reported_once_with_the_next_answer() {
+        let browsers = Arc::new(Browsers::default());
+        let thread = Uuid::new_v4();
+        browsers.note_blocked(thread, "https://other.example".into());
+        let mut answer = json!({});
+        answer_blocked(&browsers, thread, &mut answer);
+        assert_eq!(answer["blocked"], "https://other.example");
+        assert!(answer["note"].as_str().unwrap().contains("vixentio_web_navigate"));
+        let mut again = json!({});
+        answer_blocked(&browsers, thread, &mut again);
+        assert_eq!(again, json!({}));
+        // A new call starts clean.
+        browsers.note_blocked(thread, "https://other.example".into());
+        browsers.agent_acts(thread, Origins::Any, "Went back".into()).unwrap();
+        assert_eq!(browsers.take_blocked(thread), None);
+    }
+
+    /// After its own tab closes, an agent has none: never the person's active tab (their mail, say).
+    #[test]
+    fn the_agents_tab_is_its_own_never_the_persons() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        assert_eq!(browsers.agent_tab(thread), None);
+        browsers.add_tab(thread, 1, "http://127.0.0.1:41000/", true).unwrap();
+        browsers.add_tab(thread, 2, "https://example.com/", false).unwrap();
+        assert_eq!(browsers.agent_tab(thread), None, "the person's active tab isn't the agent's");
+        browsers.set_agent_tab(thread, 1);
+        browsers.set_active(thread, 2);
+        assert_eq!(browsers.agent_tab(thread), Some(1));
+        browsers.tab_closed(thread, 1);
+        assert_eq!(browsers.view(thread).active, Some(2));
+        assert_eq!(browsers.agent_tab(thread), None, "closed, then snapshot: nothing to read");
+    }
+
+    /// A tab as `AgentTab` sees it: the address its window gives, the document its scripts really run in, and where the
+    /// person takes it while a script runs.
+    struct FakePage {
+        address: Mutex<Url>,
+        document: Mutex<Url>,
+        then: Option<Url>,
+        ran: Mutex<Vec<String>>,
+    }
+
+    impl FakePage {
+        fn at(address: &str, document: &str, then: Option<&str>) -> Self {
+            let url = |text: &str| Url::parse(text).unwrap();
+            FakePage {
+                address: Mutex::new(url(address)),
+                document: Mutex::new(url(document)),
+                then: then.map(url),
+                ran: Mutex::default(),
+            }
+        }
+    }
+
+    impl Page for FakePage {
+        fn address(&self) -> Option<Url> {
+            Some(self.address.lock().unwrap().clone())
+        }
+
+        /// As the two scripts do: nothing happens in a document that isn't the checked one.
+        async fn run(&self, world: World, _: &'static str, arguments: Vec<(&'static str, String)>) -> Result<Option<String>, Failure> {
+            let given = |name: &str| {
+                arguments
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.clone())
+                    .unwrap_or_default()
+            };
+            if given("origin") != self.document.lock().unwrap().origin().ascii_serialization() {
+                let moved = if world == World::Own { "{\"error\":\"moved\"}" } else { "moved" };
+                return Ok(Some(moved.into()));
+            }
+            self.ran.lock().unwrap().push(given("op"));
+            if let Some(then) = &self.then {
+                *self.address.lock().unwrap() = then.clone();
+            }
+            Ok(Some("{\"ok\":true,\"entries\":[],\"next\":0,\"dropped\":0}".into()))
+        }
+    }
+
+    const APP: &str = "http://127.0.0.1:41000/";
+    const MAIL: &str = "https://mail.example.com/inbox?q=secret";
+
+    /// The person can go anywhere in the agent's tab: whatever the agent then asks for reaches nothing there, whether they
+    /// went before its call, between the check and the script, or while the script ran.
+    #[tokio::test]
+    async fn an_agent_never_reads_or_acts_on_a_page_the_person_went_to() {
+        let only = Origins::parse(Some(&json!([]))).unwrap();
+        let tab = |page: FakePage| AgentTab {
+            id: 1,
+            page,
+            own: &[],
+            origins: &only,
+        };
+        let private = |failure: Failure| {
+            assert_eq!(failure.reason, "browserNotAllowed");
+            assert!(
+                !failure.message.contains("mail") && !failure.message.contains("secret"),
+                "{}",
+                failure.message
+            );
+        };
+        // They went there before the call.
+        let there = tab(FakePage::at(MAIL, MAIL, None));
+        assert!(there.is_the_persons());
+        for op in ["snapshot", "click", "type", "press", "clear", "hasText"] {
+            private(there.act(op, &[]).await.unwrap_err());
+        }
+        private(there.console(0, &[]).await.unwrap_err());
+        assert!(there.page.ran.lock().unwrap().is_empty());
+        // A redirect after the check: the window still says the agent's page, the script finds another.
+        let moved = tab(FakePage::at(APP, MAIL, None));
+        for op in ["snapshot", "click", "type"] {
+            assert_eq!(moved.act(op, &[]).await.unwrap_err().reason, "browserNoPage");
+        }
+        assert_eq!(moved.console(0, &[]).await.unwrap_err().reason, "browserNoPage");
+        assert!(moved.page.ran.lock().unwrap().is_empty());
+        // They went while it was read: what was read isn't answered.
+        private(tab(FakePage::at(APP, APP, Some(MAIL))).read("snapshot", &[]).await.unwrap_err());
+        private(tab(FakePage::at(APP, APP, Some(MAIL))).console(0, &[]).await.unwrap_err());
+        // Its own page works, and so does the same page once the person allowed its site (or in Bypass Permissions).
+        let own = tab(FakePage::at(APP, APP, None));
+        assert!(own.read("snapshot", &[]).await.is_ok() && own.console(0, &[]).await.is_ok() && !own.is_the_persons());
+        let any = Origins::Any;
+        let allowed = AgentTab {
+            id: 1,
+            page: FakePage::at(MAIL, MAIL, None),
+            own: &[],
+            origins: &any,
+        };
+        assert!(allowed.read("snapshot", &[]).await.is_ok());
+    }
+
+    #[test]
+    fn an_answer_about_a_page_the_person_went_to_names_only_its_origin() {
+        let browsers = Browsers::default();
+        let call =
+            policy::parse_call(&json!({ "thread": Uuid::new_v4(), "tool": "click", "arguments": { "ref": "e1" }, "origins": [] })).unwrap();
+        browsers.add_tab(call.thread, 1, APP, true).unwrap();
+        browsers.set_title(call.thread, 1, "Acme");
+        assert_eq!(
+            page_answer(&browsers, &call, &[], 1),
+            json!({ "tab": 1, "url": APP, "title": "Acme" })
+        );
+        browsers.page_started(call.thread, 1, &Url::parse(MAIL).unwrap());
+        browsers.set_title(call.thread, 1, "Inbox (3)");
+        let private = json!({ "tab": 1, "url": "https://mail.example.com", "title": "" });
+        assert_eq!(page_answer(&browsers, &call, &[], 1), private);
+        // Back on the agent's page, the last page's title is gone with it.
+        browsers.page_started(call.thread, 1, &Url::parse(APP).unwrap());
+        assert_eq!(page_answer(&browsers, &call, &[], 1), json!({ "tab": 1, "url": APP, "title": "" }));
+        // A tab the person opened meanwhile isn't offered as one the agent's click opened.
+        let known = browsers.tab_ids(call.thread);
+        browsers.add_tab(call.thread, 2, MAIL, false).unwrap();
+        assert_eq!(browsers.opened_for_agent(call.thread, &known), None);
+        browsers.add_tab(call.thread, 3, APP, true).unwrap();
+        assert_eq!(browsers.opened_for_agent(call.thread, &known), Some(3));
+    }
+
+    #[test]
+    fn loads_titles_and_history_are_kept_per_tab() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, "http://127.0.0.1:41000/", false).unwrap();
+        let mut loads = browsers.loads(thread, 1).unwrap();
+        browsers.page_started(thread, 1, &Url::parse("http://127.0.0.1:41000/next").unwrap());
+        assert!(browsers.loading(thread, 1));
+        browsers.page_finished(thread, 1, &Url::parse("http://127.0.0.1:41000/next").unwrap());
+        assert!(loads.has_changed().unwrap());
+        assert_eq!(*loads.borrow_and_update(), 1);
+        browsers.set_title(thread, 1, "Next\u{202E} page\n");
+        browsers.set_history(thread, 1, true, false);
+        assert_eq!(browsers.view(thread).tabs[0].width, 1200);
+        assert!(browsers.set_width(thread, 1, 390));
+        assert!(!browsers.set_width(thread, 1, 390), "the same width again is no news");
+        assert!(!browsers.set_width(thread, 9, 390));
+        let view = browsers.view(thread);
+        assert_eq!(
+            view.tabs,
+            [TabView {
+                id: 1,
+                url: "http://127.0.0.1:41000/next".into(),
+                title: "Next page".into(),
+                loading: false,
+                can_back: true,
+                can_forward: false,
+                width: 390
+            }]
+        );
+        let sent = serde_json::to_value(&view).unwrap();
+        assert_eq!(sent["tabs"][0]["canBack"], true);
+        assert_eq!(sent["agent"], json!({"using": false, "action": null, "at": null}));
+    }
+
+    #[test]
+    fn a_navigation_ends_a_pick_and_an_older_picks_answer_is_ignored() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, "http://127.0.0.1:41000/", false).unwrap();
+        let (send, mut answer) = oneshot::channel();
+        browsers.start_pick(thread, 1, 5, send).unwrap();
+        let (busy, _) = oneshot::channel();
+        assert_eq!(browsers.start_pick(thread, 1, 6, busy).unwrap_err().reason, "pickBusy");
+        browsers.end_pick(thread, 1, 4, Answer::Nothing);
+        assert!(answer.try_recv().is_err());
+        browsers.page_started(thread, 1, &Url::parse("http://127.0.0.1:41000/x").unwrap());
+        assert!(matches!(answer.try_recv(), Ok(Answer::Navigated)));
+        let (send, mut answer) = oneshot::channel();
+        browsers.start_pick(thread, 1, 7, send).unwrap();
+        browsers.tab_closed(thread, 1);
+        assert!(matches!(answer.try_recv(), Ok(Answer::Nothing)));
+        assert_eq!(
+            browsers.start_pick(thread, 1, 8, oneshot::channel().0).unwrap_err().reason,
+            "browserNoPage"
+        );
+    }
+
+    #[test]
+    fn kept_profiles_are_saved_per_lane_and_read_back() {
+        let folder = std::env::temp_dir().join(format!("vixcode-browser-{}", Uuid::new_v4()));
+        let file = folder.join("Browser").join("profiles.json");
+        let thread = Uuid::new_v4();
+        let browsers = Browsers::new(file.clone());
+        assert!(!browsers.keeps(thread));
+        browsers.set_keep(thread, true).unwrap();
+        assert!(Browsers::new(file.clone()).keeps(thread));
+        assert!(Browsers::new(file.clone()).view(thread).keep);
+        browsers.set_keep(thread, false).unwrap();
+        assert!(!Browsers::new(file.clone()).keeps(thread));
+        std::fs::write(&file, b"not json").unwrap();
+        assert!(!Browsers::new(file).keeps(thread));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn titles_say_when_an_agent_is_using_the_browser() {
+        assert_eq!(native_title("Settings", false), "Settings");
+        assert_eq!(native_title("", false), "Browser");
+        assert_eq!(native_title("Settings", true), "Agent is using the browser · Settings");
+    }
+
+    #[test]
+    fn the_pages_refusals_read_as_plain_sentences() {
+        assert_eq!(page_refusal("secret").reason, "browserSecretField");
+        assert!(page_refusal("secret").message.contains("never types"));
+        assert_eq!(page_refusal("file").reason, "browserFileInput");
+        assert_eq!(page_refusal("stale").reason, "browserStaleRef");
+        assert!(page_refusal("useSelect").message.contains("vixentio_web_select"));
+        for word in ["notSelect", "noOption", "disabled", "noDrop", "moved"] {
+            assert_ne!(page_refusal(word), failed(), "{word}");
+        }
+        assert_eq!(page_refusal("anything else").reason, "browserFailed");
+    }
+
+    /// The agent's script is fixed text that reads and acts in the page but never reaches the app, the network or
+    /// storage, never reads a password or payment field's value, and refuses to type into one.
+    #[test]
+    fn the_agents_script_never_reaches_beyond_the_page_or_into_secret_fields() {
+        for word in [
+            "__TAURI",
+            "ipc",
+            "invoke",
+            "postMessage",
+            "fetch(",
+            "XMLHttpRequest",
+            "window.open",
+            "localStorage",
+            "sessionStorage",
+            "indexedDB",
+            "cookie",
+            "eval(",
+            "Function(",
+            "innerHTML",
+            "outerHTML",
+            "insertAdjacentHTML",
+            "location",
+            "import(",
+        ] {
+            assert!(!PAGE.contains(word), "{word}");
+        }
+        // The secret check comes before any typing, and covers passwords, cards and one-time codes.
+        let typing = PAGE.find("case \"type\"").unwrap();
+        let check = PAGE[typing..]
+            .find("if (isSecret(element)) return answer({ error: \"secret\" })")
+            .unwrap();
+        let set = PAGE[typing..].find("setValue(element").unwrap();
+        assert!(check < set);
+        assert!(PAGE.contains(r#"element.type === "password""#));
+        for word in ["card", "cvc", "cvv", "one.?time", "otp", "password|cc-|one-time-code"] {
+            assert!(PAGE.contains(word), "{word}");
+        }
+        // A secret field's value is never read into a snapshot; file choosers are the person's.
+        // A payment list (a card's expiry month) is a secret field too: its options aren't read and none is chosen.
+        assert!(PAGE.contains("if (!secret) for (const line of optionLines(child))"));
+        let choosing = PAGE.find("case \"select\"").unwrap();
+        let refused = PAGE[choosing..]
+            .find("if (isSecret(element)) return answer({ error: \"secret\" })")
+            .unwrap();
+        assert!(refused < PAGE[choosing..].find("choose(element").unwrap());
+        assert!(PAGE.contains("if (secret) parts.push(\"[secret field: typing refused]\");\n        else if"));
+        assert!(PAGE.contains(r#"element.type === "file") return answer({ error: "file" })"#));
+        // Its overlay takes no pointer events, and it reads every argument by name, as Rust always passes them.
+        assert!(PAGE.contains("pointerEvents: \"none\""));
+        for name in [
+            "op",
+            "origin",
+            "ref",
+            "text",
+            "submit",
+            "key",
+            "direction",
+            "amount",
+            "option",
+            "to",
+        ] {
+            assert!(PAGE.contains(name), "{name}");
+        }
+    }
+
+    /// Refs must survive between calls: a weak reference to an element's wrapper in Vix Code's content world can be
+    /// collected between two calls, which made every click and typing by ref read as stale. They're held strongly,
+    /// bounded, replaced by each snapshot and dropped on a new document or address, and every op that takes a ref
+    /// reads it the same way.
+    #[test]
+    fn the_agents_refs_are_held_strongly_bounded_and_dropped_with_the_page() {
+        assert!(!PAGE.contains("WeakRef"));
+        assert!(!PAGE.contains("deref("));
+        assert!(PAGE.contains("state.refs.set(ref, child);"));
+        assert!(PAGE.contains("const MAX_REFS = 600;"));
+        assert!(PAGE.contains("INTERACTIVE.has(role) && state.refs.size < MAX_REFS"));
+        let snapshot = PAGE.find("function snapshot() {").unwrap();
+        assert!(PAGE[snapshot..].starts_with("function snapshot() {\n  forgetRefs();"));
+        assert!(PAGE.contains("if (!state.page || state.page.document !== document || state.page.key !== pageKey()) forgetRefs();"));
+        // Every op that takes a ref resolves it through `target`, and only there are refs read.
+        assert_eq!(PAGE.matches("state.refs.get(").count(), 1);
+        for op in [
+            "case \"click\"",
+            "case \"type\"",
+            "case \"scroll\"",
+            "case \"select\"",
+            "case \"hover\"",
+            "case \"drag\"",
+        ] {
+            let at = PAGE.find(op).unwrap();
+            assert!(PAGE[at..].contains("const element = target(ref);"), "{op}");
+        }
+    }
+
+    /// The agent's script keeps its refs in its world's global between calls, so the world must be one object for the
+    /// app's life: WebKit makes a new, empty world for a name whose last `WKContentWorld` was released. (Making a
+    /// `WKContentWorld` off the main thread ends the test process, so this reads the code; the WebKit check is
+    /// `scripts/check-lane-browser-webkit.swift`.)
+    #[test]
+    fn vix_codes_content_world_is_made_once_and_kept() {
+        let source = include_str!("browser.rs");
+        let code = &source[..source.find(concat!("#[cfg(test)]\n", "mod tests")).unwrap()];
+        assert_eq!(code.matches("worldWithName: &*name]").count(), 1);
+        assert!(code.contains(concat!("static OWN_WORLD: Retained<AnyObject> = ", "{")));
+        assert!(code.contains(concat!("World::Own => ", "own_world(),")));
+        assert!(code.contains("OWN_WORLD.with(Retained::clone)"));
+    }
+
+    #[test]
+    fn the_console_recorder_only_records() {
+        for word in [
+            "__TAURI",
+            "ipc",
+            "invoke",
+            "postMessage",
+            "fetch(",
+            "XMLHttpRequest",
+            "localStorage",
+            "cookie",
+            "eval(",
+            "Function(",
+        ] {
+            assert!(!RECORDER.contains(word), "{word}");
+        }
+        assert!(RECORDER.contains("const KEEP = 300;"));
+        // Dialogs never wait for anyone.
+        assert!(RECORDER.contains("window.confirm = ") && RECORDER.contains("return false;") && RECORDER.contains("return null;"));
+        assert!(READER.contains("Number(after)"));
+        // An agent's look is checked in the page itself first; every use of the agent's script goes through `AgentTab`.
+        assert!(READER.starts_with("if (origin && new URL(document.URL).origin !== origin) return \"moved\";"));
+        let source = include_str!("browser.rs");
+        let code = &source[..source.find(concat!("#[cfg(test)]\n", "mod tests")).unwrap()];
+        assert_eq!(code.matches(concat!("page_", "op(")).count(), 2);
+    }
+}

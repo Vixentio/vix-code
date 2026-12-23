@@ -1,0 +1,194 @@
+/* Vix Code's base: fonts, the desktop's text defaults, focus, motion. The roles themselves are semantic.css, copied
+   byte for byte from the website (scripts/check-token-drift.mjs compares them) until the website's shared package
+   exists. Light and dark follow the system (data-theme is set from prefers-color-scheme in the app). */
+
+@theme {
+  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Inter Tight Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  /* Names and labels are 550 in the Workbench mockups (`strong`), between Inter's 500 and 600; `font-medium` is it. */
+  --font-weight-medium: 550;
+  /* Objects on a surface (a card in the sidebar, a message bubble, the composer): 12 px; controls stay 6 px. */
+  --radius-card: 12px;
+}
+
+/* Vix Code's own roles on top of the web's: the filled control (secondary buttons, the selected segment) and its
+   hover, one step towards the text colour so it reads in light and dark (neutral.css sets --vx-fill per theme). */
+@theme inline {
+  --color-fill: var(--vx-fill);
+  /* An object's edge: `border-edge` on cards, bubbles, panes' strips and the composer (neutral.css). */
+  --color-edge: var(--vx-edge);
+  /* What floats over the whole window: `bg-scrim` under a sheet or the palette, `shadow-float` on it (neutral.css). */
+  --color-scrim: var(--vx-scrim);
+  --shadow-float: var(--vx-shadow-float);
+  --color-fill-hover: color-mix(in srgb, var(--vx-text-primary) 8%, var(--vx-fill));
+}
+
+/* In light a filled control carries its edge (--vx-fill-edge, at least 3:1 on chrome and content); dark has none. */
+@layer utilities {
+  :root:not([data-theme="dark"]) .bg-fill {
+    box-shadow: inset 0 0 0 1px var(--vx-fill-edge);
+  }
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    height: 100%;
+  }
+
+  /* Window zoom (80% to 150%, set via data-zoom on <html>) and separate code/terminal font size (data-code-size). */
+  :root { --vx-code-size: 12px; }
+  :root[data-zoom="80"] { zoom: 0.8; }
+  :root[data-zoom="90"] { zoom: 0.9; }
+  :root[data-zoom="100"] { zoom: 1; }
+  :root[data-zoom="110"] { zoom: 1.1; }
+  :root[data-zoom="120"] { zoom: 1.2; }
+  :root[data-zoom="130"] { zoom: 1.3; }
+  :root[data-zoom="140"] { zoom: 1.4; }
+  :root[data-zoom="150"] { zoom: 1.5; }
+  :root[data-code-size="10"] { --vx-code-size: 10px; }
+  :root[data-code-size="11"] { --vx-code-size: 11px; }
+  :root[data-code-size="12"] { --vx-code-size: 12px; }
+  :root[data-code-size="13"] { --vx-code-size: 13px; }
+  :root[data-code-size="14"] { --vx-code-size: 14px; }
+  :root[data-code-size="15"] { --vx-code-size: 15px; }
+  :root[data-code-size="16"] { --vx-code-size: 16px; }
+  :root[data-code-size="18"] { --vx-code-size: 18px; }
+  :root[data-code-size="20"] { --vx-code-size: 20px; }
+
+  body {
+    margin: 0;
+    background: var(--vx-surface-content);
+    color: var(--vx-text-primary);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    line-height: 1.45;
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    /* A desktop app: chrome isn't selectable text; content opts in with .selectable. */
+    user-select: none;
+    -webkit-user-select: none;
+    cursor: default;
+    overflow: hidden;
+  }
+
+  .selectable {
+    user-select: text;
+    -webkit-user-select: text;
+    cursor: auto;
+  }
+
+  ::selection {
+    background: var(--vx-selection);
+  }
+
+  /* The mockups' rhythm: a paragraph is 13 on 20; metadata (text-xs) keeps its own 16 from the utility. */
+  p {
+    line-height: 20px;
+  }
+
+  strong,
+  b {
+    font-weight: var(--font-weight-medium);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--vx-focus);
+    outline-offset: 1px;
+  }
+
+  button,
+  input,
+  textarea,
+  select {
+    font: inherit;
+    color: inherit;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+  ::-webkit-scrollbar-thumb {
+    background: var(--vx-hairline);
+    border-radius: 10px;
+    border: 3px solid transparent;
+    background-clip: content-box;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
+
+/* A status dot that turns while running (the web's "turning ring"), still under Reduce Motion. Its faintest step stays
+   above 3:1: the light accent at 75 % is 3.1:1 on the selection (at 45 % it fell to 2.0:1 on white). */
+@keyframes vx-pulse {
+  0%, 100% { opacity: 1; }
+  50% { opacity: 0.75; }
+}
+@utility animate-vx-pulse {
+  animation: vx-pulse 1.6s var(--ease-out-quart) infinite;
+}
+
+/* A quiet word that appears only once a wait is long enough to notice (the start-up screen's "Starting…"). */
+@keyframes vx-appear {
+  to { opacity: 1; }
+}
+@utility animate-vx-appear {
+  animation: vx-appear 200ms var(--ease-out-quart) 400ms forwards;
+}
+
+/* Vix Code's one set of motion (design § 9): 150 to 200 ms, ease-out, opacity and transform only, for state changes.
+   `vx-enter` brings in something that arrived (a row, the question card, the plan); `vx-fade` shows a pane that took
+   another's place; `vx-leave` (below) takes out what is going. None under Reduce Motion. */
+@keyframes vx-enter {
+  from { opacity: 0; transform: translateY(4px); }
+}
+@utility animate-vx-enter {
+  animation: vx-enter 180ms var(--ease-out-quart) both;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
+@keyframes vx-fade {
+  from { opacity: 0; }
+}
+@utility animate-vx-fade {
+  animation: vx-fade 150ms var(--ease-out-quart) both;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
+/* `vx-leave` takes out what is going (an open card's panel), the reverse of `vx-enter`, before it is removed. */
+@keyframes vx-leave {
+  to { opacity: 0; transform: translateY(-4px); }
+}
+@utility animate-vx-leave {
+  animation: vx-leave 150ms var(--ease-out-quart) both;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
+
+/* Vix Code's title steps (design § 9, measured from the Workbench mockups): a page (Settings, Hosting); a pane and the
+   groups inside one (the agent, Review, a hosted run; Plan, Checks, Reviewers: the mockups' h2, 17 on 23 at -0.45 px);
+   a section (a card, a dialog, a question); and the draft title a person edits before Publish (21 on 26). Body text is
+   13 px, metadata 12; the empty state's display question is the one larger moment. */
+@utility title-page { font-size: 20px; line-height: 28px; font-weight: 600; letter-spacing: -0.5px; }
+@utility title-pane { font-size: 17px; line-height: 23px; font-weight: 600; letter-spacing: -0.45px; }
+@utility title-section { font-size: 15px; line-height: 22px; font-weight: 600; letter-spacing: -0.2px; }
+@utility title-draft { font-size: 21px; line-height: 26px; font-weight: 600; letter-spacing: -0.65px; }
+
+/* The keyboard ring for a control whose focusable part is inside it (a label over an invisible <select>): the same
+   ring as :focus-visible above, and like it, only for the keyboard (focus-within would also ring a mouse click). */
+@utility focus-ring-within {
+  &:has(:focus-visible) {
+    outline: 2px solid var(--vx-focus);
+    outline-offset: 1px;
+  }
+}

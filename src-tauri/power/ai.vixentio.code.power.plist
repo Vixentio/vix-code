@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Vix Code's sleep helper (src/power/helper.rs): registered with SMAppService only when the person turns on
+     Settings › Hosting › Keep awake with the lid closed, and allowed by them in Login Items. It runs this app's own
+     signed binary in helper mode; at load it allows sleep, so a reboot never leaves sleep turned off. -->
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>ai.vixentio.code.power</string>
+    <key>BundleProgram</key><string>Contents/MacOS/vix-code</string>
+    <key>ProgramArguments</key><array><string>vix-code</string><string>--sleep-helper</string></array>
+    <key>MachServices</key><dict><key>ai.vixentio.code.power</key><true/></dict>
+    <key>AssociatedBundleIdentifiers</key><array><string>ai.vixentio.code</string></array>
+    <key>RunAtLoad</key><true/>
+    <key>KeepAlive</key><true/>
+    <key>ProcessType</key><string>Interactive</string>
+</dict>
+</plist>

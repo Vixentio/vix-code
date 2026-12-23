@@ -1,0 +1,11 @@
+{
+  "//": "affectUI's free items, kept as fetched: the app's settings except noUncheckedIndexedAccess, which their code doesn't follow.",
+  "extends": "../../../../app/tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": false
+  },
+  "include": [
+    "./"
+  ],
+  "exclude": []
+}

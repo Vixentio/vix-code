@@ -1,0 +1,13 @@
+{
+  "status": "planned",
+  "title": "Add three short notes",
+  "summary": "Each agent adds one line to its own new notes file, so no two agents touch the same file.",
+  "question": "",
+  "choices": [],
+  "read_only": false,
+  "agents": [
+    {"name": "Alpha notes", "responsibility": "implement", "brief": "Create a new file named alpha-notes.md at the project root with the one line Hello from alpha.", "depends_on": [], "areas": ["alpha notes"]},
+    {"name": "Beta notes", "responsibility": "implement", "brief": "Create a new file named beta-notes.md at the project root with the one line Hello from beta.", "depends_on": [], "areas": ["beta notes"]},
+    {"name": "Gamma notes", "responsibility": "implement", "brief": "Create a new file named gamma-notes.md at the project root with the one line Hello from gamma.", "depends_on": [], "areas": ["gamma notes"]}
+  ]
+}

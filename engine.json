@@ -1,0 +1,9 @@
+{
+  "comment": "The engine this app ships with: a release of Vixentio's app repository (tag engine-v<version>), one asset per platform, each checked by SHA-256 before it's bundled. sha256 null: not released yet (link a local build with scripts/link-engine.sh, or take a CI run's Windows engine with scripts/fetch-engine.sh windows-x86_64 --run <id>).",
+  "version": "0.1.0",
+  "repository": "Vixentio/Vixentio-App",
+  "assets": {
+    "macos-universal": { "name": "vixentio-engine-0.1.0-macos-universal.tar.gz", "sha256": null },
+    "windows-x86_64": { "name": "vixentio-engine-0.1.0-windows-x86_64.zip", "sha256": null }
+  }
+}

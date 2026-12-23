@@ -1,0 +1,21 @@
+/* The coding agents' brand colours, for their marks only (app/src/ui/AgentMarks.tsx) and nowhere else in the UI: never
+   for text, status or selection. Each is the vendor's own colour as its mark is published (THIRD_PARTY_NOTICES.md),
+   the same in light and dark. `static` keeps every one emitted, since the marks read some through var(). */
+
+@theme static {
+  /* Anthropic's Claude and Claude Code marks. */
+  --color-mark-claude: #D97757;
+  /* OpenAI's Codex mark: a vertical gradient. */
+  --color-mark-codex-top: #B1A7FF;
+  --color-mark-codex: #7A9DFF;
+  --color-mark-codex-bottom: #3941FF;
+  /* Google's Gemini mark: blurred colour fields inside the four-pointed star. */
+  --color-mark-gemini: #3689FF;
+  --color-mark-gemini-yellow: #F6C013;
+  --color-mark-gemini-red: #FA4340;
+  --color-mark-gemini-green: #14BB69;
+  /* Alibaba's Qwen mark (Qwen Code), as lobe-icons' qwen-color.svg colours it. */
+  --color-mark-qwen: #082DFF;
+  /* DeepSeek's mark, as lobe-icons' deepseek-color.svg colours it. */
+  --color-mark-deepseek: #4D6BFE;
+}

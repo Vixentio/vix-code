@@ -1,0 +1,4247 @@
+// The app's state, in one place, read with useSyncExternalStore. Its ports are the IPC wrappers (src/ipc.ts) in the
+// app and fakes in tests, so the routing of the engine's notifications is tested without Tauri.
+
+import { DEFAULT_CHOICE, optionsParam, parseAgentProfiles, parseChoice, parseProfiles, resumeDelay, usageLimitReset, type CloudNames, type GatewayNames, type LaneChoice } from "./model/laneOptions.ts";
+import {
+  branchUpdate, changedOutcome, checkedPublication, cloudReviewLanes, followUpReady, generateDraft, joinOpen, listedFiles, mergeOpen, reviewable, roundNote, takesFollowUp, writers, type BranchUpdate, type Draft,
+  type Publication,
+} from "./model/publication.ts";
+import { delivered, publishedAs } from "./model/pushOnly.ts";
+import { deliveredPullRequest, isPullRequestLink, listedChange, readChange, type CloudChange } from "./model/cloudReview.ts";
+import { parsePublishHoldup, type GitHubRecoveryAction } from "./model/host.ts";
+import { createEnvironments, type Environments } from "./environmentStore.ts";
+import { createCheckpoints, pendingRevert, type Checkpoints } from "./checkpointStore.ts";
+import { createLaneControls, type LaneControls } from "./laneControlStore.ts";
+import { createAiReviews, type AiReviews } from "./aiReviewStore.ts";
+import { reviewInFlight } from "./model/aiReview.ts";
+import { createComputerNotes, readComputerNotes, type ComputerNotesState } from "./computerNoteStore.ts";
+import { coordinatorNotes, COORDINATOR_WORDS } from "./model/computerNotes.ts";
+import { createWalkthroughs, type Walkthroughs } from "./walkthroughStore.ts";
+import { keptUsage, REVIEW_COSTS_KEPT, withPlanCost } from "./model/usage.ts";
+import type { KeptUsage } from "./model/request.ts";
+import { createShips, pausedShips, withShips, type Ships } from "./shipStore.ts";
+import { createPreviewWindows, emptyPreviewWindows, type PreviewWindows } from "./previewWindowStore.ts";
+import { createBrowsers, emptyBrowsers, type Browsers } from "./browserStore.ts";
+import { CONTINUE_MESSAGE, forkModel, forkRefusalWords, parseForkResult, type ForkedFrom } from "./model/laneControls.ts";
+import type { Inspection } from "./model/environment.ts";
+import { createMoves, emptyMoves, type Moves } from "./moveStore.ts";
+import { createHostGuidance, emptyHostGuidance, type HostGuidanceState } from "./hostGuidanceStore.ts";
+import { createHosting, emptyHost, type Hosting } from "./hostStore.ts";
+import { createComputers, emptyComputers, type ComputersState } from "./computerStore.ts";
+import { createBots, emptyBots, type Bots } from "./botStore.ts";
+import { createLessons, EMPTY_LESSONS, type LessonsState } from "./lessonStore.ts";
+import { exportIndex, requestFile, requestText } from "./model/exportAll.ts";
+import type { AgentPreset } from "./model/presets.ts";
+import { createShares, EMPTY_SHARES, wholeHistory, type SharePorts, type SharesState } from "./shareStore.ts";
+import type { SavedCommand } from "./terminal/savedCommands.ts";
+import { createTeamMemory, emptyTeamMemory, type TeamMemoryState } from "./teamMemoryStore.ts";
+import { createTeamPages, EMPTY_TEAM_PAGES, type PagePort, type PagePorts, type TeamPagesState } from "./teamPageStore.ts";
+import { createTeamSetup, emptyTeamSetup, type TeamSetupState } from "./teamSetupStore.ts";
+import { createCloudEnvironment, emptyCloudEnvironment, type CloudEnvironmentState } from "./cloudEnvironmentStore.ts";
+import { createRoutineTriggers, emptyRoutineTriggers, type RoutineTriggersState } from "./routineTriggersStore.ts";
+import { createSlack, emptySlack, type SlackPageState } from "./slackStore.ts";
+import { createTeamPeople, emptyTeamPeople, type TeamPeopleState } from "./teamPeopleStore.ts";
+import { createLocalBots, emptyLocalBots, type LocalBots } from "./localBotStore.ts";
+import { formOf, prefillFrom, requestWords, suggestionKey, type Suggestion } from "./model/localBots.ts";
+import { requestKey, startsItself } from "./model/botChat.ts";
+import { commitFixDraft, FIX_GO } from "./model/commitFix.ts";
+import { changeDraft, continueDraft, START_FROM_CHANGE } from "./model/continueHere.ts";
+import {
+  checklist, checklistPreference, hideChecklist, onboardingFacts, rememberChecklistDone, showChecklist,
+  type Checklist, type ChecklistPreference, type GitHubReadiness,
+} from "./model/onboarding.ts";
+import { emptyAccounts } from "./model/connectedAccounts.ts";
+import { recentAfter, type RecentEntry } from "./model/recent.ts";
+import { afterClosing, besideView, type TerminalPage } from "./model/terminalTabs.ts";
+import { EMPTY_HISTORY, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
+import { createBases } from "./baseStore.ts";
+import { createTries } from "./folderTryStore.ts";
+import type { Tries } from "./model/folderTry.ts";
+import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
+import { createLinearReplies, noLinearReplies, type LinearReplies } from "./linearReplyStore.ts";
+import { createAcrossPlans, planAcrossHere } from "./acrossPlanStore.ts";
+import { createAcross } from "./acrossStore.ts";
+import { createLaneConflicts } from "./laneConflictStore.ts";
+import { createLaneMessages } from "./laneMessageStore.ts";
+import { agentText } from "./model/laneMessages.ts";
+import { createSummaries } from "./summariseStore.ts";
+import { WAITS_FOR_SUMMARY } from "./model/summarise.ts";
+import type { LaneConflictState } from "./model/laneConflicts.ts";
+import type { BaseState } from "./model/baseSync.ts";
+import { createGlance, GLANCE_TEAMS, teamInView, type Glance } from "./glanceStore.ts";
+import { laneID, watchTeam, type TeamState } from "./model/team.ts";
+import type { UnsentNote } from "./model/teamNotes.ts";
+import { createTeamLive, EMPTY_TEAM_LIVE, type TeamLivePorts, type TeamLiveState } from "./teamLiveStore.ts";
+import { createFollows, EMPTY_FOLLOWS, type FollowState } from "./followStore.ts";
+import { workOfRequest, type FollowLevel } from "./model/follow.ts";
+import { createTeamInbox, EMPTY_TEAM_INBOX, type TeamInboxState } from "./teamInboxStore.ts";
+import {
+  listSharedChanges, readSharedChange, watchAgentChat, watchChangeShare, watchReviewWait, type AgentChatState, type ChangeShareState,
+} from "./teamReviewWatch.ts";
+import type { ReviewWait } from "./model/teamReview.ts";
+import { watchLocalReview, type LocalReviewState } from "./localReviewWatch.ts";
+import { ASK_FOR_PICTURE } from "./model/localReview.ts";
+import { heldForFiles } from "./model/cloudFiles.ts";
+import type { AssignedNote, AssignRole } from "./model/assign.ts";
+import { pictureRefusal, PICTURE_WORDS, uploadGuidancePictures, type PicturePorts } from "./model/guidancePictures.ts";
+import { runHintOf } from "./model/runHints.ts";
+import type { Focus, PresenceEvent, AccountSummary, EngineStatus, Failure, PlanContext, PlanGatewayResponse, Project } from "./ipc.ts";
+import {
+  addPlanAgents, CAP_RANGE, cloudPlanningPhase, createWork, optionProblem, planCapSummary, queuePlanAgents, readAccess,
+  startRun, teamProjects,
+  type AddedCloudPlan, type CloudAccess, type CloudOptions, type CloudPlanQueue, type PlanAgentCloudSettings,
+  type PlanDraftAgentInput, type QueuedAgentInput, type Sharing, type TeamProject,
+} from "./model/cloud.ts";
+import { nextRunThread,
+  cloudThread, findAgentRun, watchCloud, watchCloudPlanning, watchCloudPlanRuns,
+  type CloudAnswer, type WatchTimers,
+} from "./model/cloudWatch.ts";
+import { followUpAsk, followUpOffer } from "./model/cloudRounds.ts";
+import { cloudWords } from "./model/cloudWords.ts";
+import { ASKS_KEY, parseAsks, withAsk, type ButtonAsk, type ButtonAsks } from "./model/buttonAsks.ts";
+import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across.ts";
+import { buildPlanContext, parsePlanProposal, type PlanProposal } from "./model/plan.ts";
+import { planMemoryLines } from "./model/teamMemory.ts";
+import {
+  approvePlan, chooseLaneAgent, coordinatorTeam, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
+  requestAgentChoice, updateLaneThread, upstreamThreads, visiblePublication, withPlanError, withPlanProposal, type Request,
+  type Lane,
+  contextOf,
+} from "./model/request.ts";
+import type { ChangeCounts, StartPoint } from "./model/startPoint.ts";
+import type { IssueRef } from "./model/issues.ts";
+import { canWin, raceComparable, raceCount, raceLanes, racing } from "./model/race.ts";
+import {
+  coordinatorActive, coordinatorRefused, coordinatorStarted, foldActivity, newCoordinator, parseActivity, stopAnswered, stopFailed,
+  stoppedByRestart, stopping, type Coordinator, type CoordinatorChoice,
+} from "./model/coordinator.ts";
+import type { ArchivedLane } from "./model/workspaces.ts";
+import { apply, copyBranch, idOf, isRunning, newThread, notice, said, withEarlier, type Sender, type Thread } from "./model/thread.ts";
+import { refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
+import {
+  orphanRequest, parseEarlier, parseListed, parseSaved, parseStatuses, reconcileRequest, removalSummary, resumable, snapshotOf, stoppedWithEngine, holdIfStopped, type LaneStatus, type Snapshot,
+} from "./model/restore.ts";
+import { currentWork, workItems, type WorkItem } from "./model/work.ts";
+import { requestOverlaps, type TeamOverlap } from "./model/overlaps.ts";
+import type { DraftComment } from "./model/diffComment.ts";
+import { addNotes, DIFF_NOTES_KEY, forgetNotes, noteOf, parseNotes, resolveNote, type DiffNotes } from "./model/diffNotes.ts";
+import { addTodo, editTodo, forgetTodos, parseTodos, removeTodo, TODO_FULL, TODO_KEY, type Todo } from "./model/todo.ts";
+import { forgetPrompt, HISTORY_KEY, parseHistory, rememberPrompt, type PromptHistory } from "./model/promptHistory.ts";
+import {
+  editQueued, enqueue, moveQueued, removeQueued, sendAll, sendFailed, sendNow, SEND_ALL_TOO_LONG, QUEUE_REFUSAL_WORDS, turnEnd, turnEnded, type LaneQueue,
+  type QueuedMessage, type QueueRefusal,
+} from "./model/queue.ts";
+import { canQueue, canSteer, laneWorking } from "./model/steering.ts";
+import { diskResults, mergeResults, searchLoaded, searchWords, SEARCH_LIMIT, type ChatResult } from "./model/chatSearch.ts";
+import { laneHits, outsideHits, outsidePage, rankHits, requestFromSession, requestsIn, sinceTime, threadsIn, type OutsidePage, type OutsideSession, type SearchFilter, type SessionHit } from "./model/sessionSearch.ts";
+import { agentName, agentState, agentVoice, DEFAULT_AGENT, modelsKey, parseAgents, parseOffered, rememberAgents, rememberModels, startModel, type AgentInfo, type AgentKind, type OfferedModels } from "./model/agents.ts";
+import type { ModeID } from "./model/words.ts";
+import type { ProjectGroup } from "./model/projectGroups.ts";
+import { contextLine, passLine } from "./model/teamContext.ts";
+import { newRequestMode, OFF as RUN_WITHOUT_ASKING_OFF, parseRunWithoutAsking, type OverrideChoice, type RunWithoutAsking } from "./model/runWithoutAsking.ts";
+import { canUseGrid, effectiveView, type WorkbenchView } from "./ui/grid/switchLogic.ts";
+import { engineFailure } from "./model/engineHealth.ts";
+import { followUpsHere, publishBaseHere, reviewsHere, updatesBranchHere, withheldHere } from "./model/engineFeatures.ts";
+import { baseToSend, keptBase } from "./model/publishBase.ts";
+import { attentionOf } from "./attentionLink.ts";
+import { requestTitle } from "./ui/selectors.ts";
+import { createWorkspaces, EMPTY_WORKSPACES, type Workspaces } from "./workspaceStore.ts";
+import { createDisk, EMPTY_DISK, type DiskState } from "./diskStore.ts";
+import { createGoals, EMPTY_GOALS, goalRequest, teamRequest, type GoalsPort, type GoalsState, type GoalStart } from "./goalStore.ts";
+import { withContext } from "./model/goalContext.ts";
+import { createLinks, EMPTY_LINKS, type LinksPort, type LinksState } from "./linkStore.ts";
+import { goalState } from "./model/goals.ts";
+import { forFile } from "./model/goalShare.ts";
+import { requestColumn } from "./ui/board.ts";
+import { createRunning, EMPTY_RUNNING, type RunningState } from "./runningStore.ts";
+import { laneUnread, moveBefore, moveRequest, startFailed, startStepOf, withoutCreating } from "./model/workspaces.ts";
+import { createNewProject, type NewProjectPort, type NewProjectSheet } from "./newProjectStore.ts";
+import { createNight, EMPTY_NIGHT, type NightPort, type NightState } from "./nightStore.ts";
+import type { TasksTab } from "./ui/taskRows.ts";
+import type { AutomationsTab } from "./ui/automationRows.ts";
+
+export type SettingsSection = "general" | "shortcuts" | "agents" | "accounts" | "connectors" | "slack" | "projects" | "workspaces" | "hosting" | "account" | "team" | "about" | "licences";
+export type View = { kind: "settings"; section: SettingsSection } | { kind: "hosting" } | { kind: "asks" } | { kind: "hosted"; id: string } | { kind: "new" } | { kind: "thread"; id: string; review?: boolean } | { kind: "goal"; id: string } | { kind: "work" } | { kind: "shared"; item: WorkItem } | { kind: "bots"; select?: string } | { kind: "bot"; id: string; tab?: BotTab } | { kind: "usage" }
+  /** Search sessions (SessionSearch.tsx): the words and filters it opened with, and the request it was opened from. */
+  | { kind: "search"; query?: string; request?: string; filter?: Pick<SearchFilter, "scope" | "agent" | "since"> }
+  /** A Claude Code or Codex session from outside Vix Code, read-only (SessionPage.tsx), at one of its messages. */
+  | { kind: "session"; agent: AgentKind; session: string; at?: number }
+  | { kind: "tasks"; tab?: TasksTab } | { kind: "automations"; tab?: AutomationsTab }
+  /** A published pull request's page (PullRequestPage.tsx), with the request it came from when there is one here. */
+  | { kind: "pull"; url: string; request: string | null }
+  /** Pages shared with the person's teams (TeamPages.tsx), and one of them with its comments. */
+  | { kind: "pages" } | { kind: "page"; id: string }
+  /** A team project's memory (its team and the team's project id). */
+  | { kind: "memory"; share: string; project: string }
+  /** A project's terminal, a tab of the strip (TerminalPage.tsx); an empty id has no project to open in yet. */
+  | { kind: "terminal"; id: string }
+  /** Another Mac agents run on over ssh, and a request there by its machine and thread together (RemotePages.tsx). */
+  | { kind: "machine"; id: string } | { kind: "remote"; machine: string; thread: string };
+/** A local bot's home: its panel's tab. */
+export type BotTab = "home" | "sources" | "chats" | "memory" | "settings";
+
+/** New request filled from a bot's suggestion or a draft in To do: the words, the project, and where they came from.
+ *  `suggestion` tells one filling from another; `todo` is the draft's id, and `bot` is "" for one. */
+export interface RequestPrefill { text: string; project: string | null; bot: string; suggestion: string; todo?: string;
+  /** Started from a goal: for these of its tasks, with Coordinate on when it hands them all over. */
+  goal?: { id: string; tasks: readonly string[]; coordinate?: boolean };
+  /** The words came from a link (linkStore.ts), which New request says. */
+  link?: true;
+  /** Where its copy starts (a worktree's branch, a pull request the next request builds on), and the branch its own pull
+   *  request then goes into. */
+  point?: StartPoint; into?: string;
+  /** What a taken cloud result brings, said on New request. */
+  brings?: ChangeCounts;
+  /** The agent and model it opens with (the bot's own), still the person's to change. */
+  agent?: { kind: AgentKind; model: string };
+  /** Files a commit failed on: its copy starts with the person's changes to them. */
+  changes?: readonly string[] }
+/** What a start came from: an issue (and whether to assign it), a goal. */
+export interface StartFrom { issue?: IssueRef; assign?: boolean; goal?: GoalStart }
+
+export interface State {
+  /** The initial account, projects and saved requests have all been read. */
+  loaded: boolean;
+  /** Getting started waits for the saved requests and any local bots before counting steps. */
+  checklist: Checklist | null;
+  checklistPreference: ChecklistPreference;
+  /** GitHub CLI (`gh`) readiness for Publish; null until checked or when Publish isn't available here. */
+  githubReady: GitHubReadiness | null;
+  /** null until the core answered. */
+  account: AccountSummary | null;
+  /** The person chose to work without an account (local threads only). */
+  localOnly: boolean;
+  host: Hosting;
+  /** The teams' routines and team agents (botStore.ts). */
+  bots: Bots;
+  /** Bots on this computer (localBotStore.ts, engine `botsV1`). */
+  localBots: LocalBots;
+  /** New request's words and project from a bot's suggestion, until a request is started or it's cleared. */
+  requestPrefill: RequestPrefill | null;
+  /** The project last chosen for New request, by a click on its folder in the sidebar (on any page) or in the composer;
+   *  `seq` counts the choices, so the same folder chosen again applies once more. */
+  composerProject: { id: string; seq: number } | null;
+  /** The project terminals in the window's strip, as terminal/sessions.ts keeps them. */
+  terminalPages: readonly TerminalPage[];
+  /** New request's project, as last shown there: a new terminal opens in it. */
+  composing: string | null;
+  /** New request's words while a terminal tab beside it is on screen, terminal output added to them included. */
+  newRequestDraft: string;
+  /** The computers team projects can run on, and the person's requests to them (computerStore.ts). Never saved. */
+  computers: ComputersState;
+  /** The person's words about their own computers, kept on this one (computerNoteStore.ts). */
+  computerNotes: ComputerNotesState;
+  moves: Moves;
+  /** Teammates' guidance for the runs this computer hosts (hostGuidanceStore.ts). */
+  hostGuidance: HostGuidanceState;
+  environments: Environments;
+  /** Each local lane's turns, checkpoints and rewind (checkpointStore.ts), by thread id. */
+  checkpoints: Checkpoints;
+  /** Each local lane's side chat and pause (laneControlStore.ts), by thread id. Never saved. */
+  laneControls: LaneControls;
+  /** Each local lane's AI review of its change (aiReviewStore.ts), by thread id. Never saved. */
+  aiReviews: AiReviews;
+  /** Each change's walkthrough (walkthroughStore.ts), by `walkthroughKey`. Never saved. */
+  walkthroughs: Walkthroughs;
+  /** The person's review preferences, by project id, as read from this computer (aiReviewStore.ts). */
+  reviewPreferences: Record<string, string>;
+  /** Keep it moving, by pull request address (shipStore.ts). Saved watchers come back paused. */
+  ships: Ships;
+  /** The newest base of requests that aren't published yet, by request (baseStore.ts). Never saved. */
+  bases: Record<string, BaseState>;
+  /** Requests tried in the person's own folders, by project id (folderTryStore.ts). The engine keeps the record. */
+  tries: Tries;
+  /** Comments on the issues requests came from, by request (issueReplyStore.ts). Never saved. */
+  issueReplies: IssueReplies;
+  /** The same for Linear issues, through a connection of its own (linearReplyStore.ts). Never saved. */
+  linearReplies: LinearReplies;
+  /** The request's agents that changed the same lines, by request (laneConflictStore.ts). */
+  laneConflicts: Record<string, LaneConflictState>;
+  /** Changes across repositories whose pull requests are being linked, by their first request. */
+  acrossLinking: Record<string, boolean>;
+  /** Each lane's preview window and the element picked in it (previewWindowStore.ts). Never saved. */
+  previewWindows: PreviewWindows;
+  /** Each lane's browser: Rust's view of its tabs, and the view's own errors and console (browserStore.ts). Never saved. */
+  browser: Browsers;
+  /** Fork from here or Continue with another agent, while its sheet is open. */
+  forking: ForkSheet | null;
+  /** The New project sheet, while it's open (newProjectStore.ts). */
+  newProject: NewProjectSheet | null;
+  team: TeamState | null;
+  /** The person's teams, live: which topics are joined and each request's live card (teamLiveStore.ts). */
+  teamLive: TeamLiveState;
+  /** Unread "assigned to you" notifications (model/assign.ts), newest first. */
+  assigned: AssignedNote[];
+  /** Agents' messages held for this person and their handovers (teamInboxStore.ts). */
+  teamInbox: TeamInboxState;
+  /** The team requests this person follows or muted (followStore.ts). */
+  follows: FollowState;
+  /** The month's Vix and the computers of each team the person looks at, by share (glanceStore.ts). */
+  glance: Glance;
+  /** Each team project's memory, and what waits in each (teamMemoryStore.ts). */
+  teamMemory: TeamMemoryState;
+  /** Pages shared with the person's teams (teamPageStore.ts). */
+  teamPages: TeamPagesState;
+  /** Each team's prompts and each team project's variables (teamSetupStore.ts). */
+  teamSetup: TeamSetupState;
+  /** Each team project's cloud environment recipe, template build and run power (cloudEnvironmentStore.ts). */
+  cloudEnvironment: CloudEnvironmentState;
+  /** Each team project's event triggers, deliveries and transient one-time webhook secret (routineTriggersStore.ts). */
+  routineTriggers: RoutineTriggersState;
+  /** Settings › Teams: the person's teams, each team's people and the invitations addressed to them (teamPeopleStore.ts). */
+  teamPeople: TeamPeopleState;
+  /** Settings › Slack, and which requests came from Slack (slackStore.ts). */
+  slack: SlackPageState;
+  /** Projects whose folded requests ("n more") are open, for this session (by the tree folder's id). */
+  moreOpen: Record<string, boolean>;
+  engine: EngineStatus;
+  projects: Project[];
+  /** The person's groups of this computer's projects, as Rust keeps them (none until it answers). */
+  projectGroups: ProjectGroup[];
+  teamProjects: TeamProject[];
+  shareRequests: Record<string, boolean>;
+  teamError: string | null;
+  startingCloud: boolean;
+  requests: Record<string, Request>;
+  /** Index of the same snapshots as request.lanes[].thread, by engine thread id. */
+  threads: Record<string, Thread>;
+  /** Request ids, newest first. */
+  order: string[];
+  view: View;
+  /** Where the work area has been this session, for Back and Forward (model/history.ts). Never saved. */
+  history: ViewHistory<View>;
+  /** Per-request workbench layout (Split or Grid), clamped to Split when fewer than two lanes exist. */
+  layouts: Record<string, WorkbenchView>;
+  work: { loading: boolean; items: WorkItem[]; failure: Failure | null; loadedAt: number | null };
+  /** A sentence for a failure that has no better place (a project that couldn't be added). */
+  banner: string | null;
+  /** Native notifications (attention.ts): the person's switch, and whether this build can show them. */
+  notifications: { on: boolean; available: boolean };
+  /** Never ask as a default, and the projects and agents with their own default, as Rust keeps them (off until it answers). */
+  runWithoutAsking: RunWithoutAsking;
+  /** Remove request's confirmation, while it's open. */
+  removing: { id: string; busy: boolean; error: string | null } | null;
+  /** The request whose Rename is open. */
+  renaming: string | null;
+  /** The request whose notes are open. */
+  noting: string | null;
+  /** Message every agent, while it's open; `failed` are the lanes the last try didn't reach. */
+  messaging: { id: string; busy: boolean; failed: string[] | null } | null;
+  /** Archive, run actions and shared dependencies (workspaceStore.ts). */
+  workspaces: Workspaces;
+  /** What the copies take, and the clean-up (diskStore.ts). Never saved. */
+  disk: DiskState;
+  /** What runs in the copies (runningStore.ts). Never saved. */
+  running: RunningState;
+  /** Goals (goalStore.ts), kept on this computer. */
+  goals: GoalsState;
+  night: NightState;
+  /** Links to places here (linkStore.ts). */
+  links: LinksState;
+  /** Share this session: the sheet, and what was shared (shareStore.ts). */
+  shares: SharesState;
+  /** Lessons kept from corrections (lessonStore.ts). */
+  lessons: LessonsState;
+  /** Restart engine in progress or asked about. `quiet`: nothing worked here, so no question was asked (the press only
+   *  holds the button until Rust answers, so a second press restarts nothing more). */
+  restartingEngine: { busy: boolean; error: string | null; quiet?: true } | null;
+  /** A long lane's earlier items being read back from disk, or the last read that failed, by thread id. */
+  earlier: Record<string, "loading" | "failed">;
+  /** The agents this computer has (`agents.list`); null until the engine answered. */
+  agents: AgentInfo[] | null;
+  /** The person's sign-ins per agent (`agents.profiles`); null until read, or from an engine without them. */
+  /** What each agent's CLI said it offers (`modelsKey`); absent until a model menu asked. */
+  agentModels: Record<string, OfferedModels>;
+  profiles: import("./model/laneOptions.ts").AgentProfiles[] | null;
+  /** The last sign-in change the engine refused, in its words. */
+  profileProblem: string | null;
+  /** Lanes stopped on a usage limit that resume by themselves at this time (ms), while Vix Code is open. */
+  resumeAt: Record<string, number>;
+  /** A cloud lane's change as Review last read it, by thread id, for the run it belongs to. */
+  cloudChanges: Record<string, { run: string; change: CloudChange }>;
+  /** A published cloud lane's pull request while it's looked for: asked, not there yet, refused by GitHub, or several of
+   *  them (a stack published on the web). */
+  cloudDeliveries: Record<string, "checking" | "pending" | "failed" | "stack">;
+  /** Unsent words in a lane's composer, by request id then thread id. Kept here so a remount (Split to Grid) loses
+   * nothing; never saved to disk, and gone with the request. */
+  drafts: Record<string, Record<string, string>>;
+  /** Lanes changing the same file (model/overlaps.ts): the team's overlaps of each working shared request, as last read,
+   *  and the lines the person closed this session. Never saved. */
+  overlaps: { team: Record<string, TeamOverlap[]>; seen: Record<string, true> };
+  /** Requests written to start later (model/todo.ts), newest first. Kept in this window's storage only. */
+  todos: readonly Todo[];
+  /** What the person sent before, per project (model/promptHistory.ts). Kept in this window's storage only. */
+  prompts: PromptHistory;
+  /** The person's own words behind the buttons that send work to an agent (model/buttonAsks.ts). */
+  asks: ButtonAsks;
+  /** The person's own comments on diff lines, by thread id (model/diffNotes.ts). Kept in this window's storage only. */
+  diffComments: DiffNotes;
+  /** Needs you items the person marked done this session (`e`); gone on restart, and an item that comes back with a new
+   * id shows again. */
+  inboxDone: string[];
+  /** The requests and lanes opened most recently, newest first (model/recent.ts): in memory only, for the palette. */
+  recent: RecentEntry[];
+}
+
+/** The fork sheet: the source lane and turn, and what the new request starts with. */
+export interface ForkSheet {
+  request: string;
+  source: string;
+  /** The checkpoint; null: the one the source lane is at (Continue with another agent). */
+  turn: number | null;
+  /** Opened as Continue with another agent: the agent picker comes first. */
+  reassign: boolean;
+  agent: AgentKind;
+  /** The model menu's id ("" is Auto or the agent's default). */
+  model: string;
+  mode: ModeID;
+  message: string;
+  busy: boolean;
+  error: string | null;
+}
+
+/** Effective workbench layout for a request; always Split until the request has two or more lanes. */
+export function requestLayout(state: Pick<State, "requests" | "layouts">, id: string): WorkbenchView {
+  const request = state.requests[id];
+  if (!request) return "split";
+  return effectiveView(state.layouts[id] ?? "split", canUseGrid(request.lanes.length));
+}
+
+/** Publishing calls an older set of ports may lack. */
+type LaterPublishing = "openNew" | "updateBranch" | "baseNews" | "syncBase" | "undoSync" | "laneConflicts" | "joinLanes" | "undoJoin" | "review" | "shareReview" | "withoutReview";
+
+export interface Ports {
+  environments?: typeof import("./ipc.ts").environments;
+  /** What runs in the lanes' copies; a build without it lists dev servers only. */
+  running?: typeof import("./ipc.ts").running;
+  /** Goals on this computer (src-tauri/src/goals.rs). */
+  goals?: GoalsPort;
+  night?: NightPort;
+  /** Links that open a place here (src-tauri/src/links.rs). */
+  links?: LinksPort;
+  /** Sharing a session with the team (src-tauri/src/session_share.rs), the engine's scanner and the lanes' diffs for it. */
+  sessionShare?: SharePorts["sessionShare"];
+  /** Reading an HTML file to share with the team, and showing a shared page (src-tauri/src/team_page.rs). */
+  teamPage?: PagePort;
+  preparePage?: PagePorts["preparePage"];
+  scan?: SharePorts["scan"];
+  changes?: SharePorts["changes"];
+  /** Run actions, cancelling a start, shared dependencies and the archive (src-tauri/src/workspaces.rs). */
+  workspaces?: typeof import("./ipc.ts").workspaces;
+  checkpoints?: typeof import("./ipc.ts").checkpoints;
+  /** A request in the person's own folder (`folderTryV1`). */
+  folderTry?: typeof import("./ipc.ts").folderTry;
+  messaging?: typeof import("./ipc.ts").messaging;
+  summarise?: typeof import("./ipc.ts").summarise;
+  stopBackground?: typeof import("./ipc.ts").stopBackground;
+  /** Side chats, fork, pause and usage (engine 1.10). */
+  lanes?: typeof import("./ipc.ts").lanes;
+  /** AI review of a lane's change (engine 1.14, `aiReviewV1`). */
+  aiReview?: typeof import("./ipc.ts").aiReview;
+  /** A coordinator that starts, follows and steers lanes (engine 1.15, `coordinateV1`). */
+  coordinator?: typeof import("./ipc.ts").coordinator;
+  /** One plan across the person's projects (engine `planAcrossV1`). */
+  acrossPlan?: typeof import("./ipc.ts").acrossPlan;
+  /** How one request is split, worked out on this computer (engine `planHereV1`). */
+  herePlan?: typeof import("./ipc.ts").herePlan;
+  /** A lane's preview window (macOS). */
+  previewWindows?: typeof import("./ipc.ts").previewWindows;
+  /** A lane's browser (macOS). */
+  browser?: typeof import("./ipc.ts").browser;
+  /** Bots on this computer (engine 1.11, `botsV1`). */
+  bots?: typeof import("./ipc.ts").bots;
+  /** Accounts connected through Vixentio (Rust's `connectors_*`); a bot reads one before its run. */
+  connectedAccounts?: typeof import("./ipc.ts").connectedAccounts;
+  /** Start from an issue: GitHub through the person's gh, Linear through a connected account (read-only). */
+  issues?: typeof import("./ipc.ts").issues;
+  /** A person's own comment on the Linear issue a request came from. */
+  linearReply?: typeof import("./ipc.ts").linearReply;
+  /** Of the later ones, `updateBranch` only from an engine with `updateBranchV1` (engineFeatures.ts), and the base before
+   *  Publish from one with `syncBaseV1` (baseStore.ts), and the agents' own conflicts with `laneConflictsV1`. */
+  publishing?: Omit<typeof import("./ipc.ts").publishing, LaterPublishing> & Partial<Pick<typeof import("./ipc.ts").publishing, LaterPublishing>>;
+  /** Why a team request's queued agents or coordinator wait (ipc.ts). */
+  workWaiting?: typeof import("./ipc.ts").workWaiting;
+  /** The person's own gh: pull request pages, merges and logs (pull_request.rs); Keep it moving reads through it. */
+  github?: typeof import("./ipc.ts").github;
+  web?: typeof import("./ipc.ts").web;
+  slack?: typeof import("./ipc.ts").slack;
+  preferences?: Pick<Storage, "getItem" | "setItem">;
+  host?: typeof import("./ipc.ts").host;
+  accountState(): Promise<AccountSummary>;
+  signOut(): Promise<void>;
+  engineStatus(): Promise<EngineStatus>;
+  listProjects(): Promise<Project[]>;
+  /** New project and Create on GitHub (new_project.rs). */
+  newProject?: NewProjectPort;
+  /** The project of requests with no project; without it there is none. */
+  scratchProject?(): Promise<Project>;
+  removeProject?(id: string): Promise<void>;
+  /** Groups of projects (projects.rs); without it every project stands on its own. */
+  projectGroups?: typeof import("./ipc.ts").projectGroups;
+  sharing?: Sharing;
+  /** Whether team memory is on for this account (src-tauri/src/rollout.rs): `{on: true | false | null}`. */
+  memoryFeature?(): Promise<unknown>;
+  /** A team project's "Show agents' changes to reviewers", turned on after the core's native question (ipc.ts). */
+  teamChanges?: typeof import("./ipc.ts").teamChanges;
+  /** The person's teams live, "assigned to you" and the `chat` function's live cards (teamLiveStore.ts). */
+  teamLive?: TeamLivePorts["teamLive"];
+  assigned?: TeamLivePorts["assigned"];
+  chat?: TeamLivePorts["chat"];
+  /** Guidance pictures (model/guidancePictures.ts): a kept attachment's bytes, drawn again, and Rust's upload. */
+  pictures?: Omit<PicturePorts, "newID">;
+  track?(focus: Focus | null): Promise<void>;
+  watchTimers?: WatchTimers;
+  focusTarget?: EventTarget;
+  workList(): Promise<unknown>;
+  planRequest(project: string, instruction: string, context?: PlanContext): Promise<PlanGatewayResponse>;
+  openCopy?: typeof import("./ipc.ts").threads.openCopy;
+  start(thread: string, project: string, instruction: string, mode: string, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, choice?: LaneAgentChoice,
+    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[]): Promise<unknown>;
+  /** Which agents this computer has (engine 1.9, `agents.list`). */
+  listAgents?(): Promise<unknown>;
+  /** The models an agent's own CLI offers a lane's sign-in, or a new lane's (`agentModelsV1`, `agents.models`). */
+  listModels?(agent: string, thread: string | null): Promise<unknown>;
+  /** A lane's model and options from its next turn (`laneOptionsV1`). */
+  configure?(thread: string, model: string | null, options: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null): Promise<unknown>;
+  /** The person's sign-ins per agent (`agentProfilesV1`). */
+  profiles?: {
+    list(): Promise<unknown>;
+    add(agent: string, name: string, provider?: CloudNames): Promise<unknown>;
+    remove(agent: string, id: string): Promise<unknown>;
+    order(agent: string, order: string[]): Promise<unknown>;
+    check?(id: string): Promise<unknown>;
+    addGateway?(name: string, gateway: GatewayNames, token: string): Promise<unknown>;
+    gatewayToken?(id: string, token: string): Promise<unknown>;
+  };
+  /** The person's own agents: a name and the command that starts it (`agentLevelsV1`). */
+  ownAgents?: {
+    add(name: string, argv: string[]): Promise<unknown>;
+    remove(agent: string): Promise<unknown>;
+  };
+  /** The core's native confirmation for Never ask (once per project, remembered across launches; none while Run
+   *  without asking covers the project and the agent; always for a team's request). */
+  confirmMode?(project: string, mode: string, agent?: string | null, team?: boolean): Promise<boolean>;
+  /** Deletes a cloud result's change taken to this computer and never used. */
+  discardChange?(change: string): Promise<unknown>;
+  /** Never ask as a default (Rust keeps it; turning it on is a native yes). */
+  runWithoutAsking?: typeof import("./ipc.ts").runWithoutAsking;
+  answer(question: string, answer: "allowOnce" | "alwaysAllow" | "deny"): Promise<unknown>;
+  approvePlan(thread: string): Promise<unknown>;
+  /** A message to a lane, with what the person attached (references to Rust's copies; model/attachments.ts). */
+  steer(thread: string, text: string, attachments?: AttachmentRef[]): Promise<unknown>;
+  stop(thread: string): Promise<unknown>;
+  /** Rust's request store and the engine's lanes (restore.rs, engine protocol 1.8). */
+  restoreRequests?(): Promise<unknown>;
+  saveRequests?(snapshot: Snapshot): Promise<void>;
+  /** A page of a lane's earlier items, ending just before position `before` of its history on disk. */
+  laneHistory?(thread: string, before: number): Promise<unknown>;
+  /** Lanes' earlier items on disk that contain the words (lane_history.rs `search`), in every lane or only in these. */
+  searchHistory?(query: string, scope: { threads?: string[]; since?: number }): Promise<unknown>;
+  /** The person's Claude Code and Codex sessions from outside Vix Code (session_search.rs); empty until turned on. */
+  sessions?: {
+    search(query: string, scope: { project?: string; agent?: string; since?: number; limit?: number }): Promise<unknown>;
+    read(agent: string, session: string, from?: number, limit?: number): Promise<unknown>;
+  };
+  resume?(thread: string, text?: string): Promise<unknown>;
+  archive?(thread: string): Promise<unknown>;
+  /** The person's Restart engine (src-tauri/src/health.rs). */
+  restartEngine?(): Promise<void>;
+  /** Send feedback, diagnostics export and GitHub CLI recovery (src-tauri/src/diagnostics.rs). */
+  diagnostics?: typeof import("./ipc.ts").diagnostics;
+  newID(): string;
+  now(): number;
+}
+
+// The engine's refusal while its child reaper isn't running always reads as the fixed sentence (engineHealth.ts).
+const failureOf = (error: unknown): Failure =>
+  error && typeof error === "object" && "reason" in error ? engineFailure(error as Failure) : { reason: "internal", message: "Something went wrong." };
+
+const textOf = ({ title, body, draft }: Draft): Draft => ({ title, body, draft });
+
+/** Whether a lane's change is another one than before, its status unchanged. */
+const changeDiffers = (before: Thread["task"] | undefined, after: Thread["task"] | undefined) => !!before && !!after && before.status === after.status &&
+  (before.files !== after.files || before.added !== after.added || before.removed !== after.removed);
+
+export function createStore(ports: Ports) {
+  let state: State = {
+    loaded: false,
+    checklist: null,
+    checklistPreference: null,
+    githubReady: null,
+    account: null,
+    host: emptyHost,
+    bots: emptyBots,
+    localBots: emptyLocalBots,
+    requestPrefill: null,
+    composerProject: null,
+    terminalPages: [],
+    composing: null,
+    newRequestDraft: "",
+    computers: emptyComputers,
+    computerNotes: readComputerNotes(ports),
+    moves: emptyMoves,
+    hostGuidance: emptyHostGuidance,
+    environments: { lanes: {}, prompts: [] },
+    checkpoints: {},
+    laneControls: {},
+    aiReviews: {},
+    walkthroughs: {},
+    reviewPreferences: {},
+    ships: {},
+    bases: {},
+    tries: {},
+    issueReplies: {},
+    linearReplies: noLinearReplies,
+    laneConflicts: {},
+    acrossLinking: {},
+    previewWindows: emptyPreviewWindows,
+    browser: emptyBrowsers,
+    forking: null,
+    newProject: null,
+    // Remembered across launches like the other preferences; a signed-in session still wins (load).
+    localOnly: ports.preferences?.getItem("localOnly") === "yes",
+    team: null,
+    teamLive: EMPTY_TEAM_LIVE,
+    assigned: [],
+    teamInbox: EMPTY_TEAM_INBOX,
+    follows: EMPTY_FOLLOWS,
+    glance: {},
+    teamMemory: emptyTeamMemory,
+    teamPages: EMPTY_TEAM_PAGES,
+    teamSetup: emptyTeamSetup,
+    cloudEnvironment: emptyCloudEnvironment,
+    routineTriggers: emptyRoutineTriggers,
+    teamPeople: emptyTeamPeople,
+    slack: emptySlack,
+    moreOpen: {},
+    engine: { state: "starting", message: null },
+    projects: [],
+    projectGroups: [],
+    teamProjects: [],
+    shareRequests: {},
+    teamError: null,
+    startingCloud: false,
+    requests: {},
+    threads: {},
+    order: [],
+    view: { kind: "new" },
+    history: EMPTY_HISTORY,
+    layouts: {},
+    work: { loading: false, items: [], failure: null, loadedAt: null },
+    banner: null,
+    notifications: { on: ports.preferences?.getItem("notifications") !== "off", available: false },
+    runWithoutAsking: RUN_WITHOUT_ASKING_OFF,
+    removing: null,
+    renaming: null,
+    noting: null,
+    messaging: null,
+    workspaces: EMPTY_WORKSPACES,
+    disk: EMPTY_DISK,
+    running: EMPTY_RUNNING,
+    goals: EMPTY_GOALS,
+    night: EMPTY_NIGHT,
+    links: EMPTY_LINKS,
+    shares: EMPTY_SHARES,
+    lessons: EMPTY_LESSONS,
+    restartingEngine: null,
+    earlier: {},
+    agents: null,
+    agentModels: {},
+    profiles: null,
+    profileProblem: null,
+    resumeAt: {},
+    cloudChanges: {},
+    cloudDeliveries: {},
+    drafts: {},
+    overlaps: { team: {}, seen: {} },
+    todos: parseTodos(ports.preferences?.getItem(TODO_KEY) ?? null),
+    prompts: parseHistory(ports.preferences?.getItem(HISTORY_KEY) ?? null),
+    asks: parseAsks(ports.preferences?.getItem(ASKS_KEY) ?? null),
+    diffComments: parseNotes(ports.preferences?.getItem(DIFF_NOTES_KEY) ?? null),
+    inboxDone: [],
+    recent: [],
+  };
+  const listeners = new Set<() => void>();
+  // An extra window's action runs with that window's page as the view (`inWindow`): nothing hears of it until the main
+  // window's own page is back.
+  let inExtra = false;
+  /** The page whose team the watch follows, when an extra window's leads (windowStore.ts). */
+  let teamPage: View | null = null;
+  const set = (change: Partial<State> | ((current: State) => Partial<State>)) => {
+    const before = state.view;
+    const patch = typeof change === "function" ? change(state) : change;
+    state = { ...state, ...patch };
+    if (patch.loaded || patch.projects || patch.order || patch.requests || patch.engine || patch.localBots || "account" in patch
+      || "agents" in patch || "profiles" in patch || "githubReady" in patch || "teamProjects" in patch || "teamPeople" in patch) {
+      const available = state.engine.features?.bots === "available";
+      const ready = state.loaded && state.engine.state !== "starting" && (!available || state.localBots.loadedAt !== null);
+      const signedIn = state.account ? !!state.account.signedIn : null;
+      const ownedShares = new Set<string>([
+        ...state.teamProjects.filter((project) => project.role === "owner").map((project) => project.share),
+        ...(state.teamPeople.teams.list ?? []).filter((team) => team.role === "owner").map((team) => team.share),
+      ]);
+      const teamInvited = [...ownedShares].some((share) => {
+        const people = state.teamPeople.people[share];
+        return !!people && ((people.members?.length ?? 0) > 1 || (people.invites?.length ?? 0) > 0);
+      });
+      const publishHere = state.engine.features?.publish !== "platform" && !!ports.github;
+      state.checklist = ready ? checklist(onboardingFacts({
+        ...(ports.listAgents ? { agents: state.agents, profiles: state.profiles } : {}),
+        ...(publishHere ? { github: state.githubReady ?? "checking" } : {}),
+        projects: state.projects, order: state.order, requests: state.requests,
+        bots: { available, count: state.localBots.list.length },
+        signedIn,
+        ownsTeam: signedIn === true && ownedShares.size > 0,
+        teamInvited,
+      })) : null;
+      if (state.checklist?.complete && state.checklistPreference === null) {
+        rememberChecklistDone(ports.preferences);
+        state.checklistPreference = "done";
+      }
+    }
+    if (inExtra) return;
+    // Every change of what the work area shows is a step Back can retrace, whatever made it; a change that writes the
+    // record itself (Back, Forward, opening where the window was, signing out) is not.
+    if (state.view !== before && !("history" in patch)) {
+      const history = recordVisit(state.history, before, state.view, state);
+      if (history !== state.history) state = { ...state, history };
+    }
+    // Whatever put a request on screen (the tree, the palette, a start, a follow), it's the newest one opened.
+    const recent = recentAfter(state);
+    if (recent !== state.recent) state = { ...state, recent };
+    for (const listener of listeners) listener();
+  };
+  const owners = new Map<string, string>();
+  let agentsAskedAt: number | null = null;
+  let agentsAsking = false;
+  const modelsAsking = new Map<string, object>();
+  const keepModels = (agentModels: Record<string, OfferedModels>) => {
+    rememberModels(agentModels);
+    set({ agentModels });
+  };
+  function save(request: Request) {
+    const threads = { ...state.threads };
+    for (const lane of request.lanes) {
+      if (!lane.thread) {
+        owners.delete(lane.threadId);
+        delete threads[lane.threadId];
+        continue;
+      }
+      owners.set(lane.threadId, request.id);
+      threads[lane.threadId] = lane.thread;
+    }
+    set({ requests: { ...state.requests, [request.id]: request }, threads });
+  }
+
+  function updateThread(id: string, change: (thread: Thread) => Thread) {
+    const owner = owners.get(id);
+    const request = owner && state.requests[owner];
+    const thread = state.threads[id];
+    if (!request || !thread) return;
+    const next = change(thread);
+    if (next !== thread) save(updateLaneThread(request, next));
+  }
+
+  /** A coordinated request's coordinator changed (model/coordinator.ts). */
+  function updateCoordinator(id: string, change: (coordinator: Coordinator) => Coordinator) {
+    const request = state.requests[id];
+    if (!request?.coordinator) return;
+    const next = change(request.coordinator);
+    if (next !== request.coordinator) save({ ...request, coordinator: next, updatedAt: Math.max(request.updatedAt, ports.now()) });
+  }
+
+  /** The project file as each coordinator started with it, so its lanes' environments are configured as a lane this
+   *  window starts is (`coordinatorEnvironmentsV1`). Coordinators live only in the running engine; so does this. */
+  const coordinatorInspections = new Map<string, Inspection>();
+
+  /** `coordinator.activity`: folded into the request whose coordinator it is; its new lanes are ordinary lanes from now. */
+  function coordinatorActivity(params: Record<string, unknown>) {
+    const now = ports.now();
+    const activity = parseActivity(params, now);
+    if (!activity) return;
+    const request = Object.values(state.requests).find((each) => each.coordinator?.id === activity.coordinator);
+    if (!request) return;
+    // Its lane's environment is heard from now on (Rust routes its block from the same activity): the Dev server and
+    // Preview window rows show as for a lane this window started. A lane that didn't start has none.
+    const inspection = coordinatorInspections.get(activity.coordinator);
+    if (activity.kind === "lane" && inspection) environment.configure(activity.lane, inspection);
+    if (activity.kind === "laneFailed") environment.forget(activity.lane);
+    if (activity.kind === "end") coordinatorInspections.delete(activity.coordinator);
+    const next = foldActivity(request, activity, now);
+    if (next === request) return;
+    save(next);
+    // The lane has its copy: the shared dependencies row reads it, as for a lane this window started.
+    if (activity.kind === "laneStarted") void workspaces.dependencies(activity.lane);
+  }
+
+  const glance = createGlance(ports, () => state, (share, value) => set({ glance: { ...state.glance, [share]: value } }));
+  const teamLive = createTeamLive(ports, () => state, (change) => set(change), {
+    refreshWork: () => void workWatch?.refresh(),
+    refreshGlance: (share) => void glance.refresh(share, true),
+    goal: (share, goal) => goals.team.hint(share, goal),
+  });
+  listeners.add(teamLive.sync);
+  const teamInbox = createTeamInbox(ports, () => state, (value) => set({ teamInbox: value }));
+  const follows = createFollows(ports, () => state, (value) => set({ follows: value }), (words) => set({ banner: words }));
+  /** The levels that can say something here first: the person's requests, the ones that name them, then the list. */
+  function readFollows() {
+    const me = state.account?.userId ?? null;
+    const listed = state.work.items;
+    const named = me ? listed.filter((item) => item.nextActionOwnerId === me || item.outcomeOwnerId === me) : [];
+    const own = Object.values(state.requests).map(workOfRequest).filter((id) => id !== null);
+    void follows.refresh([...own.filter((id) => listed.some((item) => item.id.toLowerCase() === id)), ...[...named, ...listed].map((item) => item.id)]);
+  }
+  /** Pictures uploaded for a guidance that didn't go yet, so sending it again uploads nothing twice. */
+  const uploadedPictures = new Map<string, string>();
+  function picturesFor(work: string, attachments: readonly Attachment[]) {
+    return () => {
+      if (!ports.pictures) throw { reason: "invalid_attachment" };
+      return uploadGuidancePictures(work, attachments, { ...ports.pictures, newID: ports.newID }, uploadedPictures);
+    };
+  }
+  /** The team in view's figures, and on the Team work page each listed team's (the meter in its header). */
+  function refreshGlance() {
+    void glance.refresh(teamInView(state));
+    if (state.view.kind !== "work") return;
+    for (const share of [...new Set(state.work.items.map((item) => item.share).filter(Boolean))].slice(0, GLANCE_TEAMS)) {
+      void glance.refresh(share);
+    }
+  }
+
+  // A view that shows another team (however it got there: a click, a start, a restore) reads that team's glance.
+  let glancedView = "";
+  listeners.add(() => {
+    const key = `${state.view.kind}:${teamInView(state) ?? ""}:${state.account?.signedIn ? 1 : 0}`;
+    if (key === glancedView) return;
+    glancedView = key;
+    refreshGlance();
+  });
+
+  const watches = new Map<string, ReturnType<typeof watchCloud>>();
+  const planWatches = new Map<string, ReturnType<typeof watchCloudPlanRuns>>();
+  const planningWatches = new Map<string, ReturnType<typeof watchCloudPlanning>>();
+  const cloudPlanRetries = new Map<string, {
+    link: TeamProject;
+    work: string;
+    createOp: string;
+    planOp: string;
+    workSaved: boolean;
+    added: AddedCloudPlan | null;
+    agentsSignature: string;
+  }>();
+  let retry: { link: TeamProject; instruction: string; plan: boolean; work: string; create: string; start: string; saved: boolean } | null = null;
+
+  let team: ReturnType<typeof watchTeam> | undefined;
+  let target: Focus | null = null;
+  // Notes to the team that didn't go, by person and request: they wait with Retry while the person looks elsewhere.
+  const unsentNotes = new Map<string, readonly UnsentNote[]>();
+  // A thread watch leaves the page reads to its lanes. It cannot serve a Team request page.
+  let watchingPage = false;
+  let output: "diff" | "terminal" = "terminal";
+  // A slow IPC call must never put us back in a request we left.
+  let tracking = Promise.resolve();
+  function track(focus: Focus | null) {
+    tracking = tracking.then(() => ports.track?.(focus)).catch(() => undefined);
+  }
+  function syncTeam() {
+    if (!ports.sharing) return;
+    const { account } = state;
+    const view = teamPage ?? state.view;
+    const request = view.kind === "thread" ? state.requests[view.id] : null;
+    const shared = view.kind === "shared" ? view.item : null;
+    const local = request?.localTeam?.status === "shared" ? request : null;
+    const work = shared?.id ?? request?.cloud?.work ?? local?.id;
+    const share = shared?.share ?? request?.cloud?.share ?? local?.localTeam?.share;
+    const user = account?.signedIn && !state.localOnly ? account.userId : null;
+    const lane = request?.lanes.find(item => item.threadId === request.followed);
+    const grid = request && requestLayout(state, request.id) === "grid";
+    if (!lane || target?.lane !== laneID(lane) || grid) output = "terminal";
+    const focus: Focus | null = user && work && share ? { user, share, work, lane: laneID(lane),
+      tab: grid ? "grid" : lane?.thread ? output : "thread" } : null;
+    if (watchingPage === !!shared && target?.work === work && target?.share === share && target?.user === user && focus) {
+      target = focus;
+      team?.move(focus);
+      return;
+    }
+    if (!focus && !target) return;
+    team?.dispose();
+    team = undefined;
+    target = focus;
+    watchingPage = !!shared;
+    if (!focus) { set({ team: null }); return; }
+    team = watchTeam({
+      focus, track, moveProject: shared?.project, call: ports.sharing, newID: ports.newID, now: ports.now, ...ports.watchTimers,
+      readGuidance: () => {
+        const current = request && state.requests[request.id];
+        return !current || current.lanes.length !== 1 || !current.lanes[0]?.thread?.cloud || current.lanes[0].thread.cloud.ended;
+      },
+      ...(shared ? { page: {
+        asks: () => currentWork(state.work.items, shared).state === "needs_input",
+        published: () => currentWork(state.work.items, shared).state === "delivered",
+        ...(ports.workWaiting && { waiting: () => ports.workWaiting!(shared.id) }),
+      } } : {}),
+      unsentNotes: { get: () => unsentNotes.get(`${user}:${work}`) ?? [], set: (notes) => { unsentNotes.set(`${user}:${work}`, notes); } },
+      update: team => set({ team }),
+      refreshRuns() {
+        if (!request) return;
+        void planWatches.get(request.id)?.refresh();
+        void planningWatches.get(request.id)?.refresh();
+        for (const item of state.requests[request.id]?.lanes ?? []) {
+          if (item.thread?.cloud) void watches.get(item.threadId)?.refresh();
+        }
+      },
+    });
+  }
+  listeners.add(syncTeam);
+
+  // Requests go to Rust's store a moment after they change (Rust writes the file after its own quiet period), and only
+  // once the saved ones were read back: an empty window must never overwrite them.
+  let restored = false;
+  let persisted: Pick<State, "ships" | "requests" | "order" | "layouts" | "view"> | null = null;
+  let persistTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Scheduled resumes at a usage limit's reset, by thread (`resumeAtReset`). */
+  const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  function persist() {
+    if (!restored || !ports.saveRequests || persistTimer) return;
+    const { requests, order, layouts, view } = state;
+    if (persisted && persisted.ships === state.ships && persisted.requests === requests && persisted.order === order && persisted.layouts === layouts && persisted.view === view) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+      ports.saveRequests?.(withShips(snapshotOf(state), state.ships)).catch(() => {
+        set({ banner: "Vix Code couldn’t save its requests. They’ll stay open until you quit." });
+      });
+    }, 250);
+  }
+  listeners.add(persist);
+
+  /** The same, now: for what must be on disk before the next step. */
+  async function persistNow() {
+    if (!restored || !ports.saveRequests) return;
+    if (persistTimer) clearTimeout(persistTimer);
+    persistTimer = null;
+    persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+    try {
+      await ports.saveRequests(withShips(snapshotOf(state), state.ships));
+    } catch {
+      persisted = null;
+      throw { reason: "not_saved" };
+    }
+  }
+
+  function watch(id: string, call: Sharing, requestId?: string) {
+    watches.get(id)?.dispose();
+    const controller = watchCloud({
+      call, now: ports.now, newID: ports.newID, get: () => state.threads[id],
+      update: (change) => {
+        const ended = state.threads[id]?.cloud?.ended;
+        updateThread(id, change);
+        // A run that ends settles its Vix: read the team's month again.
+        if (!ended && state.threads[id]?.cloud?.ended) {
+          const owner = owners.get(id);
+          void glance.refresh(owner ? state.requests[owner]?.cloud?.share ?? null : null, true);
+        }
+      },
+      onSnapshot: requestId ? (runs) => { foldPlanRuns(requestId, runs, call); } : undefined,
+      onError: (error) => updateThread(id, (t) => ({ ...t, watchError: cloudWords(error) })),
+      onSuccess: () => updateThread(id, (t) => t.watchError ? { ...t, watchError: null } : t),
+      ...ports.watchTimers,
+    });
+    watches.set(id, controller);
+  }
+
+  function hasQueuedCloudLanes(requestId: string): boolean {
+    const request = state.requests[requestId];
+    return Boolean(request?.phase === "active" && request.lanes.some((lane) => !lane.started && !lane.cancelled && lane.cloud));
+  }
+
+  function foldPlanRuns(requestId: string, runs: readonly unknown[], call: Sharing): boolean {
+    let request = state.requests[requestId];
+    if (!request || request.phase !== "active" || !request.cloud) return false;
+    const newlyStarted: string[] = [];
+    for (const lane of request.lanes) {
+      if (lane.started || lane.cancelled || !lane.cloud) continue;
+      const rawRun = findAgentRun(runs, lane.cloud.agentId);
+      if (!rawRun) continue;
+      const now = ports.now();
+      request = startLane(request, lane.id, now);
+      const startedLane = request.lanes.find((candidate) => candidate.id === lane.id);
+      if (!startedLane?.thread) continue;
+      const seededRun = {
+        ...rawRun,
+        ...(rawRun.backend == null && lane.cloud.backend ? { backend: lane.cloud.backend } : {}),
+        ...(rawRun.capMilli == null && rawRun.holdMilli == null && lane.cloud.capMilli !== null ? { capMilli: lane.cloud.capMilli } : {}),
+        ...(rawRun.model == null && lane.cloud.model ? { model: lane.cloud.model } : {}),
+      };
+      try {
+        const folded = cloudThread(startedLane.thread, seededRun, now);
+        request = updateLaneThread(request, folded);
+        newlyStarted.push(lane.threadId);
+      } catch {
+        // Ignore a malformed run row until the next snapshot.
+      }
+    }
+    if (!newlyStarted.length) return false;
+    const followed = request.followed;
+    if (!followed || !request.lanes.find((l) => l.threadId === followed)?.started) {
+      request = { ...request, followed: newlyStarted[0]! };
+    }
+    save(request);
+    for (const threadId of newlyStarted) watch(threadId, call, requestId);
+    if (!hasQueuedCloudLanes(requestId)) {
+      planWatches.get(requestId)?.dispose();
+      planWatches.delete(requestId);
+    }
+    return true;
+  }
+
+  /** Whether the server holds a plan's queued agents for files the cloud can't open (model/cloudFiles.ts). */
+  const holdsRead = new Map<string, number>();
+  async function readHolds(requestId: string, work: string) {
+    // The snapshot comes every few seconds; why a start waits changes far less often.
+    if (!ports.workWaiting || !hasQueuedCloudLanes(requestId) || ports.now() < (holdsRead.get(requestId) ?? 0)) return;
+    holdsRead.set(requestId, ports.now() + 30_000);
+    try {
+      const { agents } = heldForFiles(await ports.workWaiting(work));
+      const request = state.requests[requestId];
+      const held = (lane: Lane) => !!lane.cloud && !lane.started && !lane.cancelled && agents.includes(lane.cloud.agentId.toLowerCase());
+      if (!request || request.lanes.every((lane) => !lane.cloud || !!lane.cloud.filesHeld === held(lane))) return;
+      save({ ...request, lanes: request.lanes.map((lane) => lane.cloud ? { ...lane, cloud: { ...lane.cloud, filesHeld: held(lane) || undefined } } : lane) });
+    } catch {
+      // Read again with the next snapshot.
+    }
+  }
+
+  function ensurePlanWatch(requestId: string, work: string, call: Sharing) {
+    planWatches.get(requestId)?.dispose();
+    planWatches.delete(requestId);
+    if (!hasQueuedCloudLanes(requestId)) return;
+    const controller = watchCloudPlanRuns({
+      call,
+      work,
+      hasQueued: () => hasQueuedCloudLanes(requestId),
+      onRuns: (runs) => { void readHolds(requestId, work); return foldPlanRuns(requestId, runs, call); },
+      now: ports.now,
+      ...ports.watchTimers,
+    });
+    planWatches.set(requestId, controller);
+  }
+
+  /** Whether a teammate's run changes files one of the person's working requests shared with the team changes: read with
+   *  the work list (30 s, or a teammate's run hint). Cloud lanes carry theirs with their own run's reads. */
+  async function readOverlaps() {
+    const call = ports.sharing;
+    const works = !call || !state.account?.signedIn ? [] : Object.values(state.requests)
+      .filter((request) => request.localTeam?.status === "shared" && request.lanes.some((lane) => lane.thread && isRunning(lane.thread))).slice(0, 10);
+    const team = Object.fromEntries((await Promise.all(works.map(async ({ id }) => {
+      try {
+        return [id, requestOverlaps(await call!("runSnapshot", { work: id }))] as const;
+      } catch {
+        return [id, state.overlaps.team[id] ?? []] as const;
+      }
+    }))).filter(([, found]) => found.length));
+    if (JSON.stringify(team) !== JSON.stringify(state.overlaps.team)) set({ overlaps: { ...state.overlaps, team } });
+  }
+
+  /** How many status events the engine has sent: `load` keeps a newer one over its own earlier snapshot. */
+  let engineEvents = 0;
+  let workWatch: ReturnType<typeof watchWork> | undefined;
+  function watchWork() {
+    const { visibilityTarget: doc = typeof document === "undefined" ? null : document,
+      schedule = setTimeout, cancel = clearTimeout } = ports.watchTimers ?? {};
+    const target = ports.focusTarget ?? (typeof window === "undefined" ? null : window);
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let closed = false;
+    let reading = false;
+    let again = false;
+
+    const visible = () => !closed && doc?.visibilityState !== "hidden";
+    async function refresh() {
+      cancel(timer);
+      timer = undefined;
+      if (!visible()) return;
+      // An ask or a completion can arrive during a read. Follow it with one fresh snapshot.
+      if (reading) { again = true; return; }
+      reading = true;
+      do {
+        again = false;
+        set({ work: { ...state.work, loading: true, failure: null } });
+        try {
+          const items = workItems(await ports.workList());
+          if (!closed) {
+            set({ work: { loading: false, items, failure: null, loadedAt: ports.now() } });
+            refreshGlance();
+            teamLive.afterWorkList();
+            void readOverlaps();
+            void teamInbox.refresh();
+            readFollows();
+            goals.team.refresh();
+          }
+        } catch (error) {
+          if (!closed) set({ work: { ...state.work, loading: false, failure: failureOf(error) } });
+        }
+      } while (again && visible());
+      reading = false;
+      if (doc && visible()) timer = schedule(refresh, 30_000);
+    }
+
+    doc?.addEventListener("visibilitychange", refresh);
+    target?.addEventListener("focus", refresh);
+    return {
+      refresh,
+      dispose() {
+        closed = true;
+        cancel(timer);
+        doc?.removeEventListener("visibilitychange", refresh);
+        target?.removeEventListener("focus", refresh);
+      },
+    };
+  }
+
+  function startWorkWatch() {
+    workWatch?.dispose();
+    workWatch = state.account?.signedIn ? watchWork() : undefined;
+    void workWatch?.refresh();
+  }
+
+  function disposeAllWatches() {
+    workWatch?.dispose();
+    workWatch = undefined;
+    for (const controller of watches.values()) controller.dispose();
+    watches.clear();
+    for (const controller of planWatches.values()) controller.dispose();
+    planWatches.clear();
+    for (const controller of planningWatches.values()) controller.dispose();
+    planningWatches.clear();
+  }
+
+  async function cloudAction(id: string, act: (controller: ReturnType<typeof watchCloud>) => Promise<void>) {
+    const controller = watches.get(id);
+    if (!controller) return false;
+    updateThread(id, (t) => ({ ...t, cloudError: null }));
+    try {
+      await act(controller);
+      return true;
+    } catch (error) {
+      updateThread(id, (t) => ({ ...t, cloudError: cloudWords(error) }));
+      return false;
+    }
+  }
+
+  function preference(project: string) {
+    return `vix.shareRequests.${state.account?.userId}.${project}`;
+  }
+
+  function create(project: Project, instruction: string, mode: ModeID, share = true, choice?: LaneAgentChoice, attachments?: Attachment[], startPoint?: StartPoint, issue?: IssueRef, goal?: GoalStart, name = "", quiet = false) {
+    const request = newRequest(ports.newID(), project.id, project.name, namedInstruction(name, instruction), ports.now(), mode);
+    if (name) request.name = request.title = name;
+    if (startPoint) request.startPoint = startPoint;
+    if (issue) request.issue = issue;
+    if (goal?.context?.trim()) request.goalContext = goal.context.trim();
+    const kept = lessons.block(project.id);
+    if (kept) request.lessons = kept;
+    if (attachments?.length) request.attachments = attachments;
+    if (choice && choice.agent !== DEFAULT_AGENT) request.agent = choice.agent;
+    const model = choice && startModel(choice.agent, choice.model);
+    if (model) request.model = model;
+    if (choice?.options) request.options = choice.options;
+    const id = request.id;
+    const link = matchedTeam(project.id, state.teamProjects);
+    if (share && link && state.account?.signedIn && !state.localOnly && state.shareRequests[project.id] !== false) {
+      request.localTeam = { share: link.share, project: link.project, teamTitle: link.teamTitle, name: link.name, status: "pending" };
+    }
+    // `quiet`: the night shift started it, so the person stays where they are.
+    set({ requests: { ...state.requests, [id]: request }, order: [id, ...state.order], ...(quiet ? {} : { view: { kind: "thread" as const, id } }) });
+    goals.started(goal, goalRequest(request));
+    // Started from a draft in To do: it's a request now.
+    if (!quiet && state.requestPrefill?.todo) setTodos(removeTodo(state.todos, state.requestPrefill.todo));
+    return request;
+  }
+
+  /** A taken change (cloud_change.rs) that neither New request nor a request holds any more is deleted. */
+  let taken: string | null = null;
+  const changeOf = (point: StartPoint | undefined) => point?.kind === "change" ? point.change : null;
+  listeners.add(() => {
+    const held = changeOf(state.requestPrefill?.point);
+    if (held === taken) return;
+    const left = taken;
+    taken = held;
+    if (left && !Object.values(state.requests).some((request) => changeOf(request.startPoint) === left)) void ports.discardChange?.(left).catch(() => undefined);
+  });
+
+  /** The request New request sends: made, its issue assigned when that was ticked, its bot's suggestion used up. */
+  function begin(project: Project, instruction: string, mode: ModeID, share: boolean, choice?: LaneAgentChoice, attachments?: Attachment[], startPoint?: StartPoint,
+    from?: StartFrom, name?: string): Request {
+    const request = create(project, instruction, mode, share, choice, attachments, startPoint, from?.issue, from?.goal, name);
+    // "Assign me" was ticked: the one GitHub write, for the issue the person chose; the request starts either way.
+    if (from?.assign && from.issue?.source === "github" && ports.issues) {
+      const number = from.issue.number;
+      void ports.issues.assign(project.id, number).catch((error) => {
+        const reason = (error as { reason?: unknown } | null)?.reason;
+        set({ banner: reason === "ghSignedOut"
+          ? `Couldn’t assign you to #${number}: sign in to GitHub with gh. The request started anyway.`
+          : `Couldn’t assign you to #${number}. The request started anyway.` });
+      });
+    }
+    // Started from a bot's suggestion: its home lists it under Recent while the app holds it.
+    const prefill = state.requestPrefill;
+    if (prefill) {
+      set({ requestPrefill: null });
+      if (prefill.bot) localBots.started(prefill.bot, prefill.suggestion, request.id);
+    }
+    return request;
+  }
+
+  const environment = createEnvironments(ports, () => state, change => {
+    set({ environments: { ...state.environments, ...change } });
+  }, startReady, failureOf);
+  const preview = createPreviewWindows(ports, () => state, change => {
+    set({ previewWindows: { ...state.previewWindows, ...change } });
+  }, failureOf);
+  const browsers = createBrowsers(ports, () => state, change => {
+    set({ browser: { ...state.browser, ...change } });
+  }, failureOf, { adopt: preview.adopt, held: (thread) => state.previewWindows.picked[thread]?.length ?? 0 });
+  const checkpointing = createCheckpoints(ports, () => state, checkpoints => set({ checkpoints }), failureOf, changeMoved);
+  const aiReviews = createAiReviews(ports, () => state, change => set(change), failureOf, (thread) => walkthroughs.busy(thread));
+  const walkthroughs = createWalkthroughs(ports, () => state, walkthroughs => set({ walkthroughs }), failureOf);
+  const draftOwner = (thread: string) => owners.get(thread);
+  const laneControls = createLaneControls(ports, () => state, laneControls => set({ laneControls }), failureOf, {
+    reread: () => store.restore(),
+    draft: (thread) => state.drafts[draftOwner(thread) ?? ""]?.[thread] ?? "",
+    setDraft: (thread, text) => {
+      const owner = draftOwner(thread);
+      if (owner) store.editDraft(owner, thread, text);
+    },
+  });
+
+  /** Restored lanes whose environment Rust routes again (`environmentPort`, `coordinatorEnvironmentsV1`): their Dev
+   *  server and Preview window rows come back stopped, configured from the project file as it is now. Nothing starts:
+   *  Start asks for trust as it does for any lane. */
+  async function restoreEnvironments(statuses: Record<string, LaneStatus>) {
+    const api = ports.environments;
+    if (!api) return;
+    const byProject = new Map<string, { thread: string; port: number; copy?: string }[]>();
+    for (const [thread, status] of Object.entries(statuses)) {
+      if (status.status !== "live" || status.lane.environmentPort === undefined || !owners.has(thread)) continue;
+      const lanes = byProject.get(status.lane.projectId) ?? [];
+      lanes.push({ thread, port: status.lane.environmentPort, ...(status.lane.copy ? { copy: status.lane.copy } : {}) });
+      byProject.set(status.lane.projectId, lanes);
+    }
+    for (const [project, lanes] of byProject) {
+      let inspection: Inspection;
+      try { inspection = await api.inspect(project); } catch { inspection = { trusted: false }; }
+      for (const lane of lanes) environment.restored(lane.thread, lane.port, inspection, lane.copy);
+    }
+  }
+
+  /** Each lane's figures as the engine reports them now, read before it frees the lanes (it lists them no longer after):
+   *  only what was reported, by thread; a lane it couldn't read keeps nothing. */
+  async function keepUsage(threads: readonly string[]): Promise<Record<string, KeptUsage>> {
+    const read = ports.lanes?.usage;
+    const kept: Record<string, KeptUsage> = {};
+    if (!read || state.engine.features?.usage !== "available") return kept;
+    await Promise.all(threads.map(async (thread) => {
+      try {
+        const usage = keptUsage(await read(thread));
+        if (usage) kept[thread] = usage;
+      } catch { /* Nothing reported to keep. */ }
+    }));
+    return kept;
+  }
+
+  async function launch(request: Request) {
+    if (request.cloud || !orderLanes(request.lanes).readyToStart.length) return;
+    save(request);
+    await environment.prepare(request.id);
+  }
+
+  async function startReady(id: string, inspection: Inspection, failure?: Failure) {
+    let request = state.requests[id];
+    if (!request || request.cloud) return;
+    // Recompute after inspection or trust. Stop all and other lanes can have changed what's ready.
+    const { readyToStart } = orderLanes(request.lanes);
+    // Reserve every ready thread before crossing IPC. Even a synchronous task notification or a repeated
+    // approval must never start a lane twice. A response belongs to its request regardless of navigation.
+    if (!readyToStart.length) return;
+    for (const lane of readyToStart) request = startLane(request, lane.id, ports.now());
+    save(request);
+    const batch = request;
+    await Promise.all(readyToStart.map(async (lane) => {
+      try {
+        if (failure) throw failure;
+        environment.configure(lane.threadId, inspection);
+        const after = upstreamThreads(batch, lane);
+        // Only the agent the request started with: one added later starts from the commit, or after another.
+        const changes = lane.id === batch.lanes[0]?.id ? batch.changes : undefined;
+        // The lane shows at once, with a progress row and Cancel, while its copy is made (model/workspaces.ts).
+        updateThread(lane.threadId, (t) => ({ ...t, creating: { since: ports.now(), setup: !!(inspection.trusted && inspection.file?.setup) } }));
+        const started = await ports.start(lane.threadId, batch.projectId, laneInstruction(batch, lane), batch.mode,
+          after.length ? after : undefined, lane.name, inspection.trusted ? inspection.file?.sha256 : undefined, teamStart(batch, lane),
+          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, batch.attachments ? refsOf(batch.attachments) : undefined, batch.startPoint, undefined, changes);
+        // The lane's choices as it started with them, for its composer's model and options control.
+        updateThread(lane.threadId, thread => ({ ...thread, choice: { model: lane.model ?? null, effort: lane.options?.effort ?? null,
+          thinking: lane.options?.thinking ?? null, fast: lane.options?.fast ?? null } }));
+        const { branch } = copyBranch((started as { branch?: unknown } | null)?.branch);
+        updateThread(lane.threadId, thread => withoutCreating(branch ? { ...thread, branch } : thread));
+        if (batch.mode === "bypassPermissions" && inspection.file && !inspection.trusted) {
+          updateThread(lane.threadId, (t) => notice(t, "info", "Started without this project’s setup file, which you haven’t trusted yet.", ports.now()));
+        }
+        // Its copy waits with the person's changes, as a lane brought back does: their Send was the go.
+        if (changes) {
+          try {
+            await ports.steer(lane.threadId, FIX_GO);
+          } catch (error) {
+            updateThread(lane.threadId, (t) => ({ ...notice(t, "failed", failureOf(error).message, ports.now()), forkWaiting: true }));
+          }
+        }
+        void workspaces.dependencies(lane.threadId);
+        void laneMessages.joined(batch.id);
+        // A copy that starts with a change waits for a message (`restorePatchV1`). Send was the person's go: it begins now.
+        if (batch.startPoint?.kind === "change") {
+          updateThread(lane.threadId, (t) => ({ ...t, task: null, forkWaiting: true }));
+          await store.steer(lane.threadId, START_FROM_CHANGE, undefined, "app");
+        }
+      } catch (error) {
+        const failure = failureOf(error);
+        if (failure.reason === "attachmentSecrets") prompts.forget(batch.projectId, wordsOf(batch));
+        updateThread(lane.threadId, withoutCreating);
+        const current = state.requests[id];
+        if (failure.reason === "startCancelled" && current) {
+          environment.forget(lane.threadId);
+          save({ ...current, lanes: current.lanes.map((other) => other.id !== lane.id || !other.thread ? other
+            : { ...other, cancelled: true, thread: notice({ ...withoutCreating(other.thread), startCancelled: true }, "info", "Cancelled before the agent began. Its copy was removed.", ports.now()) }) });
+          return;
+        }
+        if (failure.reason !== "engineTimeout") environment.forget(lane.threadId);
+        if (failure.reason === "projectFileChanged" && current && inspection.trusted) {
+          const lanes = current.lanes.map(other => other.id === lane.id
+            ? { ...other, started: false, thread: null, cancelled: !!other.thread?.stopping } : other);
+          save({ ...current, lanes });
+          await environment.prepare(id, undefined, true);
+          return;
+        }
+        if (failure.reason === "baseConflict" && current && !lane.committedOnly) {
+          const lanes = current.lanes.map((other) => {
+            if (other.id !== lane.id) return other;
+            const cancelled = !!other.thread?.stopping;
+            return { ...other, started: false, thread: null, cancelled, baseConflict: cancelled ? undefined : failure.files ?? [] };
+          });
+          save({ ...current, lanes, updatedAt: ports.now() });
+          return;
+        }
+        updateThread(lane.threadId, (t) => {
+          const failed = apply(t, "thread.failed", { message: failure.message }, ports.now());
+          // A failed setup's last lines, for the lane's "Didn't start" row.
+          return failure.reason === "setupFailed" && failure.lines?.length ? { ...failed, setupLog: failure.lines.slice(-20) } : failed;
+        });
+      }
+    }));
+  }
+
+  /** Restore's second half with an engine that takes a saved patch (`restorePatchV1`): each lane freed with its changes
+   *  saved comes back as a new copy with them, waiting for a message (no agent runs until the person writes). */
+  async function bringBack(id: string, threads: readonly string[]) {
+    await Promise.all(threads.map(async (threadId) => {
+      const request = state.requests[id];
+      const lane = request?.lanes.find((each) => each.threadId === threadId);
+      if (!request || request.archived || !lane?.thread || lane.gone !== "copy") return;
+      // The lane is coming back: its progress row shows instead of "No longer on this Mac" while the copy is made.
+      const setLane = (change: (lane: Lane) => Lane) => {
+        const current = state.requests[id];
+        if (current) save({ ...current, lanes: current.lanes.map((other) => other.threadId === threadId ? change(other) : other) });
+      };
+      setLane(({ gone: _, ...kept }) => ({ ...kept, thread: kept.thread && { ...kept.thread, creating: { since: ports.now(), setup: false, restoring: true } } }));
+      try {
+        const started = await ports.start(threadId, request.projectId, laneInstruction(request, lane), request.mode, undefined, lane.name, undefined, undefined,
+          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, undefined, undefined, true);
+        const { branch } = copyBranch((started as { branch?: unknown } | null)?.branch);
+        const current = state.requests[id];
+        if (!current) return;
+        save({ ...current, updatedAt: ports.now(), lanes: current.lanes.map((other) => {
+          if (other.threadId !== threadId || !other.thread) return other;
+          const back = { ...withoutCreating(other.thread), task: null, forkWaiting: true, ...(branch ? { branch } : {}) };
+          return { ...other, thread: notice(back, "info", "Back with the changes saved when it was archived. Send a message to go on from them.", ports.now()) };
+        }) });
+        void workspaces.dependencies(threadId);
+      } catch (error) {
+        const failure = failureOf(error);
+        // Still without a copy: it says so again, with why.
+        setLane((other) => ({ ...other, gone: "copy", thread: other.thread && apply(withoutCreating(other.thread), "thread.failed", { message: failure.message }, ports.now()) }));
+      }
+    }));
+  }
+
+  /** Never ask needs the person's native yes before anything starts; a no leaves everything as it was. */
+  async function modeAllowed(project: string, mode: string, agent?: string | null, team = false) {
+    if (mode !== "bypassPermissions" || !ports.confirmMode) return true;
+    try {
+      return await ports.confirmMode(project, mode, agent ?? DEFAULT_AGENT, team);
+    } catch {
+      // The core asks again when the lane starts and reports its own refusal there.
+      return true;
+    }
+  }
+
+  /** Callers await this only for Never ask, so other starts keep their synchronous guards. After a yes, the
+   *  request must still be the one asked about (a second press may have started it meanwhile). */
+  async function bypassConfirmed(request: Request, localProject?: Project) {
+    if (!(await modeAllowed(localProject?.id ?? request.projectId, request.mode, request.agent, !!request.localTeam))) return false;
+    return state.requests[request.id] === request;
+  }
+
+  function runSingle(request: Request) {
+    const lanes = lanesFromPlan({ status: "one_agent", readOnly: false, title: "", summary: "" }, request.instruction, [request.id],
+      { single: requestAgentChoice(request) });
+    return launch({ ...request, phase: "active", planError: null, cloud: undefined, cloudApprovalError: null, lanes });
+  }
+
+  /**
+   * The planner's context for a team project's request: the project's name and its team's saved facts and rules
+   * (`buildPlanContext`; words, components and routes only, never paths). Nothing extra for any other project, or when
+   * the memory can't be read: the planner then plans from the project's name, as before. One part of a change across
+   * repositories says so and names the others, so nothing is planned here for them.
+   */
+  async function planContext(request: Request): Promise<PlanContext | undefined> {
+    const context = await teamContext(request);
+    const part = acrossPlanLine(request);
+    if (!part) return context;
+    const { title, description, text } = context ?? buildPlanContext(request.projectName);
+    return { title, description, text: `${part}\n\n${text}` };
+  }
+
+  async function teamContext(request: Request): Promise<PlanContext | undefined> {
+    const link = state.account?.signedIn && !state.localOnly ? state.teamProjects.find((each) => each.localProjectIds?.includes(request.projectId)) : undefined;
+    if (!link || state.teamMemory.available === false) return undefined;
+    await teamMemory.load(link.share, link.project);
+    const memory = state.teamMemory.pages[`${link.share}:${link.project}`]?.memory;
+    if (!memory) return undefined;
+    const { title, description, text } = buildPlanContext(request.projectName || link.name, planMemoryLines(memory.items));
+    return { title, description, text };
+  }
+
+  /** The request while its plan is still being made: cancelled, removed or started meanwhile, a late answer is nobody's. */
+  const planningNow = (id: string) => (state.requests[id]?.phase === "planning" ? state.requests[id]! : null);
+
+  interface PlanAnswer { proposal: PlanProposal; interactionId: string | null }
+
+  /** Vixentio's planner (`work.plan`: the words, never code), or null whenever it has no answer Vix Code can use: no
+   *  connection, no Pro or team seat, a limit, a plan that isn't one. */
+  async function planOnServer(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
+    if (state.localOnly || state.account?.signedIn === false) return null;
+    try {
+      const result = await ports.planRequest(request.projectId, request.instruction, context);
+      if (result.redactedSecrets > 0) prompts.forget(request.projectId, wordsOf(request));
+      return { proposal: parsePlanProposal(result.proposal), interactionId: result.interactionId };
+    } catch {
+      return null;
+    }
+  }
+
+  /** The planner on this computer: Claude Code reads the project and says how to split the request (engine `planHereV1`).
+   *  Only for a request that is Claude Code's: another agent's words never go to it. Null when it has no answer. */
+  async function planHere(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
+    if (!ports.herePlan || state.engine.features?.planHere !== "available" || requestAgentChoice(request).agent !== DEFAULT_AGENT) return null;
+    const id = ports.newID();
+    save({ ...request, herePlan: { id } });
+    try {
+      const answer = await ports.herePlan.make(id, request.projectId, request.instruction, context?.text ?? null);
+      // Whatever became of the request meanwhile, the run cost what it cost.
+      const current = state.requests[request.id];
+      if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
+      return answer.succeeded ? { proposal: parsePlanProposal(answer.proposal), interactionId: null } : null;
+    } catch {
+      return null;
+    }
+  }
+
+  /** The person won't wait for the plan: its run on this computer ends. */
+  function stopPlanning(request: Request) {
+    acrossPlans.stop(request);
+    if (request.phase === "planning" && request.herePlan) void ports.herePlan?.stop(request.herePlan.id).catch(() => undefined);
+  }
+
+  /**
+   * Send: works out whether the request is one agent's or several's, and starts them. Vixentio's planner is asked first,
+   * the one on this computer when it isn't there, and without either one agent takes the request as written: planning
+   * never keeps work from starting. Always Ask shows a plan of several first; a question waits for the person in it and
+   * in Auto. Never ask starts nothing before the person's native yes, and its question goes to one agent.
+   */
+  async function askPlanner({ id }: Request) {
+    const context = await planContext(state.requests[id]!).catch(() => undefined);
+    let request = planningNow(id);
+    let answer = request && await planOnServer(request, context);
+    request = planningNow(id);
+    if (request && !answer) answer = await planHere(request, context);
+    request = planningNow(id);
+    if (!request) return;
+    const planned = answer ? withPlanProposal(request, answer.proposal, answer.interactionId, ports.now()) : null;
+    const several = planned?.proposal?.status === "planned", unclear = planned?.phase === "unclear";
+    if (planned && ((several && planned.mode === "alwaysAsk") || (unclear && planned.mode !== "bypassPermissions"))) return save(planned);
+    const starting = planned ?? request;
+    if (starting.mode === "bypassPermissions" && planned?.proposal?.status !== "one_agent") {
+      // A no leaves what there is: the plan to approve, the question, or one agent to start.
+      if (planned) save(planned);
+      if (!(await bypassConfirmed(starting))) {
+        if (!planned && planningNow(id)) save(withPlanError(starting, { reason: "local", message: "Never ask wasn’t confirmed, so nothing started." }, ports.now()));
+        return;
+      }
+    }
+    if (!planned || unclear) await runSingle(starting);
+    else await launch(approvePlan(planned, several ? () => ports.newID() : [planned.id], ports.now()));
+  }
+
+  const acrossPlans = createAcrossPlans(ports, () => state, {
+    save, failureOf, modeAllowed, run: runSingle,
+    part: (project, title, words, mode, plan, quiet) => create(project, words, mode, true,
+      { agent: plan.agent ?? DEFAULT_AGENT, model: plan.model ?? null, options: plan.options ?? null }, undefined, undefined,
+      // The issue is the first project's: its pull request is the one that closes it.
+      project.id === plan.projectId ? plan.issue : undefined, undefined, title, quiet),
+  });
+
+  const bots = createBots(ports, () => state, change => set({ bots: { ...state.bots, ...change } }));
+  const teamMemory = createTeamMemory(ports, () => state, change => set({ teamMemory: { ...state.teamMemory, ...change } }));
+  const teamSetup = createTeamSetup(ports, () => state, change => set({ teamSetup: { ...state.teamSetup, ...change } }));
+  const cloudEnvironment = createCloudEnvironment(ports, () => state, change => set({ cloudEnvironment: { ...state.cloudEnvironment, ...change } }));
+  const routineTriggers = createRoutineTriggers(ports, () => state, change => set({ routineTriggers: { ...state.routineTriggers, ...change } }));
+  const teamPeople = createTeamPeople({ ...ports, joined: () => store.loadTeams() }, () => state,
+    change => set({ teamPeople: { ...state.teamPeople, ...change } }));
+  const slack = createSlack(ports, () => state, (change) => set({ slack: { ...state.slack, ...change } }));
+  listeners.add(() => void slack.sync());
+  const localBots = createLocalBots(ports, () => ({
+    localBots: state.localBots,
+    available: state.engine.features?.bots === "available",
+    viewing: state.view.kind === "bot" && (typeof document === "undefined" || document.hasFocus()) ? state.view.id : null,
+    projects: state.projects,
+    signedIn: !!state.account?.signedIn && !state.localOnly,
+    user: state.localOnly ? null : state.account ? state.account.userId : undefined,
+    accountsAvailable: state.engine.features?.connectors === "available",
+    memoryAvailable: state.engine.features?.botMemory === "available",
+    chatAvailable: state.engine.features?.botChat === "available",
+    agents: state.agents,
+  }), change => set({ localBots: { ...state.localBots, ...change } }), (bot, answer) => void startBotWork(bot, answer.id, false));
+
+  const startingBotWork = new Set<string>();
+  /**
+   * Work on code from a bot's thread: a request of the bot's project, one agent, no planner and no team, started without
+   * leaving the thread. Its instruction is the person's own words (or, for a suggestion they pressed, Vix Code's one
+   * sentence); what the bot wrote is quoted in it. Without a press it starts only when the person asked for it in words
+   * and the project's mode asks before it goes further (`startsItself`).
+   */
+  async function startBotWork(bot: string, answer: string, pressed: boolean, choice?: LaneAgentChoice) {
+    const entry = state.localBots.list.find((b) => b.id === bot);
+    const items = state.localBots.messages[bot]?.items ?? [];
+    const found = items.find((m) => m.id === answer);
+    const asked = items.find((m) => m.id === found?.reply);
+    const project = state.projects.find((p) => p.id === entry?.project?.id);
+    const key = requestKey(answer);
+    if (!entry || !found?.request || !project || startingBotWork.has(answer) || state.localBots.started[bot]?.some((s) => s.suggestion === key)) return;
+    // The bot's own agent and model unless the person chose others on the card.
+    const by = choice ?? { agent: entry.agent, model: entry.model || null };
+    const mode = newRequestMode({ project: project.id, agent: by.agent, settings: state.runWithoutAsking });
+    if (!agentState(by.agent, state.agents, mode).usable && state.agents) return;
+    if (!pressed && !(asked?.kind === "say" && startsItself(found.request, mode))) return;
+    startingBotWork.add(answer);
+    try {
+      if (!(await modeAllowed(project.id, mode))) return;
+      const request = create(project, requestWords(entry.name, asked, found.request.text), mode, false, by, undefined, undefined, undefined, undefined, "", true);
+      // A pressed suggestion's request is listed by what it is about, not by the sentence every one starts with.
+      if (asked?.kind === "do") request.title = asked.text;
+      localBots.started(bot, key, request.id);
+      await runSingle(request);
+    } finally {
+      startingBotWork.delete(answer);
+    }
+  }
+  const moved = new Set<string>();
+  const hosting = createHosting(ports, () => state, change => {
+    if (change.live && moved.size) change.live.tasks = change.live.tasks.filter(t => !moved.has(t.id));
+    // Ignore host heartbeats and progress counters. Only asks and run transitions affect the list.
+    const before = state.host.live;
+    const next = change.live;
+    const changed = next && (next.incoming.length !== before.incoming.length ||
+      next.incoming.some(ask => !before.incoming.some(old => old.id === ask.id)) ||
+      next.tasks.length !== before.tasks.length || next.tasks.some(task => {
+        const old = before.tasks.find(item => item.id === task.id);
+        return !old || old.run !== task.run || old.state !== task.state || old.status?.word !== task.status?.word;
+      }));
+    set({ host: { ...state.host, ...change } });
+    if (changed) void store.loadWork();
+  });
+  const moving = createMoves(ports, () => state, change => set({ moves: { ...state.moves, ...change } }), (task, option, run) => {
+    // Activation is authoritative. Let the normal watcher fill in the first snapshot, even if temporarily offline.
+    const now = ports.now();
+    const { link, capMilli } = option;
+    const base = newRequest(run, link.project, link.name, task.title, now, task.modeId ?? undefined);
+    const lanes = lanesFromPlan({ status: "one_agent", readOnly: false, title: task.title, summary: "" }, task.title, [run]);
+    if (task.agent) lanes[0]!.name = task.agent;
+    const cloud = { movedFromMac: true, share: link.share, teamTitle: link.teamTitle, plan: false, work: task.work };
+    const request = startLane({ ...base, title: task.title, phase: "active", lanes, cloud }, "main", now);
+    const thread = request.lanes[0]!.thread!;
+    thread.cloud = {
+      work: task.work, run, revision: 0, ended: false, agent: task.agentId || null, backend: null, mode: task.modeId,
+      capMilli, costMilli: null, after: 0, trace: 0, questions: [], steering: null,
+    };
+    thread.items.push({ kind: "notice", id: run, text: "Moved from This Mac to Cloud.", tone: "info" });
+    moved.add(task.id);
+    save(request);
+    const { host, view } = state;
+    set({
+      host: { ...host, live: { ...host.live, tasks: host.live.tasks.filter(t => !moved.has(t.id)) } },
+      order: [run, ...state.order],
+      view: view.kind === "hosted" && view.id === task.id || view.kind === "asks" ? { kind: "thread", id: run } : view,
+    });
+    watch(run, ports.sharing!);
+  });
+  listeners.add(moving.sync);
+  const hostGuidance = createHostGuidance(ports, () => state, change => set({ hostGuidance: { ...state.hostGuidance, ...change } }), hosting.refresh);
+  listeners.add(hostGuidance.sync);
+
+  function updatePublication(id: string, change: Partial<Publication>) {
+    const request = state.requests[id];
+    if (request?.publication) save({ ...request, publication: { ...request.publication, ...change } });
+  }
+
+  function publishError(id: string, error: unknown) {
+    const failure = failureOf(error);
+    updatePublication(id, {
+      status: failure.reason === "unsupportedHost" ? "unavailable" : "failed", error: failure.message, reason: failure.reason,
+      conflicts: ["integrationConflict", "conflictMarkers"].includes(failure.reason) ? failure.files : undefined,
+    });
+  }
+
+  /** A preflight's answer for the request, keeping the person's pick of where the pull request goes only while the new
+   *  list still offers it (publishBase.ts). */
+  function preflightAnswer(id: string, raw: unknown): Partial<Publication> {
+    const checked = checkedPublication(raw), request = state.requests[id];
+    // Now that the pull request's files are known, the description leaves out what isn't among them. Words the person
+    // wrote stay theirs, and so does a published description.
+    const told = request?.publication && !delivered(request.publication) && request.described?.body === undefined && checked.files && !checked.truncated
+      ? { body: generateDraft(request, turnsOf(request), checked.files.map((file) => file.path)).body } : {};
+    return { ...checked, ...told, base: keptBase(request?.publication?.base, checked.bases) };
+  }
+
+  const turnsOf = (request: Request) => Object.fromEntries(request.lanes.map((lane) => [lane.threadId, state.checkpoints[lane.threadId]?.turns]));
+
+  /** A lane's change moved without a turn (a revert or its undo): an open review is checked again, so Publish, its file
+   *  list and the team's review go by what the lane has now. */
+  function changeMoved(thread: string) {
+    const owner = owners.get(thread);
+    const publication = owner ? state.requests[owner]?.publication : undefined;
+    if (publication && !delivered(publication) && (publication.status !== "unavailable" || publication.reason)) void checkPublish(owner!);
+  }
+
+  // Ignore an old preflight if a follow-up turn invalidated its review while it was running.
+  const checks = new Map<string, symbol>();
+  async function checkPublish(id: string) {
+    let request = state.requests[id];
+    if (!request || !reviewable(request) || request.publication?.status === "publishing") return;
+    // A revert from before the engine followed them is taken over before Publish reads the lane's change.
+    const owing = writers(request).filter((lane) => checkpointing.owed(lane.threadId).length);
+    let refused: unknown;
+    if (owing.length) {
+      await Promise.all(owing.map((lane) => checkpointing.carry(lane.threadId).catch((error) => { refused = error; })));
+      request = state.requests[id];
+      if (!request || !reviewable(request) || request.publication?.status === "publishing") return;
+    }
+    // A published request is checked again only for a follow-up round, with an engine that adds it to the same pull
+    // request: the pull request, its title and its description stay.
+    const published = delivered(request.publication) ? request.publication : undefined;
+    if (published && !(published.followUp && followUpsHere(state.engine))) return;
+    const check = Symbol();
+    checks.set(id, check);
+    // The person's own words stay, and so does text from before what they wrote was kept apart.
+    const described = request.described ?? (request.publication ? textOf(request.publication) : {});
+    const { title, body, draft } = published ?? { ...generateDraft(request, turnsOf(request)), ...described };
+    if (!published) request = { ...request, described };
+    // Where the engine withholds Publish (Windows), nothing is asked: the review says so (engineFeatures.ts).
+    if (!published && withheldHere(state.engine, "publish")) {
+      save({ ...request, publication: { title, body, draft, status: "unavailable" } });
+      return;
+    }
+    save({ ...request, publication: published
+      ? { ...published, status: "checking", error: undefined, reason: undefined, conflicts: undefined, files: undefined, truncated: undefined }
+      : { title, body, draft, status: "checking", base: request.publication?.base } });
+    try {
+      if (refused) throw refused;
+      const lanes = writers(request).map((lane) => lane.threadId);
+      let answer: unknown;
+      for (let tries = 0; ; tries++) {
+        try {
+          answer = await ports.publishing?.preflight(lanes);
+          break;
+        } catch (error) {
+          // The turn's end reaches the app a moment before the engine has closed it: ask again rather than say so.
+          if (failureOf(error).reason !== "upstreamUnfinished" || tries === 6 || checks.get(id) !== check) throw error;
+          await new Promise<void>((resolve) => (ports.watchTimers?.schedule ?? setTimeout)(resolve, 500));
+        }
+      }
+      if (checks.get(id) !== check) return;
+      const checked = preflightAnswer(id, answer);
+      // A follow-up that changed nothing (a new picture, an answer) leaves the pull request as it was: published.
+      if (published && checked.status === "ready" && !checked.files?.length && !checked.merge && !joinOpen(checked.joins)) {
+        updatePublication(id, { ...published, followUp: undefined, status: "published" });
+      } else updatePublication(id, checked);
+    } catch (error) {
+      if (checks.get(id) === check) {
+        publishError(id, error);
+        if (["integrationConflict", "conflictMarkers", "joinUnfinished"].includes(failureOf(error).reason)) void laneConflicts.look(id);
+      }
+    } finally {
+      if (checks.get(id) === check) checks.delete(id);
+    }
+  }
+
+  /** A lane's queued follow-ups (queue.ts): kept on the lane, so they're saved with the request. */
+  const queueing = (() => {
+    function laneOf(thread: string) {
+      const owner = owners.get(thread);
+      const request = owner ? state.requests[owner] : undefined;
+      const lane = request?.lanes.find((item) => item.threadId === thread);
+      return request && lane ? { request, lane } : null;
+    }
+    function put(thread: string, queued: LaneQueue | undefined) {
+      const found = laneOf(thread);
+      if (!found) return;
+      const { request } = found;
+      save({ ...request, lanes: request.lanes.map((lane) => {
+        if (lane.threadId !== thread) return lane;
+        const { queued: _old, ...rest } = lane;
+        return queued ? { ...rest, queued } : rest;
+      }) });
+    }
+    async function send(thread: string, message: QueuedMessage) {
+      if (await store.steer(thread, message.text, undefined, message.from)) return;
+      put(thread, sendFailed(laneOf(thread)?.lane.queued, message));
+    }
+    return {
+      /** After a notification: a turn that ended sends the first queued message, or holds the queue. True when it sent. */
+      turn(thread: string, before: Thread | undefined) {
+        const found = laneOf(thread);
+        if (!found?.lane.queued) return;
+        const end = turnEnd(before, state.threads[thread]);
+        if (!end) return;
+        const result = turnEnded(found.lane.queued, end);
+        put(thread, result.queue);
+        if (result.send) void send(thread, result.send);
+        return !!result.send;
+      },
+      /** The lane takes words again without a turn having ended (its agent summarised the conversation). */
+      settled(thread: string) {
+        const found = laneOf(thread);
+        if (!found?.lane.queued || !canSteer(found.lane, takesFollowUp(found.request, found.lane, followUpsHere(state.engine))) || laneWorking(found.lane.thread!)) return;
+        const result = turnEnded(found.lane.queued, "followUp");
+        put(thread, result.queue);
+        if (result.send) void send(thread, result.send);
+      },
+      /** ⌥⏎: queued at the end, or why not. */
+      add(thread: string, text: string): QueueRefusal | null {
+        const found = laneOf(thread);
+        if (!found || !canQueue(found.lane)) return "full";
+        const result = enqueue(found.lane.queued, { id: ports.newID(), text, at: ports.now() });
+        if ("refused" in result) return result.refused;
+        put(thread, result.queue);
+        return null;
+      },
+      edit(thread: string, id: string, text: string) {
+        const queued = laneOf(thread)?.lane.queued;
+        if (queued) put(thread, editQueued(queued, id, text));
+      },
+      remove(thread: string, id: string) {
+        const queued = laneOf(thread)?.lane.queued;
+        if (queued) put(thread, removeQueued(queued, id));
+      },
+      /** Drag or ⌥↑/⌥↓: the message moves to position `to`. */
+      move(thread: string, id: string, to: number) {
+        const queued = laneOf(thread)?.lane.queued;
+        if (queued) put(thread, moveQueued(queued, id, to));
+      },
+      /** Send all now: one message, at once; null when it went (or is on its way), else why not. A refused send puts
+       *  the queue back as it was, held, so nothing is lost or merged by accident. */
+      async sendAll(thread: string): Promise<string | null> {
+        const queued = laneOf(thread)?.lane.queued;
+        if (!queued) return null;
+        const result = sendAll(queued);
+        if ("refused" in result) return result.refused === "tooLong" ? SEND_ALL_TOO_LONG : null;
+        put(thread, undefined);
+        if (await store.steer(thread, result.send.text, undefined, result.send.from)) return null;
+        put(thread, { items: queued.items, held: "notSent" });
+        return null;
+      },
+      /** The person's Send now: that message goes through the composer's own path at once. */
+      sendNow(thread: string, id: string) {
+        const queued = laneOf(thread)?.lane.queued;
+        if (!queued) return;
+        const result = sendNow(queued, id);
+        put(thread, result.queue);
+        if (result.send) void send(thread, result.send);
+      },
+    };
+  })();
+
+  /** Puts a place in the work area (Review opens in Split, whichever way it's reached), with Back's and Forward's own
+   * record when they moved it. */
+  /** The person has seen a request's news: on opening it and on leaving it. Only written when something was unread. */
+  function markSeen(id: string) {
+    const request = state.requests[id];
+    if (request && request.lanes.some((lane) => laneUnread(request, lane))) save({ ...request, seenAt: ports.now() });
+  }
+
+  function display(view: View, history?: ViewHistory<View>) {
+    const before = state.view;
+    if (before.kind === "thread" && (view.kind !== "thread" || view.id !== before.id)) markSeen(before.id);
+    if (view.kind === "thread") markSeen(view.id);
+    const split = view.kind === "thread" && view.review && state.layouts[view.id] === "grid" ? { layouts: { ...state.layouts, [view.id]: "split" as const } } : {};
+    set({ view, banner: null, ...split, ...(history ? { history } : {}) });
+  }
+
+  const ships = createShips(ports, () => state, (next) => set({ ships: next }), {
+    steer: (thread, text) => store.steer(thread, text, undefined, "app"),
+    resume: thread => store.resume(thread),
+    checkPublish, publish: (id, round) => store.publish(id, round),
+    updateBranch: (id, base) => store.updateBranch(id, base),
+    save: persistNow,
+    nextRun(thread, run, words) {
+      updateThread(thread, (t) => nextRunThread(t, run, words, ports.now()));
+      const owner = owners.get(thread);
+      watch(thread, ports.sharing!, owner && state.requests[owner]?.cloud?.plan ? owner : undefined);
+    },
+    publishCloud: (thread) => store.publishCloud(thread),
+  });
+  const tries = createTries(ports, () => state, (next) => set({ tries: next }), failureOf);
+  const issueReplies = createIssueReplies(ports, () => state, (next) => set({ issueReplies: next }), failureOf);
+  const linearReplies = createLinearReplies(ports, () => state, (next) => set({ linearReplies: next }), failureOf);
+  const bases = createBases(ports, () => state, (next) => set({ bases: next }), failureOf, {
+    async moved(id) {
+      checks.delete(id);
+      await checkPublish(id);
+    },
+    steer: (thread, text) => store.steer(thread, text, undefined, "app"),
+    note: (thread, words) => updateThread(thread, (t) => notice(t, "info", words, ports.now())),
+  });
+  const laneMessages = createLaneMessages(ports, () => state, { save, update: updateThread, failureOf, say: (words) => set({ banner: words }) });
+  const summaries = createSummaries(ports, () => state, { update: updateThread, settled: (thread) => queueing.settled(thread), failureOf });
+  const across = createAcross(ports, () => state, (next) => set({ acrossLinking: next }), save, failureOf);
+  const laneConflicts = createLaneConflicts(ports, () => state, (next) => set({ laneConflicts: next }), failureOf, {
+    async moved(id) {
+      checks.delete(id);
+      await checkPublish(id);
+    },
+    steer: (thread, text) => store.steer(thread, text, undefined, "app"),
+  });
+  const workspaces = createWorkspaces(ports, () => state, (change) => set({ workspaces: { ...state.workspaces, ...change } }), failureOf, {
+    save,
+    stopServer: (thread) => environment.stop(thread),
+    leave: (id) => { if (state.view.kind === "thread" && state.view.id === id) display({ kind: "new" }); },
+    bringBack: (id, threads) => bringBack(id, threads),
+    keepUsage,
+    say: (words) => set({ banner: words }),
+  });
+  listeners.add(() => workspaces.watchShips());
+  const disk = createDisk(ports, () => state, (change) => set({ disk: { ...state.disk, ...change } }), failureOf, { save, keepUsage, wentAway: workspaces.wentAway });
+  const goals = createGoals(ports, () => state, (change) => set({ goals: { ...state.goals, ...change } }), failureOf, {
+    open: (id) => display({ kind: "goal", id }),
+    leave: (id) => { if (state.view.kind === "goal" && state.view.id === id) display({ kind: "new" }); },
+    begin: (requestPrefill) => { set({ requestPrefill }); display({ kind: "new" }); },
+  });
+  const links = createLinks(ports, () => state, (change) => set({ links: { ...state.links, ...change } }), {
+    show: (view) => display(view),
+    work: (item) => store.openWork(item),
+    loadWork: () => store.loadWork(),
+    pickProject: (id) => store.pickProject(id),
+    begin: (requestPrefill) => { set({ requestPrefill }); display({ kind: "new" }); },
+    say: (words) => set({ banner: words }),
+  });
+  const shares = createShares(ports, () => state, (change) => set({ shares: { ...state.shares, ...change } }), failureOf);
+  const teamPages = createTeamPages(ports, () => state, (change) => set({ teamPages: { ...state.teamPages, ...change } }), failureOf, (request, thread, words) => {
+    const before = state.drafts[request]?.[thread]?.trimEnd();
+    store.editDraft(request, thread, before ? `${before}\n\n${words}` : words);
+    display({ kind: "thread", id: request });
+  });
+  const lessons = createLessons(ports, () => state, (change) => set({ lessons: { ...state.lessons, ...change } }), {
+    memory: teamMemory, tookBack: (thread) => checkpointing.tookBack(thread),
+  });
+  const newProject = createNewProject(ports, () => state.newProject, (sheet) => set({ newProject: sheet }), failureOf, {
+    added(project) {
+      set((current) => ({ projects: current.projects.some((p) => p.id === project.id) ? current.projects : [...current.projects, project], banner: null }));
+      void store.loadTeams();
+    },
+    land(project) {
+      store.pickProject(project.id);
+      store.show({ kind: "new" });
+    },
+    published: (request) => void checkPublish(request),
+  });
+  const night = createNight(ports, () => state, (change) => set({ night: { ...state.night, ...change } }), failureOf, {
+    confirm: (project, mode, agent) => modeAllowed(project, mode, agent),
+    start(project, words, mode, agent, goal) {
+      const request = create(project, words, mode, true, { agent, model: null }, undefined, undefined, undefined, goal, "", true);
+      void runSingle(request);
+      return request.id;
+    },
+    dropTodo: (id) => setTodos(removeTodo(state.todos, id)),
+    resume: (thread) => void store.resume(thread),
+    stop: (thread) => void store.stop(thread),
+  });
+  listeners.add(() => night.sync());
+  const running = createRunning(ports, () => state, (change) => set({ running: { ...state.running, ...change } }), failureOf);
+  const computers = createComputers(ports, () => state, (change) => set({ computers: { ...state.computers, ...change } }), {
+    refreshWork: () => void store.loadWork(),
+    open: (item) => store.openWork(item),
+    say: (words) => set({ banner: words }),
+    saved: (goal, request) => goals.started(goal, request),
+  });
+  listeners.add(computers.sync);
+  const computerNotes = createComputerNotes(ports, () => state, (computerNotes) => set({ computerNotes }));
+
+  /** Prompt history: every change is written at once; a full or missing storage only means nothing to bring back later. */
+  function setPrompts(next: PromptHistory) {
+    if (next === state.prompts) return;
+    set({ prompts: next });
+    try { ports.preferences?.setItem(HISTORY_KEY, JSON.stringify(next)); } catch { /* Kept for this session. */ }
+  }
+  const prompts = {
+    remember: (project: string, text: string) => setPrompts(rememberPrompt(state.prompts, project, text, ports.now())),
+    /** One prompt, or (no words) all of the project's. */
+    forget: (project: string, text?: string) => setPrompts(forgetPrompt(state.prompts, project, text)),
+  };
+
+  function setTodos(next: readonly Todo[]) {
+    if (next === state.todos) return;
+    set({ todos: next });
+    try {
+      ports.preferences?.setItem(TODO_KEY, JSON.stringify(next));
+    } catch {
+      set({ banner: "Vix Code couldn’t save To do on this computer. It stays until you quit." });
+    }
+  }
+  function setDiffNotes(next: DiffNotes) {
+    if (next === state.diffComments) return;
+    set({ diffComments: next });
+    try {
+      ports.preferences?.setItem(DIFF_NOTES_KEY, JSON.stringify(next));
+    } catch {
+      set({ banner: "Vix Code couldn’t save your comments on this computer. They stay until you quit." });
+    }
+  }
+  const todo = {
+    /** Answers why it wasn't kept, or null. */
+    add(project: string, text: string): string | null {
+      const next = addTodo(state.todos, { id: ports.newID(), project, text, at: ports.now() });
+      if (!next) return TODO_FULL;
+      setTodos(next);
+      return null;
+    },
+    edit: (id: string, text: string) => setTodos(editTodo(state.todos, id, text)),
+    remove: (id: string) => setTodos(removeTodo(state.todos, id)),
+    /** Start: New request with the draft's words and project. The draft goes once the request starts. */
+    open(id: string) {
+      const found = state.todos.find((each) => each.id === id);
+      if (!found) return;
+      set({ requestPrefill: { text: found.text, project: found.project, bot: "", suggestion: `todo:${id}`, todo: id } });
+      display({ kind: "new" });
+    },
+  };
+
+  const store = {
+    prompts,
+    todo,
+    environment,
+    workspaces,
+    disk,
+    running,
+    goals,
+    night,
+    newProject,
+    links,
+    shares,
+    lessons,
+    ships,
+    checkpoints: checkpointing,
+    lanes: laneControls,
+    aiReviews,
+    walkthroughs,
+    preview,
+    browser: browsers,
+    hosting,
+    computers,
+    computerNotes,
+    moving,
+    hostGuidance,
+    bots,
+    teamMemory,
+    teamPages,
+    teamSetup,
+    cloudEnvironment,
+    routineTriggers,
+    teamPeople,
+    slack,
+    localBots,
+    get: () => state,
+    /** "Start a request…" on a bot's suggestion: New request, filled; nothing is sent until the person starts it. */
+    startFromSuggestion(bot: string, message: string, index: number, suggestion: Suggestion) {
+      const entry = state.localBots.list.find((b) => b.id === bot);
+      if (!entry) return;
+      set({ requestPrefill: { ...prefillFrom(entry, suggestion, state.projects), bot, suggestion: suggestionKey(message, index) }, view: { kind: "new" } });
+    },
+    /** Start on a request card in a bot's thread. */
+    startBotWork: (bot: string, answer: string, choice?: LaneAgentChoice) => startBotWork(bot, answer, true, choice),
+    /** The project a bot without one works on. */
+    async chooseBotProject(bot: string, project: string) {
+      const entry = state.localBots.list.find((b) => b.id === bot);
+      if (entry) await localBots.save({ ...formOf(entry), project });
+    },
+    /** New request for a project, starting from one of its branches (a worktree's). Nothing starts. */
+    startFromBranch(project: string, reference: string) {
+      set({ requestPrefill: { text: "", project, bot: "", suggestion: `branch:${ports.newID()}`, point: { kind: "branch", reference } } });
+      display({ kind: "new" });
+    },
+    /** New request that builds on an open pull request (PullOrder.tsx): it starts from that one's commit, and the engine
+     *  offers its branch first for the new pull request. Nothing starts. */
+    startFromPull(project: string, pull: { number: number; oid: string }, into: string) {
+      set({ requestPrefill: { text: "", project, bot: "", suggestion: `pull:${ports.newID()}`, point: { kind: "pull", ...pull }, into } });
+      display({ kind: "new" });
+    },
+    /** New request that continues a cloud result here from the change Rust took of it (cloud_change.rs). Nothing starts. */
+    continueFromChange(project: string, change: string, brings: ChangeCounts, words: string | null) {
+      set({ requestPrefill: { text: changeDraft(words), project, bot: "", suggestion: `continue:${ports.newID()}`, point: { kind: "change", change }, brings } });
+      display({ kind: "new" });
+    },
+    /** New request that continues a team's published one here (ContinueHere.tsx), from its pull request's commit. The
+     *  agent, the model and the mode stay the person's and the project's own. Nothing starts. */
+    continueFromPull(project: string, pull: { number: number; oid: string }, words: string | null) {
+      set({ requestPrefill: { text: continueDraft(pull.number, words), project, bot: "", suggestion: `continue:${ports.newID()}`, point: { kind: "pull", ...pull } } });
+      display({ kind: "new" });
+    },
+    /** "Ask an agent to fix it" after a commit failed: New request, with the files and what the check said. */
+    fixCommit(project: string, changes: readonly string[], lines: readonly string[]) {
+      set({ requestPrefill: { text: commitFixDraft(lines), project, bot: "", suggestion: `commit:${ports.newID()}`, changes } });
+      display({ kind: "new" });
+    },
+    clearPrefill() {
+      if (state.requestPrefill) set({ requestPrefill: null });
+    },
+    /** The person closed an overlap's line: said once for each of its files. */
+    closeOverlap(keys: readonly string[]) {
+      set({ overlaps: { ...state.overlaps, seen: { ...state.overlaps.seen, ...Object.fromEntries(keys.map((key) => [key, true as const])) } } });
+    },
+    /** A click on a project in the sidebar (which then opens New request), or the composer's Project menu: New request's
+     *  project, now while it's open and otherwise the next time it opens. The page on screen stays. */
+    pickProject(id: string) {
+      if (!state.projects.some((project) => project.id === id)) return;
+      set({ composerProject: { id, seq: (state.composerProject?.seq ?? 0) + 1 } });
+    },
+    /** The project terminals changed (one opened, was named or closed). When the one on screen closed, the tab beside it
+     *  takes its place. */
+    setTerminalPages(pages: readonly TerminalPage[]) {
+      if (pages === state.terminalPages) return;
+      const { view, terminalPages: before } = state;
+      const closed = view.kind === "terminal" && view.id && !pages.some((page) => page.id === view.id) ? view.id : null;
+      const next = closed && before.some((page) => page.id === closed)
+        ? { view: afterClosing<View>(closed, before, pages, store.besideTerminal(), (id) => ({ kind: "terminal", id })) } : {};
+      set({ terminalPages: pages, ...next });
+    },
+    /** The page the terminal tabs stand beside (model/terminalTabs.ts). */
+    besideTerminal: (): View => besideView<View>(state.view, state.history, state, { kind: "new" }),
+    /** New request shows this project; its words are kept when a terminal tab takes its place. */
+    composing(project: string | null) {
+      if (project !== state.composing) set({ composing: project });
+    },
+    keepNewRequest(text: string) {
+      if (!text) links.came(false);
+      if (text !== state.newRequestDraft) set({ newRequestDraft: text });
+    },
+    /** One sentence over the work area, until the person goes elsewhere. */
+    tell(message: string) {
+      set({ banner: message });
+    },
+    setChecklistShown(shown: boolean) {
+      if (shown) {
+        set({ checklistPreference: showChecklist(ports.preferences, state.checklist) });
+      } else {
+        hideChecklist(ports.preferences);
+        set({ checklistPreference: "hidden" });
+      }
+    },
+    /** The person's words for what a button asks an agent, or "" for Vix Code's own. */
+    setAsk(ask: ButtonAsk, words: string) {
+      const asks = withAsk(state.asks, ask, words);
+      try { ports.preferences?.setItem(ASKS_KEY, JSON.stringify(asks)); } catch { /* Kept for this session. */ }
+      set({ asks });
+    },
+    setNotifications(on: boolean) {
+      ports.preferences?.setItem("notifications", on ? "on" : "off");
+      set({ notifications: { ...state.notifications, on } });
+    },
+    notificationsAvailable(available: boolean) {
+      set({ notifications: { ...state.notifications, available } });
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+
+    async load() {
+      const heard = engineEvents;
+      const [account, engine, projects] = await Promise.all([
+        ports.accountState(),
+        ports.engineStatus(),
+        ports.listProjects(),
+      ]);
+      // The account can take a while (its stored session may wait on the Keychain). A status the engine sent meanwhile
+      // is newer than the snapshot asked for at the start, and stays.
+      set({ account, projects, checklistPreference: checklistPreference(ports.preferences),
+        localOnly: !account.signedIn && state.localOnly, ...(heard === engineEvents ? { engine } : {}) });
+      void store.loadProjectGroups();
+      void store.loadRunWithoutAsking();
+      void goals.load();
+      void night.load();
+      lessons.load();
+      startWorkWatch();
+      if (account.signedIn) { void store.loadTeams(); await hosting.refresh(); }
+      await store.restore();
+      set({ loaded: true });
+      localBots.restoreStarted();
+      void localBots.load();
+      void tries.load();
+    },
+
+    /**
+     * The saved requests again, reconciled with the engine's lanes: live lanes take the engine's state, lanes it no
+     * longer has are marked gone, cloud lanes are watched again. After the first time (the engine restarted while the
+     * app ran) only the lanes in the window are reconciled.
+     */
+    async restore() {
+      if (!ports.restoreRequests) { restored = true; return; }
+      let answer: Record<string, unknown>;
+      try {
+        const raw = await ports.restoreRequests();
+        answer = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+      } catch (error) {
+        // Never enable saving over a snapshot that couldn't be read on first load.
+        if (!restored) throw error;
+        return;
+      }
+      const statuses = parseStatuses(answer.lanes);
+      laneControls.listed(statuses);
+      if (restored) {
+        for (const request of Object.values(state.requests)) {
+          const next = reconcileRequest(request, statuses);
+          if (next !== request) save(next);
+        }
+        void restoreEnvironments(statuses);
+        return;
+      }
+      const now = ports.now();
+      // The app last closed because the person quit it (said once, on this launch's first read).
+      const quit = answer.quit === true;
+      const saved = answer.saved && typeof answer.saved === "object" ? (answer.saved as Record<string, unknown>) : {};
+      const requests = (Array.isArray(saved.requests) ? saved.requests : []).flatMap((raw) => {
+        const request = parseSaved(raw, now);
+        return request && !state.requests[request.id] ? [reconcileRequest(request, statuses, quit)] : [];
+      });
+      const orphans = (Array.isArray(answer.orphans) ? answer.orphans : []).flatMap((raw) => {
+        const listed = parseListed(raw);
+        return listed && !state.requests[listed.thread] && !requests.some((r) => r.id === listed.thread) ? [orphanRequest(listed, now, quit)] : [];
+      });
+      const restoredRequests = [...orphans, ...requests];
+      for (const request of restoredRequests) save(request);
+      const layouts = { ...state.layouts };
+      for (const [id, layout] of Object.entries(saved.layouts && typeof saved.layouts === "object" ? saved.layouts : {})) {
+        if (restoredRequests.some((r) => r.id === id) && (layout === "split" || layout === "grid")) layouts[id] = layout;
+      }
+      const selected = typeof saved.selected === "string" && restoredRequests.some((r) => r.id === saved.selected) ? saved.selected : null;
+      set({
+        ships: { ...pausedShips(restoredRequests), ...state.ships },
+        order: [...state.order, ...restoredRequests.map((r) => r.id)],
+        layouts,
+        // Opening where the window was is not a step the person took: nothing to go back to.
+        ...(selected && state.view.kind === "new" ? { view: { kind: "thread" as const, id: selected }, history: state.history } : {}),
+        ...(answer.setAside === true ? { banner: "Vix Code couldn’t read its saved requests, so it set that file aside and started fresh." } : {}),
+      });
+      restored = true;
+      persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+      void restoreEnvironments(statuses);
+      // Cloud lanes go back to being watched; local lanes' checkpoints are read again.
+      const call = state.account?.signedIn && !state.localOnly ? ports.sharing : undefined;
+      for (const request of restoredRequests) {
+        for (const lane of request.lanes) {
+          if (lane.thread?.cloud && call && !lane.thread.cloud.ended) watch(lane.threadId, call, request.cloud?.plan ? request.id : undefined);
+          else if (lane.thread && !lane.thread.cloud && !lane.gone && statuses[lane.threadId]?.status === "live") void checkpointing.load(lane.threadId);
+        }
+        if (call && request.cloud?.plan && request.cloud.work && request.phase === "active") ensurePlanWatch(request.id, request.cloud.work, call);
+      }
+    },
+
+    /** Cancel a lane whose copy is still being made: it goes once the engine has made it (workspaces.rs). */
+    async cancelCreation(thread: string) {
+      if (!state.threads[thread]?.creating || !ports.workspaces) return;
+      updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, cancelling: true } } : t);
+      let cancelled = false;
+      try {
+        const answer = await ports.workspaces.cancelStart(thread);
+        cancelled = answer.cancelled;
+        // The engine stops the copy or setup now (`startProgressV1`): say so while the start answers.
+        if (answer.stopping) updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, stopping: true } } : t);
+      } catch { /* The start answers for itself. */ }
+      if (!cancelled) updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, cancelling: false } } : t);
+    },
+
+    /** Start a lane again whose copy, files or setup failed before its agent began. */
+    async retryLane(thread: string) {
+      const owner = owners.get(thread);
+      const request = owner ? state.requests[owner] : undefined;
+      const lane = request?.lanes.find((each) => each.threadId === thread);
+      if (!request || !lane || !startFailed(lane)) return;
+      save({ ...request, lanes: request.lanes.map((each) => each === lane ? { ...each, started: false, thread: null } : each), updatedAt: ports.now() });
+      await environment.prepare(request.id);
+    },
+
+    /** Pin a request to the top of its project, or unpin it. */
+    pin(id: string) {
+      const request = state.requests[id];
+      if (request && !request.archived) save({ ...request, pinned: request.pinned ? undefined : true });
+    },
+
+    askRename(id: string | null) {
+      set({ renaming: id && state.requests[id] ? id : null });
+    },
+
+    /** The person's own name for a request, or none for Vix Code's. It isn't news: the request keeps its place. */
+    rename(id: string, name: string) {
+      const request = state.requests[id];
+      if (request) save(renamedRequest(request, name));
+      set({ renaming: null });
+    },
+
+    askNotes(id: string | null) {
+      set({ noting: id && state.requests[id] ? id : null });
+    },
+
+    keepNotes(id: string, text: string) {
+      const request = state.requests[id];
+      const notes = text.trim() ? text.slice(0, NOTES_LIMIT) : undefined;
+      if (request && request.notes !== notes) save({ ...request, notes });
+    },
+
+    askMessageAll(id: string | null) {
+      if (!state.messaging?.busy) set({ messaging: id && state.requests[id] ? { id, busy: false, failed: null } : null });
+    },
+
+    /** The person's words to several of a request's agents, each as its own message. One that isn't reached doesn't
+     *  hold the others, and stays named for another try. */
+    async messageAll(id: string, text: string, threads: string[]) {
+      const words = text.trim();
+      if (!words || state.messaging?.id !== id || state.messaging.busy) return;
+      set({ messaging: { id, busy: true, failed: null } });
+      const failed: string[] = [];
+      // One after the other: each may take the request's publication back first.
+      for (const thread of threads) if (!await store.steer(thread, words)) failed.push(thread);
+      set({ messaging: failed.length ? { id, busy: false, failed } : null });
+    },
+
+    /** Pin a lane to the top of its request's lanes, or unpin it. */
+    pinLane(thread: string) {
+      const owner = owners.get(thread);
+      const request = owner ? state.requests[owner] : undefined;
+      if (!request) return;
+      save({ ...request, lanes: request.lanes.map((lane) => lane.threadId === thread ? { ...lane, pinned: lane.pinned ? undefined : true } : lane) });
+    },
+
+    /** Move a request one place up or down among its project's requests (the sidebar's order, kept on this Mac). */
+    moveRequest(id: string, delta: -1 | 1) {
+      const order = moveRequest(state.order, state.requests, id, delta);
+      if (order !== state.order) set({ order: [...order] });
+    },
+
+    /** A dragged request dropped on another row: placed before it. */
+    dropRequest(id: string, before: string) {
+      const order = moveBefore(state.order, state.requests, id, before);
+      if (order !== state.order) set({ order: [...order] });
+    },
+
+    /** Remove request: its confirmation first (what's deleted and what isn't). */
+    askRemove(id: string) {
+      if (state.requests[id]) set({ removing: { id, busy: false, error: null } });
+    },
+
+    cancelRemove() {
+      if (!state.removing?.busy) set({ removing: null });
+    },
+
+    /** Removes the lanes' copies on this Mac (the engine refuses one that still works), then the request itself. */
+    async confirmRemove() {
+      const removing = state.removing;
+      const request = removing && state.requests[removing.id];
+      if (!removing || !request || removing.busy) return;
+      const { running } = removalSummary(request);
+      if (coordinatorActive(request)) {
+        set({ removing: { ...removing, error: "Stop the coordinator first." } });
+        return;
+      }
+      if (running.length) {
+        set({ removing: { ...removing, error: `Stop ${running.join(", ")} first.` } });
+        return;
+      }
+      stopPlanning(request);
+      set({ removing: { ...removing, busy: true, error: null } });
+      const spent = goals.limited(request.id) ? await keepUsage(request.lanes.map((lane) => lane.threadId)) : {};
+      for (const lane of request.lanes) {
+        if (!lane.started || !lane.thread || lane.cloud || lane.thread.cloud || !ports.archive) continue;
+        try {
+          workspaces.wentAway(await ports.archive(lane.threadId));
+        } catch (error) {
+          const failure = failureOf(error);
+          // Not in the engine (already gone, or an engine that never kept it): nothing to delete there.
+          if (failure.reason === "threadNotFound" || failure.reason === "protocolMismatch") continue;
+          set({ removing: { ...removing, busy: false, error: failure.message } });
+          return;
+        }
+      }
+      planWatches.get(request.id)?.dispose();
+      planWatches.delete(request.id);
+      environment.cancel(request.id);
+      // Its goal keeps the task's words; a team request stays in the goal, read from the team's list.
+      goals.forget(request, request.cloud || request.localTeam?.status === "shared" ? null : goalState(requestColumn(request), request.phase === "cancelled"), spent);
+      const requests = { ...state.requests };
+      const threads = { ...state.threads };
+      const checkpoints = { ...state.checkpoints };
+      const laneControlsLeft = { ...state.laneControls };
+      const aiReviewsLeft = { ...state.aiReviews };
+      const layouts = { ...state.layouts };
+      const drafts = { ...state.drafts };
+      delete requests[request.id];
+      delete layouts[request.id];
+      delete drafts[request.id];
+      for (const { threadId } of request.lanes) {
+        watches.get(threadId)?.dispose();
+        watches.delete(threadId);
+        owners.delete(threadId);
+        delete threads[threadId];
+        delete checkpoints[threadId];
+        delete laneControlsLeft[threadId];
+        delete aiReviewsLeft[threadId];
+      }
+      const showing = state.view.kind === "thread" && state.view.id === request.id;
+      set({ requests, threads, checkpoints, laneControls: laneControlsLeft, aiReviews: aiReviewsLeft, walkthroughs: walkthroughs.without(request.lanes.map((lane) => lane.threadId)), layouts, drafts, order: state.order.filter((id) => id !== request.id), removing: null,
+        ...(showing ? { view: { kind: "new" as const } } : {}) });
+    },
+
+    /** Continue a lane that stopped mid-turn, with the person's follow-up or, without one, where it stopped. */
+    async resume(thread: string, text?: string, from?: Sender): Promise<boolean> {
+      if (!ports.resume) return false;
+      const words = text?.trim();
+      if (words) updateThread(thread, (t) => said(t, words, ports.now(), undefined, from));
+      try {
+        await ports.resume(thread, words || undefined);
+        return true;
+      } catch (error) {
+        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+        return false;
+      }
+    },
+
+    signedIn(account: AccountSummary) {
+      ports.preferences?.setItem("localOnly", "no");
+      set({ account, localOnly: false });
+      startWorkWatch();
+      void store.loadTeams();
+      void hosting.refresh();
+    },
+
+    useLocally() {
+      ports.preferences?.setItem("localOnly", "yes");
+      set({ localOnly: true });
+    },
+
+    /** Back to the sign-in screen from local use. */
+    showSignIn() {
+      ports.preferences?.setItem("localOnly", "no");
+      set({ localOnly: false });
+    },
+
+    async signOut() {
+      moved.clear();
+      disposeAllWatches();
+      cloudPlanRetries.clear();
+      retry = null;
+      computers.reset();
+      const requests = { ...state.requests };
+      const threads = { ...state.threads };
+      for (const request of Object.values(requests)) {
+        // A team project's local request keeps running here: only cloud requests leave with the account.
+        if (!request.cloud) continue;
+        delete requests[request.id];
+        for (const { threadId } of request.lanes) {
+          owners.delete(threadId);
+          delete threads[threadId];
+        }
+      }
+      // A connect being watched stops with the account.
+      localBots.cancelConnect();
+      set({ requests, threads, order: state.order.filter((id) => requests[id]), view: { kind: "new" }, history: EMPTY_HISTORY,
+        host: emptyHost, computers: emptyComputers, computerNotes: { ...state.computerNotes, own: null, failure: null }, bots: emptyBots, glance: {}, teamLive: EMPTY_TEAM_LIVE, assigned: [], teamInbox: EMPTY_TEAM_INBOX, follows: EMPTY_FOLLOWS, teamMemory: emptyTeamMemory, teamPages: EMPTY_TEAM_PAGES, shares: EMPTY_SHARES, teamSetup: emptyTeamSetup, cloudEnvironment: emptyCloudEnvironment, routineTriggers: emptyRoutineTriggers, teamPeople: emptyTeamPeople, slack: emptySlack, teamProjects: [], shareRequests: {}, teamError: null, startingCloud: false, banner: null, account: { signedIn: false, userId: null, email: null }, localOnly: false, work: { loading: false, items: [], failure: null, loadedAt: null },
+        // The connected accounts belong to the account that signed out.
+        localBots: { ...state.localBots, accounts: emptyAccounts } });
+      goals.team.account();
+      await ports.signOut().catch(() => undefined);
+    },
+
+    openWork(item: WorkItem) {
+      if (state.assigned.some((note) => note.work === item.id)) void teamLive.seen(item.id);
+      const local = state.requests[idOf(item.id)];
+      if (local?.localTeam?.status === "shared" && local.localTeam.share === idOf(item.share)) {
+        set({ view: { kind: "thread", id: local.id }, layouts: { ...state.layouts, [local.id]: "split" }, banner: null });
+        return;
+      }
+      const request = Object.values(state.requests).find(r => r.cloud?.work === item.id && r.cloud.share === item.share);
+      store.show(request ? { kind: "thread", id: request.id } : { kind: "shared", item });
+    },
+
+    show(view: View) {
+      display(view);
+    },
+
+    /** Runs an action as an extra window that shows `view` (windowStore.ts). `landed` hears where the action left that
+     *  window's page; the main window's page and its Back and Forward stay as they were. */
+    inWindow<T>(view: View, act: () => T, landed: (view: View) => void): T {
+      if (inExtra) return act();
+      const main = state;
+      const own = { ...main, view };
+      state = own;
+      inExtra = true;
+      try {
+        return act();
+      } finally {
+        inExtra = false;
+        const after = state;
+        state = main;
+        if (after !== own) {
+          landed(after.view);
+          state = { ...after, view: main.view, history: main.history };
+          for (const listener of listeners) listener();
+        }
+      }
+    },
+
+    /** The team watch follows this page instead of the main window's; null gives it back. */
+    followTeam(view: View | null) {
+      if (view === teamPage) return;
+      teamPage = view;
+      syncTeam();
+    },
+
+    /** Back (⌘[): the last place the work area showed that's still here. */
+    goBack() {
+      const step = stepBack(state.history, state.view, state);
+      if (step) display(step.view, step.history);
+    },
+
+    /** Forward (⌘]): the place Back left. */
+    goForward() {
+      const step = stepForward(state.history, state.view, state);
+      if (step) display(step.view, step.history);
+    },
+
+    canGoBack: () => stepBack(state.history, state.view, state) !== null,
+    canGoForward: () => stepForward(state.history, state.view, state) !== null,
+
+    /** Opens or closes a project's folded requests ("n more"); remembered for the session. */
+    setMoreOpen(folder: string, open: boolean) {
+      if (!!state.moreOpen[folder] !== open) set({ moreOpen: { ...state.moreOpen, [folder]: open } });
+    },
+
+    async review(id: string) {
+      const request = state.requests[id];
+      // An undecided race's Review is Compare: nothing to publish until a lane is picked.
+      if (request && raceComparable(request)) return void store.show({ kind: "thread", id, review: true });
+      if (!request || (!visiblePublication(request) && !reviewable(request) && !cloudReviewLanes(request).length)) return;
+      store.show({ kind: "thread", id, review: true });
+      const checked = request.publication ? undefined : checkPublish(id);
+      void bases.look(id);
+      await checked;
+    },
+
+    /** The newest base before Publish: getting it, sending its conflicts to the agent, undoing it. */
+    bases,
+    tries,
+    issueReplies,
+    linearReplies,
+
+    /** Two agents' changes to the same lines: whose agent settles them, and Undo. */
+    laneConflicts,
+    /** The pull requests of one change across repositories: Add links. */
+    across,
+    laneMessages,
+    summaries,
+    /** One command the lane's agent left running stops; the agent says so itself (`thread.activity`), or the conversation says why not. */
+    async stopBackground(thread: string, id: string) {
+      try {
+        await ports.stopBackground?.(thread, id);
+      } catch (error) {
+        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+      }
+    },
+
+    closeReview() {
+      if (state.view.kind === "thread") store.show({ kind: "thread", id: state.view.id });
+    },
+
+    editPublication(id: string, draft: Partial<Draft>) {
+      const publication = state.requests[id]?.publication;
+      if (!publication || publication.status === "publishing" || delivered(publication)) return;
+      const request = state.requests[id]!;
+      const described: Request["described"] = { ...(request.described ?? textOf(publication)), ...draft };
+      if (draft.body !== undefined) {
+        const { gone, partly } = changedOutcome(request, turnsOf(request), listedFiles(publication));
+        if (gone.length || partly.length) described.leftOut = [...gone, ...partly];
+        else delete described.leftOut;
+      }
+      save({ ...request, publication: { ...publication, ...draft }, described });
+    },
+
+    checkPublish,
+
+    /** Where the pull request goes: only a branch the preflight offered, before it's published. */
+    choosePublishBase(id: string, base: string) {
+      const publication = state.requests[id]?.publication;
+      if (!publication || publication.status === "publishing" || delivered(publication) || !publication.bases?.includes(base)) return;
+      updatePublication(id, { base });
+    },
+
+    async recoverPublish(id: string, action: GitHubRecoveryAction) {
+      const request = state.requests[id];
+      if (request?.publication?.status !== "blocked" || !ports.publishing) return;
+      updatePublication(id, { status: "recovering", error: undefined });
+      try {
+        // Rust checks again before launching Terminal. Setup may already have changed.
+        const setup = await ports.publishing.recover(writers(request).map((lane) => lane.threadId), action);
+        if (state.requests[id]?.publication?.status === "recovering") {
+          updatePublication(id, setup ? preflightAnswer(id, setup) : { status: "blocked" });
+        }
+      } catch (error) {
+        if (state.requests[id]?.publication?.status === "recovering") {
+          updatePublication(id, { status: "blocked", error: failureOf(error).message });
+        }
+      }
+    },
+
+    async publish(id: string, round?: { url: string; head: string }) {
+      const request = state.requests[id];
+      const publication = request?.publication;
+      if (!request || !reviewable(request) || publication?.status !== "ready" || !ports.publishing) return;
+      // What the person saw is what goes: not while the copies move to another base, nor half moved or with markers.
+      if (bases.changing(id) || laneConflicts.changing(id) || (!delivered(publication) && mergeOpen(publication)) || joinOpen(publication.joins)) return;
+      // A follow-up goes only when its round changed something since the pull request's last commit.
+      if (delivered(publication) && !followUpReady(publication)) return;
+      if (writers(request).some(lane => pendingRevert(state.checkpoints[lane.threadId]))) return;
+      const { title, body, draft } = publication;
+      // Only a branch from the preflight's own list, and only to an engine that takes one (`publishBaseRefV1`).
+      const base = baseToSend(publication.bases, publication.base, publishBaseHere(state.engine));
+      if (!title.trim() || Array.from(title).length > 256 || Array.from(body).length > 20_000) return;
+      updatePublication(id, { status: "publishing", error: undefined });
+      try {
+        const threads = writers(request).map((lane) => lane.threadId);
+        // A follow-up's commit says what the round did; the first one's is the description itself.
+        const note = delivered(publication) && !publication.truncated && Array.from(roundNote(request, turnsOf(request), (publication.files ?? []).map((file) => file.path))).slice(0, 20_000).join("");
+        const text = { title: title.trim(), body, draft, ...(note && { note }) };
+        // Without a base the call is the one an older engine always had.
+        const made = publishedAs(await (round ? ports.publishing.publish(threads, text, base, round) : base === undefined
+          ? ports.publishing.publish(threads, text) : ports.publishing.publish(threads, text, base)));
+        updatePublication(id, { ...made, status: "published", followUp: undefined, merge: undefined, joins: undefined });
+        // Keep it moving reads the pull request again now: its new commit ends the wait for the round.
+        if (publication.followUp && made.pullRequest) ships.published(id, made.pullRequest.url, made.pullRequest.head);
+        await Promise.all(request.lanes.map(lane => environment.archive(lane.threadId)));
+      } catch (error) {
+        publishError(id, error);
+        if (parsePublishHoldup(failureOf(error).reason)) await checkPublish(id);
+      }
+    },
+
+    /**
+     * Merges the pull request's newest base into its lanes' copies (`updateBranchV1`): files with a conflict keep their
+     * markers for the agent, and the next Publish commits the merge with two parents. Nothing is pushed here. Throws the
+     * engine's own reason; then nothing changed.
+     */
+    async updateBranch(id: string, base: string): Promise<BranchUpdate> {
+      const request = state.requests[id];
+      const publication = request?.publication;
+      if (!request || !ports.publishing?.updateBranch || !publication?.pullRequest || publication.status === "publishing" ||
+          !reviewable(request) || !updatesBranchHere(state.engine)) {
+        throw { reason: "updateUnavailable", message: "This branch can’t be updated here now. Wait for its agents to finish, then try again." };
+      }
+      const answer = branchUpdate(await ports.publishing.updateBranch(writers(request).map((lane) => lane.threadId), base));
+      if (!answer) throw { reason: "updateUnavailable", message: "Couldn’t read the engine’s answer. Check the lane’s copy." };
+      if (answer.state === "merged") {
+        // Ready to publish like any follow-up; its preflight says what the merge adds and which files are left.
+        checks.delete(id);
+        updatePublication(id, { followUp: true, status: "published", error: undefined, reason: undefined, conflicts: undefined,
+          files: undefined, truncated: undefined, preflight: undefined, merge: undefined });
+        await checkPublish(id);
+      }
+      return answer;
+    },
+
+    /** The request's pull request, or the site's page for opening one from its pushed branch. */
+    async openPullRequest(id: string) {
+      const { pullRequest, pushed } = state.requests[id]?.publication ?? {};
+      try {
+        if (pullRequest) await ports.publishing?.open(pullRequest.url);
+        else if (pushed) await ports.publishing?.openNew?.(pushed.url);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    /** A cloud lane's Publish: one call per press (`watchCloud`'s `publish`); its answer is the lane's new state. */
+    async publishCloud(thread: string) {
+      return cloudAction(thread, (controller) => controller.publish());
+    },
+
+    async withdrawCloudPublish(thread: string) {
+      return cloudAction(thread, (controller) => controller.withdraw());
+    },
+
+    /** Reads a cloud lane's change for Review: the list's counts first, the diff only when the server has it to show. */
+    async loadCloudChange(thread: string) {
+      const cloud = state.threads[thread]?.cloud;
+      if (!cloud || !ports.sharing) return;
+      const { run, work, agent } = cloud;
+      const put = (change: CloudChange) => {
+        if (state.threads[thread]?.cloud?.run === run) set({ cloudChanges: { ...state.cloudChanges, [thread]: { run, change } } });
+      };
+      put({ kind: "loading" });
+      try {
+        const listed = listedChange(await ports.sharing("agentChangeList", { work }), cloud);
+        put(listed.read ? readChange(await ports.sharing("agentChangeRead", { work, ...(agent ? { agent } : {}) }), cloud) : listed.change);
+      } catch {
+        put({ kind: "failed" });
+      }
+    },
+
+    /**
+     * After a cloud Publish the server opens the pull request from the pushed branch. Looks for it a few times, then
+     * stops; Check again looks once more. Nothing here opens anything.
+     */
+    async followPullRequest(thread: string, tries = 6) {
+      const cloud = state.threads[thread]?.cloud;
+      if (!cloud || cloud.pullRequest || !ports.sharing || state.cloudDeliveries[thread] === "checking") return;
+      const mark = (word: "checking" | "pending" | "failed" | "stack") => set({ cloudDeliveries: { ...state.cloudDeliveries, [thread]: word } });
+      mark("checking");
+      const wait = (ms: number) => new Promise<void>((resolve) => (ports.watchTimers?.schedule ?? setTimeout)(resolve, ms));
+      for (let attempt = 0; attempt < tries; attempt++) {
+        let found: ReturnType<typeof deliveredPullRequest> = "pending";
+        try {
+          found = deliveredPullRequest(await ports.sharing("reviewRead", { work: cloud.work }));
+        } catch {
+          // Asked again below; the last answer decides what Review says.
+        }
+        if (typeof found === "object") {
+          updateThread(thread, (t) => t.cloud ? { ...t, cloud: { ...t.cloud, pullRequest: found } } : t);
+          const { [thread]: _done, ...rest } = state.cloudDeliveries;
+          set({ cloudDeliveries: rest });
+          return;
+        }
+        if (found === "failed") return mark(found);
+        if (attempt === tries - 1) {
+          // The agents' changes may be a stack, which has no one pull request to wait for.
+          const agent = state.requests[owners.get(thread) ?? ""]?.lanes.find((lane) => lane.threadId === thread)?.cloud?.agentId;
+          const offer = agent ? await ports.sharing("cloudFollowUpRead", followUpAsk(cloud.work, agent)).then(followUpOffer).catch(() => null) : null;
+          return mark(offer?.problem === "stack" ? "stack" : "pending");
+        }
+        await wait(5_000);
+      }
+    },
+
+    async openCloudPullRequest(thread: string) {
+      const url = state.threads[thread]?.cloud?.pullRequest?.url;
+      if (!url || !isPullRequestLink(url)) return;
+      try {
+        await ports.publishing?.open(url);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    /** Opens the request on vixentio.ai (Rust builds the address from the id). */
+    async openOnWeb(work: string) {
+      try {
+        await ports.web?.openWork(work);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    async requestFileDiff(id: string, path: string) {
+      const request = state.requests[id];
+      if (!request?.publication?.files?.some((file) => file.path === path) || !ports.publishing)
+        throw new Error("This file isn’t in the request.");
+      return ports.publishing.fileDiff(writers(request).map((lane) => lane.threadId), path);
+    },
+
+    setLayout(id: string, layout: WorkbenchView) {
+      const request = state.requests[id];
+      if (!request) return;
+      const next = effectiveView(layout, canUseGrid(request.lanes.length));
+      const clearingReview = next === "grid" && state.view.kind === "thread" && state.view.id === id && Boolean(state.view.review);
+      if ((state.layouts[id] ?? "split") === next && !clearingReview) return;
+      const layouts = { ...state.layouts, [id]: next };
+      if (clearingReview) set({ layouts, view: { kind: "thread", id } });
+      else set({ layouts });
+    },
+
+    /** A long lane's next page of earlier items, read back from disk when the person scrolls up to them. */
+    async loadEarlier(id: string) {
+      const before = state.threads[id]?.earlier;
+      if (!ports.laneHistory || !before || state.earlier[id] === "loading") return;
+      set({ earlier: { ...state.earlier, [id]: "loading" } });
+      let read = false;
+      try {
+        const page = parseEarlier(await ports.laneHistory(id, before));
+        if (page) {
+          updateThread(id, (thread) => withEarlier(thread, page.items, page.from));
+          read = true;
+        }
+      } catch {
+        // Said on the row, with Try again.
+      }
+      const { [id]: _done, ...others } = state.earlier;
+      set({ earlier: read ? others : { ...others, [id]: "failed" } });
+    },
+
+    /** Restart engine: asks first while agents work on this computer (they'd stop), else restarts at once. */
+    askRestartEngine() {
+      if (state.restartingEngine) return;
+      if (attentionOf(state).localAgents > 0) set({ restartingEngine: { busy: false, error: null } });
+      else void store.restartEngine();
+    },
+
+    cancelRestartEngine() {
+      if (!state.restartingEngine?.busy) set({ restartingEngine: null });
+    },
+
+    async restartEngine() {
+      if (!ports.restartEngine) return;
+      const asked = state.restartingEngine;
+      if (asked?.busy) return;
+      // Busy from the first press, asked or not: a second press while Rust restarts it does nothing.
+      set({ restartingEngine: asked ? { busy: true, error: null } : { busy: true, error: null, quiet: true } });
+      try {
+        await ports.restartEngine();
+        set({ restartingEngine: null });
+      } catch (error) {
+        const message = failureOf(error).message;
+        if (asked) set({ restartingEngine: { busy: false, error: message } });
+        else set({ restartingEngine: null, banner: message });
+      }
+    },
+
+    engineStatus(engine: EngineStatus) {
+      engineEvents += 1;
+      const back = engine.state === "ready" && state.engine.state !== "ready";
+      // The engine went away under the window: its agents stopped with it, so no lane may read as still working.
+      if ((engine.state === "restarting" || engine.state === "stopped") && state.engine.state !== engine.state) {
+        for (const id of Object.keys(state.threads)) updateThread(id, stoppedWithEngine);
+        for (const request of Object.values(state.requests)) {
+          const lanes = request.lanes.map(holdIfStopped);
+          if (lanes.some((lane, index) => lane !== request.lanes[index])) save({ ...request, lanes });
+        }
+        laneControls.engineStopped();
+        aiReviews.engineStopped();
+        walkthroughs.engineStopped();
+        acrossPlans.engineStopped();
+        // A coordinator doesn't outlive its engine; its lanes come back like any other.
+        for (const request of Object.values(state.requests)) {
+          if (coordinatorActive(request)) save({ ...request, coordinator: stoppedByRestart(request.coordinator!, ports.now()) });
+        }
+      }
+      const bots = engine.features?.bots === "available" && state.engine.features?.bots !== "available";
+      set({ engine });
+      if (back || bots) void localBots.load();
+      if (back) void tries.load();
+      // The engine came back (it restarted while the app ran): its lanes are reconciled with the window's.
+      if (back && restored) void store.restore();
+      if (engine.state === "restarting" || engine.state === "stopped") environment.reset();
+      void hosting.refresh();
+    },
+
+    /** Starts a request with no project: the scratch project, made the first time, picked in New request. */
+    async pickScratch() {
+      if (!ports.scratchProject) return;
+      try {
+        const project = await ports.scratchProject();
+        set((current) => ({ projects: current.projects.some((p) => p.id === project.id) ? current.projects : [...current.projects, project], banner: null }));
+        store.pickProject(project.id);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    /** "Share this request with the team" for a matched project, remembered per project and account. */
+    setShareRequests(project: string, enabled: boolean) {
+      if (!state.account?.signedIn || !matchedTeam(project, state.teamProjects)) return;
+      set({ shareRequests: { ...state.shareRequests, [project]: enabled } });
+      try {
+        ports.preferences?.setItem(preference(project), enabled ? "yes" : "no");
+      } catch {
+        set({ banner: "This sharing choice will last only for this session." });
+      }
+    },
+
+    /** Forgets a project folder (the folder itself is untouched), then reads the list again. */
+    async removeProject(id: string) {
+      if (!ports.removeProject) return;
+      try {
+        await ports.removeProject(id);
+        set({ projects: await ports.listProjects(), banner: null });
+        // Rust forgot the project's own setting with it, and took it from its group.
+        void store.loadRunWithoutAsking();
+        void store.loadProjectGroups();
+        prompts.forget(id);
+        setTodos(forgetTodos(state.todos, id));
+        setDiffNotes(forgetNotes(state.diffComments, id));
+        // A bot never keeps running in a folder the person took out of Vix Code.
+        await localBots.forgetProject(id);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    async loadProjectGroups() {
+      if (!ports.projectGroups) return;
+      try {
+        set({ projectGroups: await ports.projectGroups.list() });
+      } catch {
+        // Without an answer the projects stand on their own, as before groups.
+      }
+    },
+
+    /** Changes the groups through Rust and shows what it kept; a refusal says why in the banner and changes nothing.
+     *  True when Rust took the change. */
+    async editProjectGroups(edit: (groups: NonNullable<Ports["projectGroups"]>) => Promise<ProjectGroup[]>): Promise<boolean> {
+      if (!ports.projectGroups) return false;
+      try {
+        set({ projectGroups: await edit(ports.projectGroups), banner: null });
+        return true;
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+        return false;
+      }
+    },
+    createProjectGroup(name: string, projects: string[]) { return store.editProjectGroups((groups) => groups.create(name, projects)); },
+    renameProjectGroup(id: string, name: string) { return store.editProjectGroups((groups) => groups.rename(id, name)); },
+    /** Into a group, or (null) out of every group. */
+    moveProjectToGroup(project: string, group: string | null) { return store.editProjectGroups((groups) => groups.move(project, group)); },
+    /** Takes the group away; its projects stay. */
+    ungroupProjects(id: string) { return store.editProjectGroups((groups) => groups.ungroup(id)); },
+
+    async loadTeams() {
+      const { account } = state;
+      if (!account?.signedIn || !ports.sharing) return;
+      try {
+        const links = teamProjects(await ports.sharing("teamProjects", {}));
+        if (state.account !== account) return;
+        const shareRequests = { ...state.shareRequests };
+        for (const { id } of state.projects) {
+          if (!matchedTeam(id, links) || id in shareRequests) continue;
+          try {
+            shareRequests[id] = ports.preferences?.getItem(preference(id)) !== "no";
+          } catch {
+            shareRequests[id] = false;
+          }
+        }
+        set({ teamProjects: links, shareRequests, teamError: null });
+        void bots.load();
+        void teamMemory.probe(links);
+        void teamPages.probe(links);
+        void shares.load();
+      } catch (error) {
+        if (state.account === account) set({ teamProjects: [], teamError: cloudWords(error) });
+      }
+    },
+
+    /** The person writes in this request's message box, or has sent or cleared it. Another request's pane says nothing. */
+    typing(work: string, on: boolean, lane?: string | null) { if (state.team?.work === work) team?.typing(on, lane); },
+    presence(event: PresenceEvent) {
+      team?.event(event);
+      // A run's live hint reaches the lane that watches that run (its seq decides whether it reads now).
+      const hint = event.run && runHintOf(event.run);
+      if (!hint) return;
+      for (const [thread, controller] of watches) {
+        if (state.threads[thread]?.cloud?.run === hint.run) controller.hint(hint.seq, hint.state);
+      }
+    },
+    /** The person opened a request they were assigned: its "assigned to you" notifications are read. */
+    seenAssigned(work: string) { return teamLive.seen(work); },
+    /** A `team-live` event from Rust (teamLiveStore.ts). */
+    teamLiveEvent(event: unknown) {
+      teamLive.event(event);
+      // A notification can be a handover or a held message: read them again too.
+      if ((event as { kind?: unknown } | null)?.kind === "notification") void teamInbox.refresh();
+    },
+    /** A team request's messages from agents and its runs' inbound policy, while a page shows them (teamReviewWatch.ts). */
+    watchAgentChat(work: string, update: (state: AgentChatState) => void) {
+      return ports.sharing ? watchAgentChat(work, ports.sharing, update, ports.watchTimers) : null;
+    },
+    /** Where a run on this computer stands for the team's reviewers, while its Review shows it. */
+    watchChangeShare(input: { work: string; share: string; project: string }, update: (state: ChangeShareState) => void) {
+      const { sharing, teamChanges } = ports;
+      return sharing && teamChanges ? watchChangeShare(input, sharing, teamChanges.share, update, ports.watchTimers) : null;
+    },
+    /** A team request's changes as its reviewers read them, and one with its diffs (model/teamReview.ts). */
+    teamChanges: {
+      list: (work: string) => ports.sharing ? listSharedChanges(work, ports.sharing) : Promise.resolve(null),
+      read: (work: string, change: { agent: string | null; run: string }) =>
+        ports.sharing ? readSharedChange(work, change, ports.sharing) : Promise.resolve<CloudChange>({ kind: "failed" }),
+    },
+    /** Whom a cloud run's Publish waits for, while its Review shows it. */
+    watchReviewWait(work: string, update: (wait: ReviewWait | null) => void) {
+      return ports.sharing ? watchReviewWait(work, ports.sharing, update, ports.watchTimers) : null;
+    },
+    /** The team's review of a request's result made here, which Publish waits for (localReviewWatch.ts). Null when no rule
+     *  can cover it: not a team's, several writers, or an engine that doesn't ask. */
+    watchLocalReview(request: string, update: (state: LocalReviewState) => void) {
+      const { publishing } = ports;
+      const lanes = state.requests[request]?.localTeam ? writers(state.requests[request]!) : [];
+      const thread = lanes.length === 1 ? lanes[0]!.threadId : null;
+      if (!thread || !publishing?.review || !publishing.shareReview || !publishing.withoutReview || !reviewsHere(state.engine)) return null;
+      const { review, shareReview, withoutReview } = publishing;
+      return watchLocalReview({
+        read: () => review(thread), share: () => shareReview(thread),
+        async waive({ run, version, change }) {
+          if (!run || !change) return;
+          await withoutReview(thread, { run, version, change });
+          await store.publish(request);
+        },
+      }, update, ports.watchTimers);
+    },
+    /** A review needs a picture of the result: asks its agent for one, and shows the lane. */
+    async askForPicture(request: string) {
+      const lane = state.requests[request] && writers(state.requests[request]!)[0];
+      if (!lane) return;
+      store.closeReview();
+      await store.steer(lane.threadId, ASK_FOR_PICTURE, undefined, "app");
+    },
+    /** Agents' messages held for this person and their handovers (teamInboxStore.ts). */
+    teamInbox: {
+      refresh: () => teamInbox.refresh(),
+      decide: (message: string, deliver: boolean) => teamInbox.decide(message, deliver),
+      answer: (handover: string, accept: boolean) => teamInbox.answer(handover, accept),
+      cancel: (handover: string) => teamInbox.cancel(handover),
+    },
+    /** Follow, mute or neither, for a team request (followStore.ts). */
+    follows: {
+      look: (work: string) => follows.look(work),
+      set: (work: string, level: FollowLevel) => follows.set(work, level),
+    },
+    /** Gives the open team request's next step or outcome to `person` (null: nobody). */
+    assign(role: AssignRole, person: string | null) {
+      const view = state.view;
+      return team?.assign(role, person, (row) => {
+        const [updated] = workItems({ work: [row] });
+        if (!updated) return;
+        set({
+          work: { ...state.work, items: state.work.items.map((item) => item.id === updated.id ? updated : item) },
+          ...(view.kind === "shared" && state.view === view && view.item.id === updated.id ? { view: { ...view, item: updated } } : {}),
+        });
+        void workWatch?.refresh();
+      });
+    },
+    outputTab(tab: "diff" | "terminal") { output = tab; syncTeam(); },
+    answerOffer(id: string, revision: number, accept: boolean) { return team?.answer(id, revision, accept); },
+    offerDriver(user: string) { return team?.offer(user); },
+    /** Hands the open team request's next step to `user`, in one line; it shows in their Needs you and in this person's. */
+    async handOver(user: string, words: string) {
+      const sent = await team?.handOver(user, words);
+      if (sent) void teamInbox.refresh();
+      return !!sent;
+    },
+    askMove(run: string) { return team?.askMove(run); },
+    answerTeamQuestion(question: string, answer: CloudAnswer) { return team?.answerQuestion(question, answer); },
+    /** Guidance on a team request's page; its pictures (images only, up to four) upload first. */
+    suggest(body: string, attachments?: Attachment[]) {
+      const work = target?.work;
+      if (attachments?.length) {
+        const refused = pictureRefusal(attachments);
+        if (refused || !work || !ports.pictures) return Promise.resolve(false);
+        return team?.propose(body, picturesFor(work, attachments));
+      }
+      return team?.propose(body);
+    },
+    /** Notes to the team on the open request (model/teamNotes.ts). No agent reads them; `add` answers why one can't go. */
+    teamNotes: {
+      add: (body: string) => team ? team.notes.add(body) : "Notes aren’t on for this team right now. Nothing was sent.",
+      retry: (id: string) => team?.notes.retry(id),
+      discard: (id: string) => team?.notes.discard(id),
+      remove: (id: string) => team?.notes.remove(id),
+    },
+    decideShared(id: string, accept: boolean, revision: number) { return team?.decide(id, accept, revision); },
+
+    dispose() {
+      listeners.delete(syncTeam);
+      listeners.delete(moving.sync);
+      moving.dispose();
+      listeners.delete(hostGuidance.sync);
+      hostGuidance.dispose();
+      laneControls.dispose();
+      ships.dispose();
+      team?.dispose();
+      listeners.delete(teamLive.sync);
+      teamLive.dispose();
+      listeners.delete(computers.sync);
+      computers.dispose();
+      disposeAllWatches();
+    },
+
+    async cloudAccess(link: TeamProject): Promise<CloudAccess> {
+      const matched = state.teamProjects.find((p) => p.share === link.share && p.project === link.project);
+      if (!state.account?.signedIn || !ports.sharing || !matched) {
+        return { blocked: "Choose a team project.", models: [], region: "iad1", modelAccess: "credits", defaultModel: null };
+      }
+      return readAccess(ports.sharing, matched).catch((error) => ({
+        blocked: cloudWords(error), models: [], region: "iad1", modelAccess: "credits", defaultModel: null,
+      }));
+    },
+
+    async startCloud(link: TeamProject, text: string, options: CloudOptions, goal?: GoalStart): Promise<string | null> {
+      const { account, view } = state;
+      if (state.startingCloud) return "Wait for the current start to finish.";
+      const problem = optionProblem(options);
+      if (problem) return problem;
+      if (!account?.signedIn || !ports.sharing) return "Sign in to use Cloud.";
+      const call = ports.sharing;
+      const instruction = text.trim();
+      set({ startingCloud: true });
+      try {
+        const access = await store.cloudAccess(link);
+        if (access.blocked || state.account !== account) return access.blocked;
+        // A timeout can mean the server committed the write. Repeat both operations with their original ids.
+        if (
+          !retry ||
+          retry.link.share !== link.share ||
+          retry.link.project !== link.project ||
+          retry.instruction !== instruction ||
+          retry.plan !== options.plan
+        ) {
+          retry = { link, instruction, plan: options.plan, work: ports.newID(), create: ports.newID(), start: ports.newID(), saved: false };
+        }
+        const attempt = retry;
+        const { work } = attempt;
+        if (!attempt.saved) {
+          await createWork(call, link, work, attempt.create, instruction, options.plan);
+          if (state.account !== account) return null;
+          attempt.saved = true;
+          goals.started(goal, teamRequest(work, link.share, instruction));
+          void store.loadWork();
+        }
+        const run = await startRun(call, work, attempt.start, options);
+        if (state.account !== account) return null;
+        const base = newRequest(work, link.project, link.name, instruction, ports.now());
+        if (options.plan) {
+          const runId = typeof run.id === "string" ? run.id.toLowerCase() : null;
+          const planningRequest: Request = {
+            ...base,
+            phase: "planning",
+            cloud: { share: link.share, teamTitle: link.teamTitle, plan: true, work, planningRun: runId },
+          };
+          retry = null;
+          save(planningRequest);
+          set({ order: [work, ...state.order], view: state.view === view ? { kind: "thread", id: work } : state.view });
+          planningWatches.get(work)?.dispose();
+          const controller = watchCloudPlanning({
+            call,
+            work,
+            now: ports.now,
+            onUpdate: ({ planning }) => {
+              const current = state.requests[work];
+              if (!current || current.phase !== "planning" || !planning) return;
+              const phase = cloudPlanningPhase(planning);
+              if (phase.kind === "proposed" && planning.proposal) {
+                save(withPlanProposal(current, planning.proposal, null, ports.now()));
+                planningWatches.delete(work);
+              } else if (phase.kind === "ended") {
+                save(withPlanError(current, { reason: "planning_ended", message: phase.words }, ports.now()));
+                planningWatches.delete(work);
+              }
+            },
+            ...ports.watchTimers,
+          });
+          planningWatches.set(work, controller);
+          return null;
+        }
+        const lanes = lanesFromPlan({ status: "one_agent", readOnly: false, title: "", summary: "" }, instruction, [work]);
+        const cloud = { share: link.share, teamTitle: link.teamTitle, plan: false, work };
+        const request = startLane({ ...base, phase: "active", lanes, cloud }, "main", ports.now());
+        const thread = cloudThread(request.lanes[0]!.thread!, run);
+        retry = null;
+        save(updateLaneThread(request, thread));
+        set({ order: [work, ...state.order], view: state.view === view ? { kind: "thread", id: work } : state.view });
+        watch(work, call);
+        return null;
+      } catch (error) {
+        const message = (retry?.saved ? "Team request saved. " : "") + cloudWords(error);
+        if (state.account === account && state.view !== view) set({ banner: message });
+        return message;
+      } finally {
+        if (state.account === account) set({ startingCloud: false });
+      }
+    },
+
+    async approveCloudPlan(
+      id: string,
+      link: TeamProject,
+      options: {
+        agents?: Readonly<Record<string, PlanAgentCloudSettings>>;
+        defaultCap?: string;
+        defaultModel?: string;
+      } = {},
+    ): Promise<{ error: string | null; reason: string | null }> {
+      const { account } = state;
+      const initial = state.requests[id];
+      if (!initial || initial.phase !== "awaitingApproval" || initial.proposal?.status !== "planned") {
+        return { error: "This request does not have a plan to approve.", reason: "invalid_agent" };
+      }
+      if (state.startingCloud) return { error: "Wait for the current start to finish.", reason: "busy" };
+      if (!account?.signedIn || !ports.sharing) return { error: "Sign in to use Cloud.", reason: "sessionEnded" };
+      const call = ports.sharing;
+      const proposal = initial.proposal;
+      const agentSettings = options.agents ?? {};
+      const defaultCap = options.defaultCap ?? "";
+      const defaultModel = options.defaultModel ?? "";
+
+      const recordError = (reason: string, message: string) => {
+        const current = state.requests[id];
+        if (state.account === account && current && current.phase === "awaitingApproval") {
+          save({ ...current, cloudApprovalError: { reason, message }, updatedAt: ports.now() });
+        }
+        return { error: message, reason };
+      };
+
+      save({ ...initial, cloudApprovalError: null });
+      set({ startingCloud: true });
+      try {
+        const access = await store.cloudAccess(link);
+        if (state.account !== account) return { error: null, reason: null };
+        if (access.blocked) return recordError("cloud_not_enabled", access.blocked);
+
+        const capBounds = {
+          minVix: Math.ceil((access.minCapMilli ?? CAP_RANGE.min * 1000) / 1000),
+          maxVix: Math.floor((access.maxCapMilli ?? CAP_RANGE.max * 1000) / 1000),
+        };
+        const defaultProblem = optionProblem(
+          { cap: access.modelAccess === "credits" ? defaultCap : "", model: defaultModel },
+          capBounds,
+        );
+        if (defaultProblem) return recordError("invalid_cloud", defaultProblem);
+
+        if (access.modelAccess === "credits") {
+          const capCheck = planCapSummary(proposal.agents, agentSettings, access);
+          if (capCheck.problem) return recordError("invalid_cloud", capCheck.problem);
+        } else {
+          for (const agent of proposal.agents) {
+            const problem = optionProblem({ cap: "", model: agentSettings[agent.slug]?.model ?? "" }, capBounds);
+            if (problem) return recordError("invalid_cloud", problem);
+          }
+        }
+
+        const draftAgents: PlanDraftAgentInput[] = proposal.agents.map((agent) => ({
+          name: agent.name,
+          responsibility: agent.responsibility,
+          brief: agent.brief,
+          dependsOn: [...agent.dependsOn],
+          ...(agentSettings[agent.slug]?.backend ? { backend: agentSettings[agent.slug]!.backend } : {}),
+        }));
+        const agentsSignature = JSON.stringify(draftAgents);
+
+        let attempt = cloudPlanRetries.get(id);
+        const existingWork = initial.cloud?.work ?? null;
+        if (!attempt || attempt.link.share !== link.share || attempt.link.project !== link.project) {
+          attempt = {
+            link,
+            work: existingWork ?? ports.newID(),
+            createOp: ports.newID(),
+            planOp: ports.newID(),
+            workSaved: Boolean(existingWork),
+            added: null,
+            agentsSignature,
+          };
+          cloudPlanRetries.set(id, attempt);
+        } else if (attempt.agentsSignature !== agentsSignature && !attempt.added) {
+          attempt.planOp = ports.newID();
+          attempt.agentsSignature = agentsSignature;
+        }
+
+        if (!attempt.workSaved) {
+          await createWork(call, link, attempt.work, attempt.createOp, initial.instruction, false, proposal.title || undefined);
+          if (state.account !== account) return { error: null, reason: null };
+          attempt.workSaved = true;
+          void store.loadWork();
+        }
+
+        if (!attempt.added) {
+          attempt.added = await addPlanAgents(call, attempt.work, attempt.planOp, draftAgents);
+          if (state.account !== account) return { error: null, reason: null };
+        }
+
+        const added = attempt.added;
+        const proposedByName = new Map(proposal.agents.map((a) => [a.name.toLowerCase(), a]));
+        const queueEntries: (string | QueuedAgentInput)[] = [];
+        const laneSettings: Record<string, { backend?: string; capMilli?: number | null; model?: string | null }> = {};
+        const fallbackCapMilli = access.modelAccess === "credits"
+          ? (defaultCap.trim() ? Number(defaultCap.trim()) * 1000 : (access.defaultCapMilli ?? CAP_RANGE.default * 1000))
+          : null;
+        const fallbackModel = defaultModel.trim() && defaultModel.trim() !== "auto" ? defaultModel.trim() : null;
+
+        for (const planned of added.agents) {
+          const proposed = proposedByName.get(planned.name.toLowerCase());
+          const own = proposed ? agentSettings[proposed.slug] : undefined;
+          const ownCapText = access.modelAccess === "credits" ? (own?.cap?.trim() ?? "") : "";
+          const ownCapMilli = ownCapText ? Number(ownCapText) * 1000 : undefined;
+          const ownModelText = own?.model?.trim() ?? "";
+          const ownModel = ownModelText && ownModelText !== "auto" ? ownModelText : undefined;
+          const slugKey = proposed?.slug ?? planned.id;
+          laneSettings[slugKey] = {
+            backend: own?.backend ?? "claude-code",
+            capMilli: ownCapMilli ?? fallbackCapMilli,
+            model: ownModel ?? fallbackModel,
+          };
+          if (ownCapMilli !== undefined || ownModel !== undefined) {
+            queueEntries.push({
+              agent: planned.id,
+              ...(ownCapMilli !== undefined ? { capMilli: ownCapMilli } : {}),
+              ...(ownModel !== undefined ? { model: ownModel } : {}),
+            });
+          } else {
+            queueEntries.push(planned.id);
+          }
+        }
+
+        const queued = await queuePlanAgents(
+          call,
+          attempt.work,
+          queueEntries,
+          { cap: access.modelAccess === "credits" ? defaultCap : "", model: defaultModel },
+          added.revision,
+        );
+        if (state.account !== account) return { error: null, reason: null };
+
+        const current = state.requests[id];
+        if (!current) return { error: null, reason: null };
+        const lanes = lanesFromCloudPlan(added.agents, proposal, laneSettings, {
+          capMilli: queued.capMilli ?? fallbackCapMilli,
+          model: fallbackModel,
+        });
+        const firstFollowed = queued.started[0] ?? lanes[0]?.threadId ?? null;
+        const activeRequest: Request = {
+          ...current,
+          projectId: link.project,
+          projectName: link.name,
+          phase: "active",
+          updatedAt: ports.now(),
+          cloudApprovalError: null,
+          cloud: {
+            share: link.share,
+            teamTitle: link.teamTitle,
+            plan: true,
+            work: attempt.work,
+            planCapMilli: queued.planCapMilli,
+            planRevision: queued.planRevision ?? added.revision,
+            planningRun: current.cloud?.planningRun ?? null,
+          },
+          lanes,
+          followed: firstFollowed,
+        };
+        cloudPlanRetries.delete(id);
+        save(activeRequest);
+
+        try {
+          const snapshot = await call("runSnapshot", { work: attempt.work }) as { runs?: unknown[] } | null;
+          if (snapshot && Array.isArray(snapshot.runs)) {
+            foldPlanRuns(id, snapshot.runs, call);
+          }
+        } catch {
+          // The plan watcher retries runSnapshot shortly.
+        }
+        ensurePlanWatch(id, attempt.work, call);
+        return { error: null, reason: null };
+      } catch (error) {
+        const reason = error && typeof error === "object" && "reason" in error && typeof error.reason === "string"
+          ? error.reason
+          : "unknown";
+        const message = cloudWords(error);
+        return recordError(reason, message);
+      } finally {
+        if (state.account === account) set({ startingCloud: false });
+      }
+    },
+
+    /** Asks the engine which agents this computer has; at most once every 30 seconds unless forced. */
+    async refreshAgents(force = false) {
+      if (!ports.listAgents || agentsAsking) return;
+      if (!force && agentsAskedAt !== null && ports.now() - agentsAskedAt < 30_000) return;
+      agentsAsking = true;
+      agentsAskedAt = ports.now();
+      try {
+        const agents = parseAgents(await ports.listAgents());
+        if (agents.length) rememberAgents(agents);
+        set({ agents: agents.length ? agents : state.agents });
+      } catch {
+        // An older engine or one that isn't ready: the picker keeps saying it's checking, and Claude Code stays the choice.
+      } finally {
+        agentsAsking = false;
+      }
+    },
+
+    /** Its command line was updated: the engine is asked for its version, and for every model list the menus had of it. */
+    async agentUpdated(agent: string) {
+      await store.refreshAgents(true);
+      const lanes = Object.keys(state.agentModels).filter((key) => key.startsWith(`${agent} `)).map((key) => key.slice(agent.length + 1));
+      await Promise.all([store.askModels(agent), ...lanes.map((thread) => store.askModels(agent, thread))]);
+    },
+
+    /** Asks which models an agent's CLI offers (a new lane's sign-in, or `thread`'s own). The last list stays until the
+     *  answer, and when the CLI couldn't be asked this time; an older engine is never asked. */
+    async askModels(agent: string, thread?: string) {
+      const key = modelsKey(agent, thread);
+      if (!ports.listModels || state.engine.features?.agentModels !== "available" || modelsAsking.has(key)) return;
+      const asked = {};
+      modelsAsking.set(key, asked);
+      let answer: OfferedModels | null = null;
+      try {
+        answer = parseOffered(await ports.listModels(agent, thread ?? null));
+      } catch {
+        // The menu keeps what it has.
+      }
+      // Its sign-ins changed meanwhile: this answer may be another account's, and the menu has asked again.
+      if (modelsAsking.get(key) !== asked) return;
+      modelsAsking.delete(key);
+      answer ??= { state: "unavailable", models: [] };
+      if (answer.state !== "unavailable" || !state.agentModels[key]) keepModels({ ...state.agentModels, [key]: answer });
+    },
+
+    /** A lane's model and options, from its next turn (the engine checks them against the lane's agent). The lane shows
+     *  the new choice at once and goes back to the old one when the engine refuses it. */
+    async configureLane(thread: string, choice: LaneChoice): Promise<boolean> {
+      if (!ports.configure) return false;
+      const before = state.threads[thread]?.choice ?? DEFAULT_CHOICE;
+      updateThread(thread, (t) => ({ ...t, choice }));
+      try {
+        const answer = await ports.configure(thread, choice.model, optionsParam(choice));
+        const raw = (answer ?? {}) as Record<string, unknown>;
+        updateThread(thread, (t) => ({ ...t, choice: parseChoice(raw.model, raw) }));
+        return true;
+      } catch (error) {
+        updateThread(thread, (t) => notice({ ...t, choice: before }, "failed", failureOf(error).message, ports.now()));
+        return false;
+      }
+    },
+
+    /** Reads the person's sign-ins per agent. */
+    async refreshProfiles() {
+      if (!ports.profiles) return;
+      try {
+        set({ profiles: parseProfiles(await ports.profiles.list()) });
+      } catch (error) {
+        set({ profiles: null, profileProblem: failureOf(error).message });
+      }
+    },
+
+    /** Checks whether `gh` is installed and signed in (zero tokens; used by Getting started). */
+    async refreshGitHubReady() {
+      if (!ports.github || state.engine.features?.publish === "platform") return;
+      try {
+        await ports.github.ready();
+        set({ githubReady: "ready" });
+      } catch (error) {
+        const reason = failureOf(error).reason;
+        set({ githubReady: reason === "ghSignedOut" ? "signedOut" : "missing" });
+      }
+    },
+
+    /** Opens Terminal with the fixed `gh` install or sign-in command and updates readiness. */
+    async recoverGitHub(action: "installCli" | "signIn") {
+      if (!ports.diagnostics) return;
+      try {
+        const status = await ports.diagnostics.githubRecover(action);
+        if (status === "ready" || status === "signedOut" || status === "missing") set({ githubReady: status });
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    /** Opens a new GitHub issue on Vixentio/vix-code-releases with app, engine and macOS versions filled in. */
+    async openFeedback(): Promise<string | null> {
+      if (!ports.diagnostics) return "Send feedback isn’t available in this build.";
+      try {
+        await ports.diagnostics.openFeedback();
+        return null;
+      } catch (error) {
+        const message = failureOf(error).message;
+        set({ banner: message });
+        return message;
+      }
+    },
+
+    /** Reads the content-free diagnostics text so the person can inspect it before saving. */
+    async previewDiagnostics(): Promise<{ ok: true; text: string } | { ok: false; message: string }> {
+      if (!ports.diagnostics) return { ok: false, message: "Diagnostics aren’t available in this build." };
+      try {
+        return { ok: true, text: await ports.diagnostics.preview() };
+      } catch (error) {
+        return { ok: false, message: failureOf(error).message };
+      }
+    },
+
+    /** Saves the content-free diagnostics report through the native Save dialog. */
+    async exportDiagnostics(): Promise<{ ok: true; saved: boolean } | { ok: false; message: string }> {
+      if (!ports.diagnostics) return { ok: false, message: "Diagnostics aren’t available in this build." };
+      try {
+        const saved = await ports.diagnostics.exportFile();
+        return { ok: true, saved };
+      } catch (error) {
+        const message = failureOf(error).message;
+        set({ banner: message });
+        return { ok: false, message };
+      }
+    },
+
+    /** Export your data: every request with its whole conversation, goals, bots and saved commands, in a new folder where
+     *  the person says. The folder's name, null when they cancelled; `unread`: lanes whose older messages couldn't be read. */
+    async exportEverything(kept: { commands: readonly SavedCommand[]; presets: readonly AgentPreset[] }, progress: (done: number, total: number) => void):
+      Promise<{ ok: true; folder: string | null; unread: number } | { ok: false; message: string }> {
+      if (!ports.diagnostics) return { ok: false, message: "Export isn’t available in this build." };
+      try {
+        const at = ports.now();
+        const local = new Date(at);
+        const day = [local.getFullYear(), local.getMonth() + 1, local.getDate()].map((part) => String(part).padStart(2, "0")).join("-");
+        const folder = await ports.diagnostics.exportBegin(day);
+        if (!folder) return { ok: true, folder: null, unread: 0 };
+        if (state.localBots.loadedAt === null) await localBots.load();
+        const { requests, goals, localBots: bots } = state;
+        const list = Object.values(requests).sort((a, b) => a.createdAt - b.createdAt);
+        let unread = 0;
+        for (const [index, request] of list.entries()) {
+          progress(index, list.length);
+          const items: Record<string, Awaited<ReturnType<typeof wholeHistory>> | null> = {};
+          for (const { thread, threadId } of request.lanes) {
+            if (!thread?.earlier) continue;
+            items[threadId] = await wholeHistory(ports, thread, 5_000).catch(() => null);
+            if (!items[threadId]) unread += 1;
+          }
+          await ports.diagnostics.exportWrite(requestFile(request, index), requestText(request, items));
+        }
+        for (const file of exportIndex({ at, requests: list, goals: forFile(goals.list, store.goals.team.kept, goals.team.reads), bots: bots.loadedAt === null ? null : bots.list, lessons: state.lessons.kept, ...kept })) {
+          await ports.diagnostics.exportWrite(file.name, file.text);
+        }
+        return { ok: true, folder, unread };
+      } catch (error) {
+        return { ok: false, message: failureOf(error).message };
+      }
+    },
+
+    /** Adds an agent of the person's own, or removes one, and asks the engine for its list again. null when it's done, else
+     *  the engine's sentence. */
+    async changeOwnAgents(change: { name: string; argv: string[] } | { remove: string }): Promise<string | null> {
+      if (!ports.ownAgents) return "Update the engine to add an agent of your own.";
+      try {
+        await ("remove" in change ? ports.ownAgents.remove(change.remove) : ports.ownAgents.add(change.name, change.argv));
+      } catch (error) {
+        return failureOf(error).message;
+      }
+      await Promise.all([store.refreshAgents(true), store.refreshProfiles()]);
+      return null;
+    },
+
+    /** Adds, removes or reorders an agent's sign-ins; the engine answers that agent's list. */
+    async changeProfiles(agent: string, change: { add: string; provider?: CloudNames } | { add: string; gateway: GatewayNames; token: string } | { renew: string; token: string } | { remove: string } | { order: string[] } | { check: string }): Promise<boolean> {
+      if (!ports.profiles) return false;
+      try {
+        const answer = "gateway" in change ? await ports.profiles.addGateway?.(change.add, change.gateway, change.token)
+          : "renew" in change ? await ports.profiles.gatewayToken?.(change.renew, change.token)
+          : "add" in change ? await ports.profiles.add(agent, change.add, change.provider)
+          : "check" in change ? await ports.profiles.check?.(change.check)
+          : "remove" in change ? await ports.profiles.remove(agent, change.remove)
+            : await ports.profiles.order(agent, change.order);
+        const updated = parseAgentProfiles(answer);
+        if (updated) {
+          // Another sign-in's list isn't this one's.
+          const others = (key: string) => key.split(" ")[0] !== agent;
+          for (const key of [...modelsAsking.keys()]) if (!others(key)) modelsAsking.delete(key);
+          keepModels(Object.fromEntries(Object.entries(state.agentModels).filter(([key]) => others(key))));
+        }
+        if (updated) set({ profiles: [...(state.profiles ?? []).filter((item) => item.agent !== agent), updated], profileProblem: null });
+        return true;
+      } catch (error) {
+        set({ profileProblem: failureOf(error).message });
+        return false;
+      }
+    },
+
+    /** Resume a lane stopped on its agent's usage limit at the time the agent said it resets (a minute after), while
+     *  Vix Code is open; null cancels. The engine starts again from the first signed-in profile. */
+    resumeAtReset(thread: string, at: number | null) {
+      const timer = resumeTimers.get(thread);
+      if (timer) clearTimeout(timer);
+      resumeTimers.delete(thread);
+      const { [thread]: _old, ...rest } = state.resumeAt;
+      if (at === null) {
+        set({ resumeAt: rest });
+        return;
+      }
+      set({ resumeAt: { ...rest, [thread]: at } });
+      resumeTimers.set(thread, setTimeout(() => {
+        resumeTimers.delete(thread);
+        const { [thread]: _done, ...left } = state.resumeAt;
+        set({ resumeAt: left });
+        if (usageLimitReset(state.threads[thread]?.task) !== undefined) void store.resume(thread);
+      }, resumeDelay(at, ports.now())));
+    },
+
+    /** A planned row's agent, before Approve. */
+    chooseLaneAgent(id: string, slug: string, choice: LaneAgentChoice) {
+      const request = state.requests[id];
+      if (!request) return;
+      const next = chooseLaneAgent(request, slug, choice, ports.now());
+      if (next !== request) save(next);
+    },
+
+    clearCloudApprovalError(id: string) {
+      const request = state.requests[id];
+      if (request?.cloudApprovalError) save({ ...request, cloudApprovalError: null });
+    },
+
+    async queueCloudPlan(
+      work: string,
+      agents: readonly (string | QueuedAgentInput)[],
+      options: Pick<CloudOptions, "cap" | "model">,
+      planRevision?: number | null,
+    ): Promise<{ queue: CloudPlanQueue | null; error: string | null }> {
+      if (!state.account?.signedIn || !ports.sharing) return { queue: null, error: "Sign in to use Cloud." };
+      const problem = optionProblem(options);
+      if (problem) return { queue: null, error: problem };
+      try {
+        const queue = await queuePlanAgents(ports.sharing, work, agents, options, planRevision);
+        const request = state.requests[work.toLowerCase()];
+        if (request) {
+          for (const lane of request.lanes) {
+            if (lane.thread?.cloud) void watches.get(lane.threadId)?.refresh();
+          }
+        }
+        return { queue, error: null };
+      } catch (error) {
+        return { queue: null, error: cloudWords(error) };
+      }
+    },
+
+    answerCloud(thread: string, question: string, answer: CloudAnswer, note?: string) {
+      return cloudAction(thread, (controller) => controller.answer(question, answer, note));
+    },
+
+    decide(thread: string, instruction: string, accept: boolean, revision?: number) {
+      return cloudAction(thread, (controller) => controller.decide(instruction, accept, revision));
+    },
+
+    async loadWork() {
+      await workWatch?.refresh();
+    },
+
+    /** Asks the core before a request in Never ask is sent; false when the person declined. */
+    confirmMode(project: Project, mode: ModeID, agent?: string | null, team = false) {
+      return modeAllowed(project.id, mode, agent, team);
+    },
+
+    /** Reads the Never ask default from Rust; a core without it leaves it off. */
+    async loadRunWithoutAsking() {
+      if (!ports.runWithoutAsking) return;
+      try {
+        set({ runWithoutAsking: parseRunWithoutAsking(await ports.runWithoutAsking.state()) });
+      } catch {
+        set({ runWithoutAsking: RUN_WITHOUT_ASKING_OFF });
+      }
+    },
+
+    /** Turns the Never ask default on (Rust asks natively first) or off. A declined dialog changes nothing and says nothing;
+     *  any other failure is the answer. */
+    async setRunWithoutAsking(on: boolean): Promise<string | null> {
+      if (!ports.runWithoutAsking) return null;
+      try {
+        set({ runWithoutAsking: parseRunWithoutAsking(await ports.runWithoutAsking.set(on)) });
+        return null;
+      } catch (error) {
+        const failure = failureOf(error);
+        return failure.reason === "declined" ? null : failure.message;
+      }
+    },
+
+    /** A project's or an agent's own default for new requests ("follow": the switch). */
+    async setRunOverride(target: { project: string } | { agent: string }, value: OverrideChoice): Promise<string | null> {
+      if (!ports.runWithoutAsking) return null;
+      try {
+        set({ runWithoutAsking: parseRunWithoutAsking(await ports.runWithoutAsking.override(target, value)) });
+        return null;
+      } catch (error) {
+        const failure = failureOf(error);
+        return failure.reason === "declined" ? null : failure.message;
+      }
+    },
+
+    async openCopy(thread: string, target: import("./ipc.ts").CopyTarget) {
+      if (!ports.openCopy) return;
+      try {
+        const message = await ports.openCopy(thread, target);
+        if (message) set({ banner: message });
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    /** Direct local execution (also used by the single-thread preview). */
+    async startThread(project: Project, instruction: string, mode: ModeID, choice?: LaneAgentChoice, attachments?: Attachment[]): Promise<string> {
+      const request = create(project, instruction, mode, true, choice, attachments);
+      await runSingle(request);
+      return request.id;
+    },
+
+    async startRequest(project: Project, instruction: string, mode: ModeID, share = true, choice?: LaneAgentChoice, attachments?: Attachment[], startPoint?: StartPoint,
+      from?: StartFrom, name?: string): Promise<string> {
+      // A cloud result's change is in one copy, for one agent of the person's own: no planner, no team.
+      const change = startPoint?.kind === "change";
+      const request = begin(project, instruction, mode, share && !change, choice, attachments, startPoint, from, name);
+      if (change) await runSingle(request);
+      else await askPlanner(request);
+      return request.id;
+    },
+
+    /** One agent whose copy starts with the person's changes to these files. It stays theirs: no team, and no planner. */
+    async startWithChanges(project: Project, instruction: string, mode: ModeID, changes: readonly string[], choice?: LaneAgentChoice, name?: string): Promise<string> {
+      const request = create(project, instruction, mode, false, choice, undefined, undefined, undefined, undefined, name);
+      set({ requestPrefill: null });
+      await runSingle({ ...request, changes: [...changes] });
+      return request.id;
+    },
+
+    /** One change across repositories (model/across.ts): the project New request is in and up to three more, each a
+     *  request of its own, started with that project's own mode, team and rules. Null, and nothing starts, unless each
+     *  project is one the person chose here. The issue, the goal and the start point are the first project's. */
+    async startAcross(project: Project, instruction: string, mode: ModeID, also: { project: Project; asked: string; mode: ModeID }[], choice?: LaneAgentChoice,
+      attachments?: Attachment[], startPoint?: StartPoint, from?: StartFrom, name?: string): Promise<string | null> {
+      if (!canCross([project.id, ...also.map((each) => each.project.id)], state.projects)) return null;
+      const first = begin(project, instruction, mode, true, choice, attachments, startPoint, from, name);
+      const rest = also.map((each) => create(each.project, partWords(instruction, each.project.name, each.asked), each.mode, true, choice, attachments,
+        undefined, undefined, undefined, name, true));
+      const parts = [first, ...rest].map((request, index) => {
+        const asked = index ? also[index - 1]!.asked.trim().slice(0, ASKED_LIMIT) : "";
+        return { request: request.id, projectId: request.projectId, projectName: request.projectName, ...(asked ? { asked } : {}) };
+      });
+      const started = [first, ...rest].map((request) => ({ ...request, across: { parts } }));
+      for (const request of started) save(request);
+      await Promise.all(started.map(askPlanner));
+      return first.id;
+    },
+
+    /** One plan across repositories (model/acrossPlan.ts): the project New request is in and up to three more, read by one
+     *  planner on this computer. Nothing starts until the person approves its parts. */
+    async startAcrossPlan(project: Project, instruction: string, mode: ModeID, also: { project: Project; asked: string; mode: ModeID }[], choice?: LaneAgentChoice,
+      from?: StartFrom, name?: string): Promise<string | null> {
+      if (!ports.acrossPlan || !planAcrossHere(state) || !instruction.trim() || !canCross([project.id, ...also.map((each) => each.project.id)], state.projects)) return null;
+      const words = also.reduce((all, each) => partWords(all, each.project.name, each.asked), instruction);
+      const request = begin(project, words, mode, false, choice, undefined, undefined, from, name);
+      await acrossPlans.start(request, [{ project, mode }, ...also].map((each) => ({ id: each.project.id, name: each.project.name, mode: each.mode })));
+      return request.id;
+    },
+
+    /** The person's changes to a plan across repositories, and trying one again. */
+    acrossPlans: { edit: acrossPlans.edit, drop: acrossPlans.drop, retry: acrossPlans.retry },
+
+    /** Race (gap 4.7): the same words on 2 to 4 lanes at once, each in its own copy, without the planner. Races stay on
+     *  this computer (never shared with a team), so nothing waits on a server before they start. */
+    async startRace(project: Project, instruction: string, mode: ModeID, choices: LaneAgentChoice[], attachments?: Attachment[], startPoint?: StartPoint,
+      from?: StartFrom, name?: string): Promise<string | null> {
+      const count = raceCount(choices.length);
+      // New request asked for Never ask’s native yes for each agent before this (as it does before startRequest).
+      if (count === null || !instruction.trim()) return null;
+      const request = create(project, instruction, mode, false, undefined, attachments, startPoint, from?.issue, from?.goal, name);
+      if (from?.assign && from.issue?.source === "github" && ports.issues) {
+        const number = from.issue.number;
+        void ports.issues.assign(project.id, number).catch(() => set({ banner: `Couldn’t assign you to #${number}. The race started anyway.` }));
+      }
+      const lanes = raceLanes(request.instruction, choices, () => ports.newID());
+      await launch({ ...request, phase: "active", race: { lanes: count }, lanes, followed: lanes[0]!.threadId });
+      return request.id;
+    },
+
+    /** Coordinate (gap 4.2, 4.3): a Claude Code run that starts, follows and steers lanes of this request. No planner
+     *  is asked. In a matched team project it's the team's request like any other, once the engine takes a team for one
+     *  (`teamContextV1`); else it stays on this computer. New request asked for Never ask’s native yes before this; Rust asks again if it wasn't remembered. */
+    async startCoordinator(project: Project, instruction: string, mode: ModeID, choice: CoordinatorChoice,
+      from?: StartFrom, name?: string): Promise<string | null> {
+      const port = ports.coordinator;
+      if (!port || !instruction.trim() || state.engine.features?.coordinate !== "available") return null;
+      const request = create(project, instruction, mode, state.engine.features?.teamContext === "available", undefined, undefined, undefined, from?.issue, from?.goal, name);
+      if (from?.assign && from.issue?.source === "github" && ports.issues) {
+        const number = from.issue.number;
+        void ports.issues.assign(project.id, number).catch(() => set({ banner: `Couldn’t assign you to #${number}. The coordinator started anyway.` }));
+      }
+      const coordinator = newCoordinator(ports.newID(), choice, ports.now());
+      save({ ...request, phase: "active", coordinator });
+      // The project file as it is now: its lanes start with it when the person trusted it (Rust checks the digest
+      // against its own approval), and their environments are configured from it. Never a prompt here: an untrusted
+      // file's dev server asks for trust when the person starts it.
+      let inspection: Inspection | undefined;
+      if (ports.environments) {
+        try { inspection = await ports.environments.inspect(project.id); } catch { inspection = undefined; }
+      }
+      if (inspection) coordinatorInspections.set(coordinator.id, inspection);
+      const digest = inspection?.trusted ? inspection.file?.sha256 : undefined;
+      // Its lanes all run here; what the person wrote about their computers is context, and changes nothing it may do.
+      // A team reads what its lanes were asked, so a request it sees never carries those private notes.
+      const team = coordinatorTeam(request, coordinator.limits.lanes);
+      const words = withContext(request.instruction, contextOf(request));
+      const told = team ? words : withContext(words, coordinatorNotes(state.computerNotes.notes, state.computerNotes.own));
+      try {
+        const answer = await port.start(coordinator.id, project.id, told.length <= COORDINATOR_WORDS ? told : words, mode, coordinator.model, coordinator.agents, coordinator.limits, digest,
+          team);
+        updateCoordinator(request.id, (current) => coordinatorStarted(current, answer, ports.now()));
+      } catch (error) {
+        coordinatorInspections.delete(coordinator.id);
+        updateCoordinator(request.id, (current) => coordinatorRefused(current, failureOf(error), ports.now()));
+      }
+      return request.id;
+    },
+
+    /** Stop: the coordinator ends; with `lanes: "stop"` its running lanes stop too (their copies and changes stay). */
+    async stopCoordinator(id: string, lanes: "keep" | "stop") {
+      const coordinator = state.requests[id]?.coordinator;
+      if (!coordinator || coordinator.state === "ended" || coordinator.stopping || !ports.coordinator) return;
+      updateCoordinator(id, (current) => stopping(current, lanes));
+      try {
+        await ports.coordinator.stop(coordinator.id, lanes);
+        updateCoordinator(id, (current) => stopAnswered(current, lanes, ports.now()));
+      } catch (error) {
+        const failure = failureOf(error);
+        // The engine doesn't have it any more: it isn't running.
+        if (failure.reason === "coordinatorNotFound") updateCoordinator(id, (current) => stopAnswered(current, lanes, ports.now()));
+        else {
+          updateCoordinator(id, stopFailed);
+          set({ banner: failure.message });
+        }
+      }
+    },
+
+    /** Compare's pick: the winner goes on alone; each other lane is freed through the archive path, its changes saved as
+     *  a patch. Answers what went wrong, or null; a lane that couldn't be freed keeps its copy and is still left out. */
+    async pickRaceWinner(id: string, laneId: string): Promise<string | null> {
+      const request = state.requests[id];
+      const winner = request?.lanes.find((lane) => lane.id === laneId);
+      if (!request || !racing(request) || !winner || !canWin(winner)) return "Choose a lane that finished with changes.";
+      const others = request.lanes.filter((lane) => lane.id !== laneId && lane.started && lane.thread && !lane.gone && !lane.cloud);
+      const working = others.filter((lane) => lane.thread && (isRunning(lane.thread) || lane.thread.creating)).map((lane) => lane.name);
+      if (working.length) return `Stop ${working.join(", ")} first: an agent is still working.`;
+      const archived: Record<string, ArchivedLane> = {};
+      let problem: string | null = null;
+      const kept = await keepUsage(others.map((lane) => lane.threadId));
+      for (const lane of others) {
+        if (state.environments.lanes[lane.threadId]?.state === "running") await environment.stop(lane.threadId);
+        try {
+          const answer = await ports.workspaces?.free(lane.threadId);
+          archived[lane.threadId] = answer ? (answer.patch ? "patch" : "clean") : "kept";
+          workspaces.wentAway(answer);
+        } catch (error) {
+          const failure = failureOf(error);
+          if (failure.reason === "threadNotFound") archived[lane.threadId] = "none";
+          else { archived[lane.threadId] = "kept"; problem ??= failure.message; }
+        }
+      }
+      const current = state.requests[id];
+      if (!current) return problem;
+      const freed = (thread: string) => archived[thread] === "patch" || archived[thread] === "clean" || archived[thread] === "none";
+      save({
+        ...current,
+        race: { ...(current.race ?? { lanes: current.lanes.length }), winner: laneId, decidedAt: ports.now(), archived },
+        followed: winner.threadId,
+        lanes: current.lanes.map((lane) => freed(lane.threadId)
+          ? { ...lane, gone: "copy" as const, ...(kept[lane.threadId] ? { usage: kept[lane.threadId] } : {}) } : lane),
+        updatedAt: ports.now(),
+      });
+      await store.review(id);
+      return problem ? `${problem} Its copy is kept; it isn’t part of the pull request.` : null;
+    },
+
+    async retryPlan(id: string) {
+      const request = state.requests[id];
+      if (request?.phase !== "failed" || request.cloud || request.acrossPlan) return;
+      const next = { ...request, phase: "planning" as const, planError: null, herePlan: undefined, updatedAt: ports.now() };
+      save(next);
+      await askPlanner(next);
+    },
+
+    async clarify(id: string, answer: string) {
+      const request = state.requests[id];
+      if (request?.phase !== "unclear" || request.proposal?.status !== "unclear" || !answer.trim()) return;
+      const instruction = [request.instruction, request.proposal.question, answer.trim()].join("\n");
+      const next = { ...request, instruction, phase: "planning" as const, proposal: null, herePlan: undefined, updatedAt: ports.now() };
+      save(next);
+      await askPlanner(next);
+    },
+
+    async approveRequest(id: string, localProject?: Project) {
+      const request = state.requests[id];
+      if (request?.phase !== "awaitingApproval") return;
+      if (request.acrossPlan) return acrossPlans.approve(id);
+      if (request.mode === "bypassPermissions" && !(await bypassConfirmed(request, localProject))) return;
+      planningWatches.get(id)?.dispose();
+      planningWatches.delete(id);
+      cloudPlanRetries.delete(id);
+      const localBase: Request = {
+        ...request,
+        ...(localProject ? { projectId: localProject.id, projectName: localProject.name } : {}),
+        cloud: undefined,
+        cloudApprovalError: null,
+      };
+      await launch(approvePlan(localBase, () => ports.newID(), ports.now()));
+    },
+
+    cancelRequest(id: string) {
+      const request = state.requests[id];
+      if (request?.phase === "awaitingApproval" || request?.phase === "unclear" || request?.phase === "planning") {
+        planningWatches.get(id)?.dispose();
+        planningWatches.delete(id);
+        cloudPlanRetries.delete(id);
+        stopPlanning(request);
+        save({ ...request, phase: "cancelled", cloudApprovalError: null, updatedAt: ports.now() });
+      }
+    },
+
+    /** One agent with the request as written: after planning failed, or without waiting for the plan. */
+    async startOne(id: string, localProject?: Project) {
+      const request = state.requests[id];
+      // A plan across projects has no words for one agent in one of them.
+      if (!request || request.acrossPlan || (request.phase !== "failed" && (request.phase !== "planning" || request.cloud))) return;
+      if (request.mode === "bypassPermissions" && !(await bypassConfirmed(request, localProject))) return;
+      stopPlanning(request);
+      await runSingle({ ...request, ...(localProject ? { projectId: localProject.id, projectName: localProject.name } : {}) });
+    },
+
+    /** Keep a lane's unsent composer text; an empty text drops it. */
+    editDraft(id: string, thread: string, text: string) {
+      const current = state.drafts[id] ?? {};
+      if ((current[thread] ?? "") === text) return;
+      const lanes = { ...current };
+      if (text) lanes[thread] = text;
+      else delete lanes[thread];
+      set({ drafts: { ...state.drafts, [id]: lanes } });
+    },
+
+    follow(id: string, thread: string) {
+      const request = state.requests[id];
+      if (!request?.lanes.some((lane) => lane.threadId === thread)) return;
+      const requests = { ...state.requests, [id]: { ...request, followed: thread } };
+      const inReview = state.view.kind === "thread" && state.view.id === id && state.view.review;
+      set({ requests, view: inReview ? state.view : { kind: "thread", id }, banner: null });
+    },
+
+    /** Search sessions: the window's lanes, what's on disk, and the sessions from outside Vix Code, in one list.
+     *  `failed`: the lanes' earlier messages couldn't be read; `outsideFailed`: the outside sessions couldn't. */
+    async searchSessions(query: string, filter: SearchFilter): Promise<{ hits: SessionHit[]; truncated: boolean; failed: boolean; outsideFailed: boolean }> {
+      const words = searchWords(query);
+      if (!words) return { hits: [], truncated: false, failed: false, outsideFailed: false };
+      const since = sinceTime(filter.since, ports.now());
+      const requests = () => requestsIn(Object.values(state.requests), filter);
+      const threads = threadsIn(requests(), filter.agent);
+      const everywhere = filter.scope === "all" && filter.agent === "any";
+      const [disk, outside] = await Promise.all([
+        !ports.searchHistory ? { results: [], truncated: false }
+          : ports.searchHistory(words, { ...(everywhere ? {} : { threads: [...threads].slice(0, 5_000) }), ...(since ? { since } : {}) })
+            .then((answer) => diskResults(answer, requests()), () => null),
+        // A request has no outside sessions of its own.
+        !ports.sessions || filter.scope === "request" ? { hits: [], truncated: false }
+          : ports.sessions.search(words, { limit: SEARCH_LIMIT, ...(since ? { since } : {}), ...(filter.agent === "any" ? {} : { agent: filter.agent }),
+            ...(filter.scope === "project" && filter.project ? { project: filter.project } : {}) }).then(outsideHits, () => null),
+      ]);
+      // The window's lanes are read last, so an answer that just arrived is in them.
+      const now = requests();
+      const loaded = searchLoaded(now, state.threads, words, SEARCH_LIMIT, { threads: threadsIn(now, filter.agent), ...(since ? { since } : {}) });
+      const lanes = laneHits(mergeResults(loaded, disk?.results ?? [], 2 * SEARCH_LIMIT), now, state.threads, words, filter, since);
+      const all = [...lanes, ...(outside?.hits ?? [])];
+      return {
+        hits: rankHits(all, SEARCH_LIMIT), failed: !disk, outsideFailed: !outside,
+        truncated: !!disk?.truncated || !!outside?.truncated || loaded.length >= SEARCH_LIMIT || all.length > SEARCH_LIMIT,
+      };
+    },
+
+    /** A page of an outside session's messages, from `from` or its last ones. Throws the core's failure. */
+    async readSession(agent: AgentKind, session: string, from?: number, limit?: number): Promise<OutsidePage> {
+      const page = outsidePage(await ports.sessions?.read(agent, session, from, limit));
+      if (!page) throw { reason: "sessionNotFound", message: "That session isn't in the index any more." };
+      return page;
+    },
+
+    /** New request with a short quote of an outside session: what was asked at its start, and what its agent said last. */
+    async requestFromSession(session: OutsideSession): Promise<void> {
+      const [start, end] = await Promise.all([store.readSession(session.agent, session.session, 0, 20).catch(() => null),
+        store.readSession(session.agent, session.session, undefined, 20).catch(() => null)]);
+      const text = requestFromSession(session, agentName(session.agent), start?.items.find((item) => item.you)?.text ?? null,
+        end?.items.findLast((item) => !item.you)?.text ?? null);
+      const project = state.projects.some((each) => each.id === session.project) ? session.project : null;
+      set({ requestPrefill: { text, project, bot: "", suggestion: `session:${session.session}` } });
+      display({ kind: "new" });
+    },
+
+    /** Opens a search result's lane in Split and, for one still on disk, reads its earlier pages until the item is in
+     *  the window (bounded). True when the item is there to be found. */
+    async openChatResult(result: ChatResult): Promise<boolean> {
+      if (!state.requests[result.requestId]) return false;
+      store.openLane(result.requestId, result.threadId);
+      const holds = () => state.threads[result.threadId]?.items.some((item) => item.kind + item.id === result.key) ?? false;
+      for (let page = 0; page < 100 && !holds(); page += 1) {
+        const before = state.threads[result.threadId]?.earlier ?? 0;
+        if (!before || result.position === undefined || before <= result.position) break;
+        await store.loadEarlier(result.threadId);
+        if ((state.threads[result.threadId]?.earlier ?? 0) === before) break;
+      }
+      return holds();
+    },
+
+    /** Follow a lane and return this request to Split (used when opening a pane from Grid). */
+    openLane(id: string, laneOrThreadId: string) {
+      const request = state.requests[id];
+      if (!request) return;
+      const key = idOf(laneOrThreadId);
+      const lane = request.lanes.find((candidate) => candidate.id === laneOrThreadId || candidate.threadId === key);
+      if (!lane) return;
+      const requests = { ...state.requests, [id]: { ...request, followed: lane.threadId } };
+      const layouts = { ...state.layouts, [id]: "split" as const };
+      set({ requests, layouts, view: { kind: "thread", id }, banner: null });
+    },
+
+    async resolveBaseConflict(id: string, threadId: string, action: "committed" | "cancel") {
+      const request = state.requests[id];
+      const target = request?.lanes.find((lane) => lane.threadId === threadId);
+      if (!request || !target?.baseConflict || target.cancelled) return;
+      const resolved = { ...target, baseConflict: undefined, cancelled: action === "cancel", committedOnly: action === "committed" };
+      const lanes = request.lanes.map((lane) => lane === target ? resolved : lane);
+      const next = { ...request, lanes, updatedAt: ports.now() };
+      if (action === "cancel") save(next);
+      else await launch(next);
+    },
+
+    async stopAll(id: string) {
+      let request = state.requests[id];
+      if (!request || request.phase !== "active") return;
+      // A coordinator would start or steer them again: it stops first, with its lanes.
+      if (coordinatorActive(request)) {
+        await store.stopCoordinator(id, "stop");
+        request = state.requests[id];
+        if (!request) return;
+      }
+      planWatches.get(id)?.dispose();
+      planWatches.delete(id);
+      environment.cancel(id);
+      const hadQueuedCloud = Boolean(request.cloud?.work && request.lanes.some((lane) => !lane.started && !lane.cancelled && lane.cloud));
+      const lanes = request.lanes.map((lane) => lane.started ? lane : { ...lane, baseConflict: undefined, cancelled: true });
+      save({ ...request, lanes, updatedAt: ports.now() });
+      const tasks: Promise<unknown>[] = lanes.map((lane) => {
+        const stage = laneStage(lane, lanes);
+        if ((stage === "running" || stage === "needs-you") && !lane.thread?.stopping) return store.stop(lane.threadId);
+        return Promise.resolve();
+      });
+      if (hadQueuedCloud && request.cloud?.work && ports.sharing) {
+        tasks.push(
+          queuePlanAgents(ports.sharing, request.cloud.work, [], { cap: "", model: "" }).catch((error) => {
+            set({ banner: cloudWords(error) });
+          }),
+        );
+      }
+      await Promise.all(tasks);
+    },
+
+    notification(method: string, params: Record<string, unknown>) {
+      if (method === "host.willSleep") return moving.open();
+      if (method === "coordinator.activity") return coordinatorActivity(params);
+      if (method === "plan.acrossActivity") return acrossPlans.notification(params);
+      if (method === "thread.laneMessage") return laneMessages.notification(params);
+      if (method.startsWith("host.")) return hosting.notification(method, params);
+      if (method.startsWith("bots.")) return localBots.notification(method, params);
+      const now = ports.now();
+      if (method === "thread.startProgress") {
+        // Where a start is (`startProgressV1`): only a lane still being made shows it.
+        const id = typeof params.thread === "string" ? params.thread : "";
+        const step = startStepOf(params.step);
+        if (step && state.threads[id]?.creating) updateThread(id, (t) => t.creating ? { ...t, creating: { ...t.creating, step } } : t);
+        return;
+      }
+      if (method === "thread.questionResolved") {
+        for (const id of owners.keys()) if (!state.threads[id]?.cloud) updateThread(id, (thread) => apply(thread, method, params, now));
+        return;
+      }
+      const id = idOf(params.thread);
+      if (state.threads[id]?.cloud) return;
+      if (method === "thread.team") {
+        const owner = owners.get(id);
+        const request = owner ? state.requests[owner] : undefined;
+        const team = request?.localTeam;
+        if (!request || !team || team.status === "refused") return;
+        const { kind, text } = params;
+        if (kind === "shared" || kind === "refused") {
+          if (team.status !== "pending") return;
+          save({ ...request, localTeam: kind === "refused" ? { ...team, status: kind, reason: teamRefusal(params.reason) } : { ...team, status: kind } });
+          if (kind === "shared") void store.loadWork();
+        } else if ((kind === "answer" || kind === "steer") && typeof text === "string" && text.trim()) {
+          const label = kind === "answer" ? "Team answer" : "Team guidance";
+          updateThread(id, thread => notice(thread, "info", `${label} · ${text.slice(0, 4000)}`, now, params.at));
+        } else if (kind === "context") {
+          const line = contextLine(params);
+          if (line) updateThread(id, (thread) => notice(thread, "info", line, now, params.at));
+        } else if (kind === "memoryPass") {
+          updateThread(id, ({ memoryPass: _, ...thread }) => params.state === "started" ? { ...thread, memoryPass: true }
+            : notice(thread, "info", passLine(params), now, params.at));
+        }
+        return;
+      }
+      if (method === "environment.state") {
+        if (owners.has(id)) environment.notification(id, params);
+        return;
+      }
+      if (method === "thread.summary") {
+        if (owners.has(id)) summaries.notification(id, params);
+        return;
+      }
+      if (method === "thread.sideActivity") {
+        if (owners.has(id)) laneControls.notification(params);
+        return;
+      }
+      if (method === "thread.reviewActivity") {
+        if (!owners.has(id)) return;
+        const before = state.aiReviews[id];
+        aiReviews.notification(params);
+        // A review or walkthrough that just ended with a reported cost: kept with the lane, for Usage and the status
+        // bar's Used.
+        const after = state.aiReviews[id];
+        const explained = walkthroughs.notification(params);
+        const costUSD = after !== before && reviewInFlight(before) && after && !reviewInFlight(after) ? after.usage?.costUSD : explained;
+        if (costUSD != null) {
+          const request = state.requests[owners.get(id)!];
+          if (request) {
+            save({ ...request, lanes: request.lanes.map((lane) => lane.threadId !== id ? lane
+              : { ...lane, reviewCosts: [...(lane.reviewCosts ?? []), { at: now, costUSD, ...(explained != null ? { what: "walkthrough" as const } : {}) }].slice(-REVIEW_COSTS_KEPT) }) });
+          }
+        }
+        return;
+      }
+      if (method === "thread.checkpoints" && owners.has(id)) {
+        checkpointing.notification(id, params);
+        void tries.settled(owners.get(id)!);
+      }
+      if (method === "thread.task" && owners.has(id)) laneControls.taskChanged(id);
+      const previousStatus = state.threads[id]?.task?.status;
+      const before = state.threads[id];
+      updateThread(id, (thread) => apply(thread, method, params, now));
+      const sent = queueing.turn(id, before);
+      if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
+      const owner = owners.get(id);
+      if (owner && !sent) void bases.settled(owner);
+      if (owner && method === "thread.task") void tries.settled(owner);
+      const request = owner && state.requests[owner];
+      if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
+        (method === "thread.task" && previousStatus !== params.status &&
+          ["needsReview", "complete", "failed", "stopped"].includes(String(params.status))))) {
+        void store.loadWork();
+      }
+      if (request && method === "thread.task" && (params.status === "needsReview" || params.status === "complete") &&
+        params.state !== "interrupted" && params.state !== "cancelled") {
+        void launch(request);
+      }
+    },
+
+    async answer(question: string, answer: "allowOnce" | "alwaysAllow" | "deny") {
+      try {
+        await ports.answer(question, answer);
+      } catch (error) {
+        set({ banner: failureOf(error).message });
+      }
+    },
+
+    async approvePlan(thread: string) {
+      updateThread(thread, (t) => notice(t, "info", "Plan approved. The agent is making the changes.", ports.now()));
+      try {
+        await ports.approvePlan(thread);
+      } catch (error) {
+        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+      }
+    },
+
+    queue: queueing,
+
+    /** Comments on diff lines went to their lane's agent, or into its queue: they stay on their lines (model/diffNotes.ts). */
+    commented(thread: string, drafts: readonly DraftComment[]) {
+      const project = state.threads[thread]?.projectId || null;
+      setDiffNotes(addNotes(state.diffComments, thread, drafts.map((draft) => noteOf(draft, ports.newID(), project, ports.now()))));
+    },
+    resolveDiffComment: (thread: string, id: string, resolved: boolean) => setDiffNotes(resolveNote(state.diffComments, thread, id, resolved)),
+
+    /** `e` on Needs you: this item leaves the list for the session. */
+    markDone(id: string) {
+      if (!state.inboxDone.includes(id)) set({ inboxDone: [...state.inboxDone, id] });
+    },
+
+    /** Fork from here (a turn's menu) or Continue with another agent (the lane's menu, from where the lane is). */
+    openFork(request: string, thread: string, turn: number | null, reassign = false) {
+      const source = state.requests[request];
+      const lane = source?.lanes.find((item) => item.threadId === thread);
+      if (!source || !lane?.thread || source.cloud || lane.cloud || lane.thread.cloud) return;
+      const agent = laneAgent(lane);
+      set({ forking: {
+        request, source: thread, turn, reassign, agent, model: lane.thread.task?.model ?? lane.model ?? "", mode: source.mode,
+        message: reassign ? CONTINUE_MESSAGE : "", busy: false, error: null,
+      } });
+    },
+
+    editFork(change: Partial<Pick<ForkSheet, "agent" | "model" | "mode" | "message">>) {
+      if (state.forking && !state.forking.busy) set({ forking: { ...state.forking, ...change, error: null } });
+    },
+
+    cancelFork() {
+      if (!state.forking?.busy) set({ forking: null });
+    },
+
+    /**
+     * The fork, then its first message (a fork starts with it), then the new request on screen with where it came
+     * from. A first message that doesn't go leaves the request waiting, with the message back in its composer.
+     */
+    async confirmFork(): Promise<string | null> {
+      const sheet = state.forking;
+      const message = sheet?.message.trim() ?? "";
+      if (!sheet || sheet.busy || !message || !ports.lanes) return null;
+      const source = state.requests[sheet.request];
+      const lane = source?.lanes.find((item) => item.threadId === sheet.source);
+      if (!source || !lane?.thread) return null;
+      const sourceAgent = laneAgent(lane);
+      const sourceModel = lane.thread.task?.model ?? lane.model ?? null;
+      set({ forking: { ...sheet, busy: true, error: null } });
+      let result: ReturnType<typeof parseForkResult>;
+      try {
+        result = parseForkResult(await ports.lanes.fork(
+          sheet.source, sheet.turn, sheet.agent !== sourceAgent ? sheet.agent : null,
+          forkModel({ agent: sourceAgent, model: sourceModel }, sheet.agent, sheet.model), sheet.mode !== source.mode ? sheet.mode : null,
+        ));
+        if (!result) throw { reason: "engineError", message: "The engine’s answer about the new lane couldn’t be read." } satisfies Failure;
+      } catch (error) {
+        const failure = failureOf(error);
+        if (state.forking) set({ forking: { ...state.forking, busy: false, error: forkRefusalWords(failure, sheet.agent) } });
+        return null;
+      }
+      const now = ports.now();
+      const agent = result.agent ?? sheet.agent;
+      const model = startModel(agent, sheet.model);
+      // The source's own words for the line back; the new request is named by its first message, unless that is only
+      // the default "Continue from here." (then it's the source's title and the agent that took it over).
+      const sourceTitle = (source.title || source.instruction).split(/\r?\n/u).find((line) => line.trim())?.trim().slice(0, 400) ?? "";
+      const title = message === CONTINUE_MESSAGE ? `${requestTitle(source)} · ${agentName(agent, state.agents)}` : "";
+      const forkedFrom: ForkedFrom = { thread: sheet.source, turn: result.forkedFrom.turn, title: sourceTitle };
+      const request: Request = {
+        ...newRequest(result.thread, source.projectId, source.projectName, message, now, sheet.mode),
+        title, phase: "active", followed: result.thread, forkedFrom,
+        ...(agent !== DEFAULT_AGENT ? { agent } : {}), ...(model ? { model } : {}),
+      };
+      const thread: Thread = { ...newThread(result.thread, source.projectId, source.projectName, message, now, agent), forkWaiting: true,
+        ...copyBranch(result.branch) };
+      request.lanes = [{
+        id: "main", threadId: result.thread, name: agentVoice(agent, state.agents), responsibility: "implement", writes: true, brief: message,
+        dependsOn: [], dependsOnLaneIds: [], areas: [], started: true, ...(agent !== DEFAULT_AGENT ? { agent } : {}),
+        ...(model ? { model } : {}), thread,
+      }];
+      save(request);
+      set({ order: [request.id, ...state.order.filter((id) => id !== request.id)], view: { kind: "thread", id: request.id }, forking: null });
+      try {
+        await ports.steer(result.thread, message);
+      } catch (error) {
+        updateThread(result.thread, (t) => notice(t, "failed", `${failureOf(error).message} Your first message is in the composer to send again.`, ports.now()));
+        store.editDraft(request.id, result.thread, message);
+      }
+      return request.id;
+    },
+
+    /** `from`: a coordinator's queued words, sent by the lane's queue (model/coordinator.ts), shown as from it. */
+    async steer(thread: string, text: string, attachments?: Attachment[], from?: Sender): Promise<boolean> {
+      const attached = attachments?.length ? attachments : undefined;
+      const cloud = state.threads[thread]?.cloud;
+      if (cloud) {
+        // A cloud lane's guidance takes pictures only, up to four: they upload first, then go with the words.
+        if (attached) {
+          const refused = pictureRefusal(attached) ?? (ports.pictures ? null : PICTURE_WORDS.unreadable);
+          if (refused) {
+            updateThread(thread, (t) => ({ ...t, cloudError: refused }));
+            return false;
+          }
+          return cloudAction(thread, async (controller) => {
+            const sent = await controller.propose(text.trim(), await picturesFor(cloud.work, attached)());
+            if (sent.firstOnly) updateThread(thread, (t) => notice(t, "info", PICTURE_WORDS.firstOnly, ports.now()));
+          });
+        }
+        return cloudAction(thread, async (controller) => { await controller.propose(text.trim()); });
+      }
+      const owner = owners.get(thread);
+      const request = owner && state.requests[owner];
+      const lane = request ? request.lanes.find((item) => item.threadId === thread) : undefined;
+      if (state.threads[thread]?.summarising) {
+        // Words wait in the queue; a message with files, or one of Vix Code's own, is sent again by whoever sent it.
+        const refused = attached || from ? WAITS_FOR_SUMMARY : queueing.add(thread, text);
+        if (refused) updateThread(thread, (t) => notice(t, "info", refused === WAITS_FOR_SUMMARY ? refused : QUEUE_REFUSAL_WORDS[refused as QueueRefusal], ports.now()));
+        return !refused;
+      }
+      if (lane && resumable(lane)) {
+        if (attached) {
+          updateThread(thread, (t) => notice(t, "info", ATTACHMENT_WORDS.resume, ports.now()));
+          return false;
+        }
+        return store.resume(thread, text, from);
+      }
+      // A published request's publication as it was, for a follow-up the engine refused.
+      const published = request ? request.publication : undefined;
+      const before = delivered(published) && !published!.followUp ? published : undefined;
+      if (request && request.publication) {
+        if (request.publication.status === "publishing") return false;
+        if (delivered(request.publication)) {
+          // A published lane takes a follow-up only from an engine that adds it to the same pull request.
+          if (!lane || !takesFollowUp(request, lane, followUpsHere(state.engine))) return false;
+          checks.delete(request.id);
+          save({ ...request, publication: {
+            ...request.publication, followUp: true, status: "published", error: undefined, conflicts: undefined,
+            files: undefined, truncated: undefined, preflight: undefined, merge: undefined,
+          } });
+        } else {
+          checks.delete(request.id);
+          save({ ...request, publication: undefined, described: request.described ?? textOf(request.publication) });
+        }
+      }
+      updateThread(thread, (t) => said(t, agentText(text.trim(), from), ports.now(), attached, from));
+      try {
+        await ports.steer(thread, text, attached && refsOf(attached));
+        return true;
+      } catch (error) {
+        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+        const now = owner ? state.requests[owner] : undefined;
+        if (before && now?.publication?.followUp && now.publication.status === "published") save({ ...now, publication: before });
+        return false;
+      }
+    },
+
+    async stop(thread: string) {
+      if (state.threads[thread]?.cloud) {
+        if (state.threads[thread].stopping || state.threads[thread].cloud.ended) return;
+        updateThread(thread, (t) => ({ ...t, stopping: true }));
+        if (!await cloudAction(thread, (controller) => controller.stop()))
+          updateThread(thread, (t) => ({ ...t, stopping: false }));
+        return;
+      }
+      updateThread(thread, (t) => ({ ...t, stopping: true }));
+      try {
+        await ports.stop(thread);
+      } catch (error) {
+        updateThread(thread, (t) => notice({ ...t, stopping: false }, "failed", failureOf(error).message, ports.now()));
+      }
+    },
+  };
+  return store;
+}
+
+export type Store = ReturnType<typeof createStore>;
