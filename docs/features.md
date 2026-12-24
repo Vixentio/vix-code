@@ -200,7 +200,7 @@ something hasn't been tried against the real service yet, this page says so.
 - **Getting started.** Checks that a coding agent, a project folder and `gh` are ready, and offers Invite your team when
   you own a team.
 - **Send feedback.** In Settings › About, the Help menu and the command palette. It opens a new GitHub issue on
-  `Vixentio/vix-code-releases` with the app, engine and macOS versions filled in.
+  `Vixentio/vix-code` with the app, engine and macOS versions filled in.
 - **Export diagnostics.** Read, then save, a plain-text report with versions, OS, agent names and versions, engine state
   and recent error codes. It never holds project names, paths, prompts, messages, code, emails, tokens or addresses.
 - **Updates.** The app checks for a new version, verifies its signature and installs it at an idle moment, or when you

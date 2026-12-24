@@ -295,20 +295,20 @@ step "Ready: $out"
 ls -l "$out"
 cat <<EOF
 
-Upload to a new release of Vixentio/vix-code-releases, tag v$version. Make it a draft first: while it's a draft,
+Upload to a new release of Vixentio/vix-code, tag v$version. Make it a draft first: while it's a draft,
 .../releases/latest/download/ (the feed and the DMG link) keeps serving the previous release, so nobody gets a half
 uploaded one.
 
-  gh release create "v$version" --repo Vixentio/vix-code-releases --draft --title "Vix Code $version" \\
+  gh release create "v$version" --repo Vixentio/vix-code --draft --title "Vix Code $version" \\
     --notes-file "${notes:-<your notes file>}" \\
     "$out/$dmg" "$out/$dmg.sha256" "$out/$tarball" "$out/latest.json"
 
 Then publish it as the latest release (not a pre-release: latest/download only follows the latest full release).
 Installed copies start updating as soon as this runs:
 
-  gh release edit "v$version" --repo Vixentio/vix-code-releases --draft=false --latest
+  gh release edit "v$version" --repo Vixentio/vix-code --draft=false --latest
 
 The .sig stays here: latest.json already carries it. Then check:
   curl -fsSL $feed_url
-  https://github.com/Vixentio/vix-code-releases/releases/latest/download/$dmg
+  https://github.com/Vixentio/vix-code/releases/latest/download/$dmg
 EOF

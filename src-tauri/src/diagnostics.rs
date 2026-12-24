@@ -1,6 +1,6 @@
 //! Send feedback and Export diagnostics (launch-ready).
 //!
-//! - **Send feedback** opens a new GitHub issue on `Vixentio/vix-code-releases` in the system browser with only the
+//! - **Send feedback** opens a new GitHub issue on `Vixentio/vix-code` in the system browser with only the
 //!   app version, engine version and macOS version filled in. The command takes nothing from the webview.
 //! - **Export diagnostics** builds a plain-text report from allowlisted fields only (versions, OS, engine state,
 //!   sanitized agent names and versions, and recent error codes with UTC timestamps) so the person can read it first
@@ -26,7 +26,7 @@ use crate::features::{Availability, Features};
 use crate::publish::system_open;
 
 /// The fixed GitHub issue page for user feedback. The webview never supplies a host, repo or body.
-const FEEDBACK_NEW_ISSUE: &str = "https://github.com/Vixentio/vix-code-releases/issues/new";
+const FEEDBACK_NEW_ISSUE: &str = "https://github.com/Vixentio/vix-code/issues/new";
 
 /// Keep at most this many recent error codes in memory.
 const MAX_RECENT_ERRORS: usize = 50;
@@ -155,7 +155,7 @@ fn os_label() -> &'static str {
     }
 }
 
-/// Builds the GitHub new-issue URL for `Vixentio/vix-code-releases` with only app, engine and OS versions filled in.
+/// Builds the GitHub new-issue URL for `Vixentio/vix-code` with only app, engine and OS versions filled in.
 pub(crate) fn feedback_url(app_version: &str, engine_version: Option<&str>, os_ver: &str) -> Result<String, Failure> {
     let app = sanitize_version(app_version).unwrap_or_else(|| "Unknown".to_string());
     let engine = engine_version
@@ -169,7 +169,7 @@ pub(crate) fn feedback_url(app_version: &str, engine_version: Option<&str>, os_v
     Ok(url.into())
 }
 
-/// Opens a new GitHub issue page for `Vixentio/vix-code-releases` with versions filled in. Takes nothing from the webview.
+/// Opens a new GitHub issue page for `Vixentio/vix-code` with versions filled in. Takes nothing from the webview.
 #[tauri::command]
 pub async fn open_feedback(state: State<'_, AppState>) -> Result<(), Failure> {
     let url = feedback_url(env!("CARGO_PKG_VERSION"), state.engine.version().as_deref(), &os_version())?;
@@ -573,7 +573,7 @@ mod tests {
         let parsed = Url::parse(&link).unwrap();
         assert_eq!(parsed.scheme(), "https");
         assert_eq!(parsed.host_str(), Some("github.com"));
-        assert_eq!(parsed.path(), "/Vixentio/vix-code-releases/issues/new");
+        assert_eq!(parsed.path(), "/Vixentio/vix-code/issues/new");
         let params: Vec<(String, String)> = parsed.query_pairs().map(|(k, v)| (k.into(), v.into())).collect();
         assert_eq!(params.len(), 1);
         assert_eq!(params[0].0, "body");

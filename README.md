@@ -6,7 +6,7 @@
 </h1>
 
 <p align="center">
-  <a href="https://github.com/Vixentio/vix-code-releases/releases/latest/download/Vix-Code-macOS-arm64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/download-dark.webp"><img src="docs/images/download-light.webp" height="44" alt="Download for macOS"></picture></a>
+  <a href="https://github.com/Vixentio/vix-code/releases/latest/download/Vix-Code-macOS-arm64.dmg"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/download-dark.webp"><img src="docs/images/download-light.webp" height="44" alt="Download for macOS"></picture></a>
   &nbsp;
   <a href="docs/features.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/features-dark.webp"><img src="docs/images/features-light.webp" height="44" alt="See everything it does"></picture></a>
 </p>
@@ -51,7 +51,7 @@ they ask: **Always Ask**, **Auto** or **Never ask**. Force pushes, `rm -rf` and 
 
 ## Get started
 
-1. **[Download Vix Code](https://github.com/Vixentio/vix-code-releases/releases/latest/download/Vix-Code-macOS-arm64.dmg)**
+1. **[Download Vix Code](https://github.com/Vixentio/vix-code/releases/latest/download/Vix-Code-macOS-arm64.dmg)**
    and drag it to Applications.
 2. Have `git` and at least one coding agent installed and signed in. Add [`gh`](https://cli.github.com) to publish to
    GitHub.

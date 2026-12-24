@@ -6,7 +6,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 /** Where releases are published, and the feed every release build reads. */
-export const RELEASES_REPOSITORY = "Vixentio/vix-code-releases";
+export const RELEASES_REPOSITORY = "Vixentio/vix-code";
 export const FEED_URL = `https://github.com/${RELEASES_REPOSITORY}/releases/latest/download/latest.json`;
 
 // MARK: Versions

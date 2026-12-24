@@ -3368,7 +3368,7 @@ export function createStore(ports: Ports) {
       }
     },
 
-    /** Opens a new GitHub issue on Vixentio/vix-code-releases with app, engine and macOS versions filled in. */
+    /** Opens a new GitHub issue on Vixentio/vix-code with app, engine and macOS versions filled in. */
     async openFeedback(): Promise<string | null> {
       if (!ports.diagnostics) return "Send feedback isn’t available in this build.";
       try {

@@ -4,17 +4,17 @@ A public macOS release is made on the owner's Mac with `scripts/release-mac.sh`.
 with Developer ID, notarizes it, and writes the files the updater and the download page need. It uploads nothing; the
 last step, publishing on GitHub, is yours.
 
-Where releases live: the public repository **Vixentio/vix-code-releases**, apart from the code's own repository. Every release build checks one feed:
+Where releases live: the public repository **Vixentio/vix-code**, beside the code. Every release build checks one feed:
 
 ```
-https://github.com/Vixentio/vix-code-releases/releases/latest/download/latest.json
+https://github.com/Vixentio/vix-code/releases/latest/download/latest.json
 ```
 
 GitHub serves `releases/latest/download/<file>` from the newest published release that isn't a draft or a pre-release,
 so publishing a release is what updates everyone. The download link for the website is always the same:
 
 ```
-https://github.com/Vixentio/vix-code-releases/releases/latest/download/Vix-Code-macOS-arm64.dmg
+https://github.com/Vixentio/vix-code/releases/latest/download/Vix-Code-macOS-arm64.dmg
 ```
 
 ## How updates are trusted
@@ -54,7 +54,7 @@ https://github.com/Vixentio/vix-code-releases/releases/latest/download/Vix-Code-
 4. **Notarization.** The script uses the notarytool Keychain profile `VixentioNotary`, the one Vixentio's Mac app
    already notarizes with (same team). Nothing new is needed. To check it works:
    `xcrun notarytool history --keychain-profile VixentioNotary`.
-5. **GitHub.** `gh auth status` should show an account that can write to Vixentio/vix-code-releases.
+5. **GitHub.** `gh auth status` should show an account that can write to Vixentio/vix-code.
 
 ## Every release
 
@@ -107,15 +107,15 @@ https://github.com/Vixentio/vix-code-releases/releases/latest/download/Vix-Code-
    files, then publish it:
 
    ```sh
-   gh release create v0.2.0 --repo Vixentio/vix-code-releases --draft --title "Vix Code 0.2.0" \
+   gh release create v0.2.0 --repo Vixentio/vix-code --draft --title "Vix Code 0.2.0" \
      --notes-file ~/Desktop/vix-code-0.2.0.md \
      build/release/0.2.0/Vix-Code-macOS-arm64.dmg build/release/0.2.0/Vix-Code-macOS-arm64.dmg.sha256 \
      build/release/0.2.0/Vix-Code-0.2.0-aarch64.app.tar.gz build/release/0.2.0/latest.json
-   gh release edit v0.2.0 --repo Vixentio/vix-code-releases --draft=false --latest
+   gh release edit v0.2.0 --repo Vixentio/vix-code --draft=false --latest
    ```
 
    Not a pre-release: `latest/download` skips pre-releases, so a pre-release never reaches anyone through the feed.
-8. **Check:** `curl -fsSL https://github.com/Vixentio/vix-code-releases/releases/latest/download/latest.json` shows the
+8. **Check:** `curl -fsSL https://github.com/Vixentio/vix-code/releases/latest/download/latest.json` shows the
    new version; the DMG link above downloads it and it opens without a warning; an installed older copy shows the
    update in Settings within a few hours (or at once with Check now).
 

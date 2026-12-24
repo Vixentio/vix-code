@@ -23,7 +23,7 @@ fi
 cd "$(dirname "$0")/.."
 feed_tool=scripts/lib/release-feed.mjs
 key_file=src-tauri/updater.key.pub
-repo=Vixentio/vix-code-releases
+repo=Vixentio/vix-code
 out="$PWD/build/release/$version"
 tarball="Vix-Code-$version-aarch64.app.tar.gz"
 dmg="Vix-Code-macOS-arm64.dmg"
@@ -51,6 +51,11 @@ case "$code" in
 esac
 node "$feed_tool" check-version "$version" "$previous" || exit 1
 
+# The release's tag has to hold the source it was built from, so that source is public before the app is.
+public="$(gh api "repos/$repo/commits/main" --jq '.sha + " " + .commit.tree.sha')" || fail "Couldn't read $repo's main branch."
+[ "${public#* }" = "$(git rev-parse "$(cat "$out/commit")^{tree}")" ] \
+  || fail "$repo's main branch doesn't hold the files this release was built from. Push them there first."
+
 stty -echo # before the prompt, so nothing typed is ever shown
 printf 'Updater key password (nothing shows as you type): '
 IFS= read -r password; stty echo; echo
@@ -73,7 +78,7 @@ IFS= read -r answer
 
 # A draft first, so nobody gets a half uploaded release.
 if [ -n "$notes" ]; then set -- --notes-file "$notes"; else set -- --notes "Vix Code $version"; fi
-gh release create "v$version" --repo "$repo" --draft --title "Vix Code $version" "$@" \
+gh release create "v$version" --repo "$repo" --target "${public%% *}" --draft --title "Vix Code $version" "$@" \
   "$out/$dmg" "$out/$dmg.sha256" "$out/$tarball" "$out/latest.json" >/dev/null
 gh release edit "v$version" --repo "$repo" --draft=false --latest >/dev/null
 echo "Published: https://github.com/$repo/releases/tag/v$version"

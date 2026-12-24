@@ -623,7 +623,7 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
   (`parseOffered`).
 - **Send feedback, diagnostics export and GitHub CLI recovery** (`diagnostics.rs`):
   - `open_feedback` takes nothing from the webview. Rust builds
-    `https://github.com/Vixentio/vix-code-releases/issues/new?body=…` with only the app version, engine version and
+    `https://github.com/Vixentio/vix-code/issues/new?body=…` with only the app version, engine version and
     macOS version filled in, and hands it to `system_open`.
   - `diagnostics_preview` and `diagnostics_export` take nothing from the webview. Both emit the same plain-text report
     from allowlisted fields only: app, engine and OS versions, engine state/reaper/restart/capabilities, sanitized
@@ -1755,7 +1755,7 @@ and the same users as the website, so a Vixentio account is a Vix Code account a
   id `C872CADA449CB509`); the private key and its password stay on the owner's Mac (`~/.tauri/vix-code-updater.key`,
   backed up offline) and reach only `tauri signer sign`, through `TAURI_SIGNING_PRIVATE_KEY_PATH` and
   `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`, never a file in the repository, a log or CI. `scripts/release-mac.sh` bakes the
-  feed (`https://github.com/Vixentio/vix-code-releases/releases/latest/download/latest.json`, a public repository) and
+  feed (`https://github.com/Vixentio/vix-code/releases/latest/download/latest.json`, a public repository) and
   the public key into the release build, refuses a build without a key that parses, checks the built binary carries
   both, signs the stapled app's archive with `--app-version`, and checks the `.sig` names the committed key and the
   version before writing `latest.json`. A release's version must be greater than the live feed's.

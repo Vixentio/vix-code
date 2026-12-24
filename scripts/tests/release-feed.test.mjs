@@ -102,8 +102,8 @@ test("a signature must come from the trusted key and name the released version",
 
 test("latest.json is Tauri's static format", () => {
   const url = assetUrl("0.2.0", "Vix-Code-0.2.0-aarch64.app.tar.gz");
-  assert.equal(url, "https://github.com/Vixentio/vix-code-releases/releases/download/v0.2.0/Vix-Code-0.2.0-aarch64.app.tar.gz");
-  assert.equal(FEED_URL, "https://github.com/Vixentio/vix-code-releases/releases/latest/download/latest.json");
+  assert.equal(url, "https://github.com/Vixentio/vix-code/releases/download/v0.2.0/Vix-Code-0.2.0-aarch64.app.tar.gz");
+  assert.equal(FEED_URL, "https://github.com/Vixentio/vix-code/releases/latest/download/latest.json");
   const feed = latestJson({
     version: "0.2.0",
     notes: "  Faster threads.\n",

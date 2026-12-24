@@ -696,11 +696,11 @@ fn the_browser_opens_only_from_known_places_and_the_web_page_command_takes_only_
     assert!(code.contains("const OWN_PAGE: &str = \"https://vixentio.ai/app/settings/connections\";"));
     assert!(code.contains("const TEAM_PAGE: &str = \"https://vixentio.ai/app/settings/teams?view=connections&team=\";"));
     assert!(code.contains("\"https://{}.slack.com/archives/{}/p{}\""));
-    // Send feedback opens only the fixed GitHub new-issue page for Vixentio/vix-code-releases and takes nothing from the webview.
+    // Send feedback opens only the fixed GitHub new-issue page for Vixentio/vix-code and takes nothing from the webview.
     let diagnostics = std::fs::read_to_string(format!("{source}/diagnostics.rs")).unwrap();
     let diag_code = diagnostics.split("#[cfg(test)]").next().unwrap();
     assert_eq!(diag_code.matches("system_open").count(), 2, "import and open_feedback only");
-    assert!(diag_code.contains("const FEEDBACK_NEW_ISSUE: &str = \"https://github.com/Vixentio/vix-code-releases/issues/new\";"));
+    assert!(diag_code.contains("const FEEDBACK_NEW_ISSUE: &str = \"https://github.com/Vixentio/vix-code/issues/new\";"));
     let feedback_sig = diag_code
         .split("pub async fn open_feedback(")
         .nth(1)
