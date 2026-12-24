@@ -52,6 +52,7 @@ export const SETTINGS_INDEX: Partial<Record<SettingsPlace, readonly SettingsInde
   ],
   hosting: [
     { group: THIS_HOST.name, rows: [`Host ${THIS_HOST.inSentence}`, ["Keep awake with the lid closed", "Sleep"], "Offer to move running agents before sleep"] },
+    { group: ["Team projects without a folder here", "Clone", "Repository moved"], rows: [] },
     { group: ["Your computers", "What each computer is good for", "has the iOS simulator", "always on"], rows: [] },
     { group: "Team settings", rows: ["Team", "Who may ask", "Teammates now"] },
     { group: "Rules", rows: ["Accept requests", "Allowed modes", `Limit hours on ${THIS_HOST.inSentence}`, "Agents at once"] },

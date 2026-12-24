@@ -3,7 +3,7 @@
 // nothing. The hooks are all it can reach. A new request's words wait as an offer until New request takes them as a
 // draft (ui/LinkedText.tsx), and never replace a draft unless the person says so.
 
-import { linkTo, parseTaken, type LinkPlace } from "./model/links.ts";
+import { linkTo, parseTaken, type CopiedPlace, type LinkPlace } from "./model/links.ts";
 import type { WorkItem } from "./model/work.ts";
 import type { RequestPrefill, State, View } from "./store.ts";
 import { pullRequestRows } from "./ui/taskRows.ts";
@@ -26,7 +26,7 @@ export interface LinksState {
 }
 export const EMPTY_LINKS: LinksState = { scheme: "", offer: null, came: false, leaving: false };
 
-const NOT_HERE: Record<Exclude<LinkPlace["kind"], "new">, string> = {
+const NOT_HERE: Record<Exclude<LinkPlace["kind"], "new" | "invitations">, string> = {
   request: "That request isn’t on this computer.",
   goal: "That goal isn’t on this computer.",
   project: "That project isn’t on this computer.",
@@ -38,6 +38,8 @@ export function createLinks(ports: { links?: LinksPort; newID(): string }, read:
   /** A teammate's request, as the team's list opens it. */
   work(item: WorkItem): void;
   loadWork(): Promise<unknown>;
+  /** The team invitations addressed to the person, read again. */
+  loadInvitations(): Promise<unknown>;
   pickProject(id: string): void;
   /** New request, fresh, with these words. */
   begin(prefill: RequestPrefill): void;
@@ -72,6 +74,9 @@ export function createLinks(ports: { links?: LinksPort; newID(): string }, read:
         const page = row?.open.kind === "pull" ? row.open : null;
         return page ? leave(() => hooks.show(page)) : hooks.say(NOT_HERE[kind]);
       }
+      case "invitations":
+        void hooks.loadInvitations();
+        return leave(() => hooks.show({ kind: "settings", section: "account" }));
       case "new":
         if (place.text.trim()) set({ offer: place.text });
         // New request with words in it stays as it is; a draft kept beside a terminal comes back with it.
@@ -88,8 +93,8 @@ export function createLinks(ports: { links?: LinksPort; newID(): string }, read:
       if (place) await open(place);
       else if (refused) hooks.say("Vix Code can’t open that link.");
     },
-    to: (place: Exclude<LinkPlace, { kind: "new" }>) => linkTo(read().links.scheme, place),
-    async copy(place: Exclude<LinkPlace, { kind: "new" }>) {
+    to: (place: CopiedPlace) => linkTo(read().links.scheme, place),
+    async copy(place: CopiedPlace) {
       const link = linkTo(read().links.scheme, place);
       try {
         if (!link || !ports.links) throw null;

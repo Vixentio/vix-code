@@ -42,7 +42,22 @@ export const fileKey = (lane: string, { project, path }: OpenFile) => `${lane}:$
 
 // What's open and what isn't saved, across panel changes; never in persistent storage.
 export const openFiles = new Map<string, { files: OpenFile[]; shown: string | null }>();
-export const edits = new Map<string, { original: TextFile; draft: string }>();
+class Edits extends Map<string, { original: TextFile; draft: string }> {
+  /** Told when a file starts or stops having edits: a restart to update waits for them. */
+  changed: () => void = () => {};
+  set(key: string, edit: { original: TextFile; draft: string }) {
+    const had = this.has(key);
+    super.set(key, edit);
+    if (!had) this.changed();
+    return this;
+  }
+  delete(key: string) {
+    const had = super.delete(key);
+    if (had) this.changed();
+    return had;
+  }
+}
+export const edits = new Edits();
 
 /** A file's text as the editor has it, and an edited text with the file's own line ends. */
 export const editorText = (text: string) => text.replace(/\r\n?/g, "\n");

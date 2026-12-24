@@ -276,7 +276,7 @@ export function hostingIdleReason(input: {
   const { enabled, live, teamProjects, teamError } = input;
   if (!enabled || live.online || live.teams.length > 0) return null;
   if (teamError) return `Hosting couldn’t load your teams. ${teamError}`;
-  if (!teamProjects.length) return "No team project to host yet.";
+  if (!teamProjects.length) return "None of your teams has a project yet. One you join shows here.";
   const hostable = teamProjects.filter((link) => link.role === "owner" || link.role === "editor");
   if (!hostable.length) return "You can host only for teams where you’re an editor or owner.";
   if (hostable.some((link) => link.localProjectIds?.length)) return null;

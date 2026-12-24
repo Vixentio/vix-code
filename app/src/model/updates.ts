@@ -48,7 +48,7 @@ export function updateWords(status: UpdateStatus): UpdateWords {
     case "ready": {
       const version = status.available ? `Version ${status.available}` : "An update";
       if (status.restartWhenIdle) {
-        return { line: `${version} is ready. Vix Code restarts to update when nothing is running here.`, canCheck: false, canRestart: false };
+        return { line: `${version} is ready. Vix Code restarts to update when nothing is running here and every edited file is saved.`, canCheck: false, canRestart: false };
       }
       return { line: `${version} is ready. Restart to update.`, canCheck: false, canRestart: configured };
     }

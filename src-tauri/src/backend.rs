@@ -868,7 +868,12 @@ const VALIDATED_SLACK_ACTIONS: &[(&str, Shape)] = &[
 ];
 /// Sent only by Rust commands, after the native confirmation a widening needs (`commands::host_set_access`). Never
 /// reachable through `backend_call`.
-const CONFIRMED_SHARING_ACTIONS: &[&str] = &["hostSharingSet", "agentChangeSettingsSet", "runPublishWithoutReview"];
+const CONFIRMED_SHARING_ACTIONS: &[&str] = &[
+    "hostSharingSet",
+    "agentChangeSettingsSet",
+    "runPublishWithoutReview",
+    "teamLinkProject",
+];
 /// Sent by Rust with bodies it builds itself, for answers it keeps: a guidance picture's upload (`guidance_pictures.rs`),
 /// which `backend_call` never reaches, so no page names an attachment, a size or a digest; and a request's playbook run
 /// before its Slack thread opens (`slack.rs`), which `backend_call` hands on only narrowed; and why a request's queued

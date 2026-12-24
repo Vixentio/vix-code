@@ -59,8 +59,8 @@ test("the card shows once, and only when there's an agent it would update", () =
   assert.deepEqual([namesList(["A"]), namesList(["A", "B"]), namesList(["A", "B", "C"]), namesList(["A", "B", "C", "D"])], ["A", "A and B", "A, B and C", "A, B and 2 more"]);
 });
 
-test("the window looks once when the core hasn't, and an updated agent's models are asked for again", async () => {
-  const asked: string[] = [], changed: string[] = [];
+test("the window looks once when the core hasn't, and takes each change the core pushes", async () => {
+  const asked: string[] = [];
   let push: (status: unknown) => void = () => {};
   const store = createAgentUpdates({
     status: async () => answer([], { checkedAt: null }),
@@ -69,23 +69,20 @@ test("the window looks once when the core hasn't, and an updated agent's models 
     set: async (automatic) => answer([claude], { automatic }),
     onStatus: async (handler) => { push = handler; return () => {}; },
   }, (error) => (error as { message: string }).message);
-  store.onChanged((agent) => changed.push(agent));
   await store.open(false, 2);
   await store.open(true, 2);
   assert.deepEqual(asked, ["check false"]);
   await store.update("claudeCode");
   assert.deepEqual(store.get().problem, { agent: "claudeCode", words: "It's running." });
   push(answer([{ ...claude, state: "updating" }]));
-  assert.deepEqual(changed, []);
   push(answer([{ ...claude, state: "updated", installed: "2.1.9" }]));
-  push(answer([{ ...claude, state: "updated", installed: "2.1.9" }]));
-  assert.deepEqual(changed, ["claudeCode"]);
+  assert.equal(store.get().updates?.agents[0]?.installed, "2.1.9");
   await store.setAutomatic(false);
   assert.equal(store.get().updates?.automatic, false);
   assert.equal(store.get().problem, null);
 });
 
-test("with the switch off only Settings looks, and it looks again after a day", async () => {
+test("with the switch off only Settings looks, and it looks again after a few hours", async () => {
   let checks = 0;
   const at = (checkedAt: number | null) => answer([claude], { automatic: false, checkedAt });
   const store = createAgentUpdates({

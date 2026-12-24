@@ -11,6 +11,7 @@
 //   &asking=role   Jun's row asks to make him a commenter     &asking=remove   Jun's row asks to remove him
 //   &sent=1        an invitation was just sent (no email went out)
 //   &old=1         an older server without `invitations`
+// Elsewhere &invited=1|only shows the card at the window's top right (InvitationNotice.tsx).
 
 const ACME = "11111111-1111-4111-8111-111111111111";
 const NORTHWIND = "11111111-1111-4111-8111-222222222222";
@@ -29,6 +30,15 @@ const daysAhead = (days: number) => new Date(Date.now() + days * 86_400_000).toI
 export function teamPeoplePreview(): boolean {
   const p = params();
   return p.get("preview") === "settings" && (p.get("section") === "teams" || p.get("section") === "account");
+}
+
+/** Invitations wherever the person is, once `&invited` asks for them; Settings' own page answers for itself. */
+export function previewInvitations(name: string, body: Record<string, unknown>): unknown {
+  if (teamPeoplePreview() || name !== "sharing" || !params().get("invited")) return undefined;
+  if (body.action === "invitations") return { invitations: invitations() };
+  if (body.action !== "accept") return undefined;
+  mine = invitations().filter((i) => i.invite !== body.invite);
+  return { share: BETA, kind: "space" };
 }
 
 type Person = { user: string; name: string; email: string; role: string };

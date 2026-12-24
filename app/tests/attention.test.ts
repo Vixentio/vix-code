@@ -113,7 +113,8 @@ test("the tray lists what needs you first, counts items and stops at eight", () 
   assert.equal(report.hosting, true);
   assert.deepEqual(Object.keys(report.items[0]!).sort(), ["id", "kind", "needsYou", "title"]);
   const empty = trayReport(attention({ order: [], requests: {} }), null);
-  assert.deepEqual(empty, { running: 0, needsYou: 0, localAgents: 0, items: [], hosting: null, limits: [] });
+  assert.deepEqual(empty, { running: 0, needsYou: 0, localAgents: 0, items: [], hosting: null, limits: [], unsaved: false });
+  assert.equal(trayReport(summary, null, [], true).unsaved, true, "a restart to update waits for it");
 });
 
 function signal(id: number, event: Signal["event"], signature = event ? `${event}:${id}` : ""): Signal {

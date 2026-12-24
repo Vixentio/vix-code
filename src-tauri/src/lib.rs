@@ -111,6 +111,7 @@ mod summarise;
 mod sync_base;
 pub mod team;
 mod team_env;
+mod team_folders;
 mod team_live;
 mod team_page;
 mod teardown;
@@ -421,6 +422,8 @@ pub fn run() {
             commands::host_set_policy,
             commands::host_set_access,
             commands::team_changes_share,
+            team_folders::team_project_repository,
+            team_folders::team_project_moved,
             work_waiting::work_waiting,
             commands::host_decide_request,
             commands::host_task_action,

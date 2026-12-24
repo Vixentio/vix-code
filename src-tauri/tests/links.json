@@ -5,6 +5,7 @@
     { "url": "SCHEME://open/goal/00000000-0000-4000-8000-000000000001", "link": { "kind": "goal", "id": "00000000-0000-4000-8000-000000000001" }, "builds": true },
     { "url": "SCHEME://open/project/00000000-0000-4000-8000-000000000002", "link": { "kind": "project", "id": "00000000-0000-4000-8000-000000000002" }, "builds": true },
     { "url": "SCHEME://open/pull/acme/web.app/412", "link": { "kind": "pull", "url": "https://github.com/acme/web.app/pull/412" }, "builds": true },
+    { "url": "SCHEME://open/invitations", "link": { "kind": "invitations" } },
     { "url": "SCHEME://open/new", "link": { "kind": "new", "text": "" } },
     { "url": "SCHEME://open/new?text=", "link": { "kind": "new", "text": "" } },
     { "url": "SCHEME://open/new?text=Fix%20the%20login%20page", "link": { "kind": "new", "text": "Fix the login page" } },
@@ -13,6 +14,7 @@
     { "url": "SCHEME://open/new?text=safe%E2%80%AEtxt%E2%81%A6x%E2%80%8By%EF%BB%BF%F3%A0%81%81", "link": { "kind": "new", "text": "safetxtxy" } }
   ],
   "refused": [
+    "SCHEME://open/invitations/", "SCHEME://open/invitations?token=abc", "SCHEME://open/invitations/3f2b8c1e-5a47-4d0e-9b1c-0a1b2c3d4e5f",
     "",
     "SCHEME:",
     "SCHEME://",

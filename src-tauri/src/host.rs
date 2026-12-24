@@ -259,6 +259,16 @@ pub fn local_repository_hash(root: &std::path::Path) -> Option<String> {
     repo::repository_hash(root)
 }
 
+/// A registered folder's repository as `github.com/acme/web`.
+pub(crate) fn local_repository(root: &std::path::Path) -> Option<String> {
+    repo::normalize_repository_key(&repo::origin_url(root)?)
+}
+
+/// The fingerprint of a repository's address.
+pub(crate) fn repository_fingerprint(address: &str) -> Option<String> {
+    Some(repo::sha256_hex(repo::normalize_repository_key(address)?.as_bytes()))
+}
+
 /// One linked team project from `sharing` `teamProjects`, carrying the team's repository fingerprint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TeamProjectLink {

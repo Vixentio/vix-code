@@ -43,8 +43,8 @@ test("signing in reads the teams' bots after their projects; signing out forgets
   await store.load();
   await new Promise((resolve) => setTimeout(resolve, 0));
   await new Promise((resolve) => setTimeout(resolve, 0));
-  // The person's held agent messages and handovers are read beside them (teamInboxStore.ts), on their own.
-  const bots = actions.filter((action) => action !== "agentMessagesHeld" && action !== "handoffInbox");
+  // The person's held agent messages, handovers (teamInboxStore.ts) and invitations are read beside them, on their own.
+  const bots = actions.filter((action) => !["agentMessagesHeld", "handoffInbox", "invitations"].includes(action));
   assert.deepEqual(bots.slice(0, 4), ["teamProjects", "triggerList", "teamAgents", "budgetsRead"]);
   assert.equal(store.get().bots.teams[0]?.routines[0]?.title, "Sweep");
   await store.signOut();

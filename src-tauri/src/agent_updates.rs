@@ -7,8 +7,11 @@
 //!   command.
 //! - Nothing is updated by itself before the person has seen the card about it, while the switch is off, or where the
 //!   agent's own settings turn its updates off.
-//! - One update at a time, never while anything on this computer runs that agent. While it goes on, Vix Code starts
-//!   nothing new on it (`admits`, asked by every request to the engine).
+//! - One update at a time, and not while anything on this computer runs that agent, unless its installer puts the new
+//!   version beside the old one (Claude Code's own). While one that replaces the agent goes on, what would start it waits
+//!   (`admits`, asked by every request to the engine).
+//! - An agent updated any other way (its own command in a terminal, npm, itself) is noticed within seconds, from the file
+//!   its launcher leads to (`watch`), and the window asks for its version and models again.
 //! - No sudo, no terminal, no input, a time limit, and the version is read again afterwards.
 
 use std::collections::{BTreeMap, HashMap};
@@ -24,22 +27,32 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::agent_install::{self as install, Brew, Command, Found, Install, Place, Row, TABLE};
+use crate::agent_install::{self as install, Brew, Command, Found, Install, Mark, Place, Row, TABLE};
 use crate::commands::AppState;
 use crate::failure::Failure;
 
 pub const EVENT: &str = "agent-updates://status";
+/// Names an agent whose program on this computer is another one than before.
+pub const CHANGED: &str = "agent-updates://changed";
 const VERSION: u64 = 1;
 const MOST_VERSION: usize = 48;
 /// The largest answer read from a registry; the ones used today are under 20 KB.
 const MOST_ANSWER: usize = 131_072;
 const VERSION_TIME: Duration = Duration::from_secs(10);
 const UPDATE_TIME: Duration = Duration::from_secs(10 * 60);
+/// A version that failed isn't tried again by itself for this long.
 const DAY: u64 = 24 * 60 * 60;
+/// How long an answer about the newest version is taken for true: new models come with it.
+const FRESH: u64 = 4 * 60 * 60;
 /// A press on Check now asks the registries again at most this often.
 const PRESS: u64 = 60;
 const FIRST: Duration = Duration::from_secs(120);
 const TICK: Duration = Duration::from_secs(5 * 60);
+/// How often the launchers are looked at (a few file lookups, nothing is started), and the login shell asked where they are.
+const WATCH: Duration = Duration::from_secs(2);
+const PLACE: Duration = Duration::from_secs(30 * 60);
+/// How long a start waits for an update of its agent before it's refused.
+const START_WAITS: Duration = Duration::from_secs(120);
 
 /// A version of plain digits and dots with an ordinary tail. Anything else a program or a registry says isn't one.
 pub(crate) fn plain_version(text: &str) -> Option<&str> {
@@ -92,7 +105,10 @@ fn source(row: &Row, install: &Install) -> String {
         Install::Homebrew {
             kind: Brew::Formula, name, ..
         } => format!("https://formulae.brew.sh/api/formula/{name}.json"),
-        _ => format!("https://registry.npmjs.org/-/package/{}/dist-tags", row.package.replace('/', "%2F")),
+        _ => format!(
+            "https://registry.npmjs.org/-/package/{}/dist-tags",
+            row.published(install).replace('/', "%2F")
+        ),
     }
 }
 
@@ -291,6 +307,10 @@ pub struct AgentUpdates {
     /// One update at a time.
     one: tokio::sync::Mutex<()>,
     changed: Box<dyn Fn(Status) + Send + Sync>,
+    /// Told the agent whose program changed.
+    moved: Box<dyn Fn(&'static str) + Send + Sync>,
+    /// Each agent's file as it was last told, and at the last look.
+    marks: Mutex<HashMap<&'static str, [Option<Mark>; 2]>>,
 }
 
 fn seconds() -> u64 {
@@ -298,7 +318,12 @@ fn seconds() -> u64 {
 }
 
 impl AgentUpdates {
-    pub(crate) fn new(file: PathBuf, computer: Computer, changed: Box<dyn Fn(Status) + Send + Sync>) -> Self {
+    pub(crate) fn new(
+        file: PathBuf,
+        computer: Computer,
+        changed: Box<dyn Fn(Status) + Send + Sync>,
+        moved: Box<dyn Fn(&'static str) + Send + Sync>,
+    ) -> Self {
         AgentUpdates {
             kept: Mutex::new(Kept::load(&file)),
             file,
@@ -308,6 +333,8 @@ impl AgentUpdates {
             checking: AtomicBool::new(false),
             one: tokio::sync::Mutex::new(()),
             changed,
+            moved,
+            marks: Mutex::default(),
         }
     }
 
@@ -375,7 +402,7 @@ impl AgentUpdates {
             .unwrap()
             .newest
             .get(agent)
-            .is_some_and(|newest| newest.source == source && newest.at <= now && now - newest.at < if pressed { PRESS } else { DAY });
+            .is_some_and(|newest| newest.source == source && newest.at <= now && now - newest.at < if pressed { PRESS } else { FRESH });
         if fresh {
             return;
         }
@@ -383,7 +410,7 @@ impl AgentUpdates {
         let said = fetch(source.clone())
             .await
             .and_then(|answer| newest_in(&answer, &here.found.install, tag));
-        // An answer that isn't a plain version leaves the last one, and is asked again tomorrow, not every few minutes.
+        // An answer that isn't a plain version leaves the last one, and is asked again in a few hours, not every few minutes.
         let _ = self.keep(|kept| {
             let before = kept
                 .newest
@@ -444,9 +471,11 @@ impl AgentUpdates {
             self.mark(row.agent, before);
             return Err(Failure::new("noUpdate", "There's no newer version to install."));
         }
-        // From here nothing new starts on it; then look whether anything already runs it.
-        let _hold = Hold::new(self.computer.hold, row.agent);
-        if self.runs(&here).await {
+        // From here nothing new starts on it; then look whether anything already runs it. Neither matters where the new
+        // version goes beside the old one.
+        let beside = row.beside(&here.found.install);
+        let _hold = (!beside).then(|| Hold::new(self.computer.hold, row.agent));
+        if !beside && self.runs(&here).await {
             self.mark(row.agent, before);
             return Err(Failure::new(
                 "agentBusy",
@@ -474,16 +503,58 @@ impl AgentUpdates {
             (_, Ended::Failed) => Last::Failed("failed"),
             (Some(_), Ended::Done) => Last::Failed("unchanged"),
         };
-        if let Some(after) = after {
-            let mut inner = self.inner.lock().unwrap();
-            inner.here.retain(|here| here.row.agent != row.agent);
-            inner.here.push(Arc::new(after));
-            inner
-                .here
-                .sort_by_key(|here| TABLE.iter().position(|row| row.agent == here.row.agent));
+        if after.is_some() {
+            self.put(row, after);
         }
         self.mark(row.agent, Some(last));
         Ok(())
+    }
+
+    /// Takes a new look at one agent in the place of the last one.
+    fn put(&self, row: &'static Row, look: Option<Here>) {
+        let mut inner = self.inner.lock().unwrap();
+        inner.here.retain(|here| here.row.agent != row.agent);
+        inner.here.extend(look.map(Arc::new));
+        inner
+            .here
+            .sort_by_key(|here| TABLE.iter().position(|row| row.agent == here.row.agent));
+    }
+
+    /// Looks whether any agent's program is another one than before, and tells it once the file has stopped changing
+    /// (two looks alike). Nothing is asked of anyone but the agent itself, for its version.
+    pub async fn watch(&self, place: &Place) {
+        let mut moved = Vec::new();
+        for row in TABLE {
+            let now = install::mark(row, place);
+            let mut marks = self.marks.lock().unwrap();
+            let Some([told, seen]) = marks.get_mut(row.agent) else {
+                marks.insert(row.agent, [now.clone(), now]);
+                continue;
+            };
+            if *seen != now {
+                *seen = now;
+            } else if *told != now {
+                *told = now;
+                moved.push(row);
+            }
+        }
+        for row in moved {
+            let look = look(row, place).await;
+            // An update of Vix Code's own says what came of it itself.
+            let own = matches!(self.inner.lock().unwrap().last.get(row.agent), Some(Last::Queued | Last::Updating));
+            if !own {
+                if self.inner.lock().unwrap().checked_at.is_some() {
+                    self.put(row, look);
+                }
+                let said = self.inner.lock().unwrap().last.get(row.agent).cloned();
+                if !matches!(said, Some(Last::Updated(_))) {
+                    self.mark(row.agent, None);
+                } else {
+                    self.publish();
+                }
+            }
+            (self.moved)(row.agent);
+        }
     }
 
     /// Whether anything on this computer runs it. When that can't be told, it counts as running.
@@ -527,7 +598,7 @@ impl AgentUpdates {
             return;
         }
         let looked = self.inner.lock().unwrap().checked_at;
-        if looked.is_none_or(|at| (self.computer.now)().saturating_sub(at) >= DAY) {
+        if looked.is_none_or(|at| (self.computer.now)().saturating_sub(at) >= FRESH) {
             self.check(false).await;
         }
         for agent in self.due() {
@@ -537,7 +608,7 @@ impl AgentUpdates {
             }
             let here = self.inner.lock().unwrap().here.iter().find(|here| here.row.agent == agent).cloned();
             let Some(here) = here else { continue };
-            if self.runs(&here).await {
+            if !here.row.beside(&here.found.install) && self.runs(&here).await {
                 if self.inner.lock().unwrap().last.get(agent) != Some(&Last::Waiting) {
                     self.mark(agent, Some(Last::Waiting));
                 }
@@ -732,10 +803,22 @@ pub(crate) fn starts(method: &str) -> bool {
     STARTS.contains(&method)
 }
 
-/// Refuses to start the agent that's being updated. `agent` is none when the engine picks it: then any update refuses.
-pub(crate) fn admits(agent: Option<&str>) -> Result<(), Failure> {
-    let held = *HELD.lock().unwrap();
-    admitted(held, agent)
+/// Holds the start of an agent that's being updated until that's done, and refuses it only when it takes too long.
+/// `agent` is none when the engine picks it: then any update holds it.
+pub(crate) async fn admits(agent: Option<&str>) -> Result<(), Failure> {
+    admits_within(agent, START_WAITS).await
+}
+
+async fn admits_within(agent: Option<&str>, limit: Duration) -> Result<(), Failure> {
+    let until = tokio::time::Instant::now() + limit;
+    loop {
+        let held = *HELD.lock().unwrap();
+        let answer = admitted(held, agent);
+        if answer.is_ok() || tokio::time::Instant::now() >= until {
+            return answer;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
 }
 
 fn admitted(held: Option<&str>, agent: Option<&str>) -> Result<(), Failure> {
@@ -759,7 +842,7 @@ async fn processes() -> Option<Vec<String>> {
 
 pub fn for_app(app: &AppHandle, file: PathBuf) -> Arc<AgentUpdates> {
     let projects = app.clone();
-    let emit = app.clone();
+    let (emit, tell) = (app.clone(), app.clone());
     let computer = Computer {
         place: Box::new(move || {
             let app = projects.clone();
@@ -789,6 +872,9 @@ pub fn for_app(app: &AppHandle, file: PathBuf) -> Arc<AgentUpdates> {
         Box::new(move |status| {
             let _ = emit.emit(EVENT, status);
         }),
+        Box::new(move |agent| {
+            let _ = tell.emit(CHANGED, agent);
+        }),
     ))
 }
 
@@ -797,6 +883,30 @@ pub fn start(updates: Arc<AgentUpdates>) {
     if cfg!(windows) {
         return;
     }
+    let watching = updates.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut place: Option<(Place, tokio::time::Instant)> = None;
+        loop {
+            tokio::time::sleep(WATCH).await;
+            if place.as_ref().is_none_or(|(_, at)| at.elapsed() >= PLACE) {
+                // A shell that didn't answer this time leaves the places it named before.
+                let known = match (watching.computer.place)().await {
+                    Some(known) => known,
+                    None => match place.take() {
+                        Some((known, _)) => known,
+                        None => {
+                            tokio::time::sleep(TICK).await;
+                            continue;
+                        }
+                    },
+                };
+                place = Some((known, tokio::time::Instant::now()));
+            }
+            if let Some((place, _)) = &place {
+                watching.watch(place).await;
+            }
+        }
+    });
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(FIRST).await;
         loop {
@@ -861,6 +971,7 @@ mod tests {
         asked: Arc<Mutex<Vec<String>>>,
         running: Arc<Mutex<Option<Vec<String>>>>,
         states: Arc<Mutex<Vec<&'static str>>>,
+        told: Arc<Mutex<Vec<&'static str>>>,
     }
 
     fn bench(fake: Fake, limit: Duration) -> Bench {
@@ -869,6 +980,8 @@ mod tests {
         let asked: Arc<Mutex<Vec<String>>> = Arc::default();
         let running = Arc::new(Mutex::new(Some(vec![])));
         let states: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let told: Arc<Mutex<Vec<&'static str>>> = Arc::default();
+        let tell = told.clone();
         let (place, processes, said, heard, seen) = (fake.place.clone(), running.clone(), answer.clone(), asked.clone(), states.clone());
         let computer = Computer {
             place: Box::new(move || {
@@ -897,6 +1010,7 @@ mod tests {
                     seen.push(agent.state);
                 }
             }),
+            Box::new(move |agent| tell.lock().unwrap().push(agent)),
         ));
         Bench {
             fake,
@@ -905,6 +1019,7 @@ mod tests {
             asked,
             running,
             states,
+            told,
         }
     }
 
@@ -968,7 +1083,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_newest_version_is_asked_for_once_a_day_by_package_alone() {
+    async fn the_newest_version_is_asked_for_every_few_hours_by_package_alone() {
         let bench = Bench::codex("1.2.0");
         bench.updates.check(false).await;
         bench.updates.check(false).await;
@@ -1075,6 +1190,97 @@ mod tests {
         *bench.running.lock().unwrap() = Some(vec!["/bin/zsh".into()]);
         bench.updates.pass().await;
         assert_eq!(bench.first().state, "updated");
+    }
+
+    #[tokio::test]
+    async fn an_installer_that_puts_the_new_version_beside_the_old_one_waits_for_nothing() {
+        let fake = Fake::new();
+        let root = fake.root.display().to_string();
+        let versions = "home/.local/share/claude/versions";
+        fake.script(&format!("{versions}/1.0.0"), "echo '1.0.0 (Claude Code)'");
+        fake.script(&format!("{versions}/1.2.0"), "echo '1.2.0 (Claude Code)'");
+        // The one in use is asked for its version and, by `update`, points the launcher at the new one.
+        fake.script(
+            &format!("{versions}/1.0.0"),
+            &format!("[ \"$1\" = update ] && ln -sf '{root}/{versions}/1.2.0' '{root}/home/.local/bin/claude'\necho '1.0.0 (Claude Code)'"),
+        );
+        fake.link("home/.local/bin/claude", &format!("{versions}/1.0.0"));
+        let bench = bench(fake, LIMIT);
+        *bench.running.lock().unwrap() = Some(vec![format!("{root}/{versions}/1.0.0 -p")]);
+        bench.seen().await;
+        bench.updates.pass().await;
+        let status = bench.first();
+        assert_eq!(
+            (status.agent.as_str(), status.state, status.installed.as_deref()),
+            ("claudeCode", "updated", Some("1.2.0"))
+        );
+        assert!(HOLDS.take().is_empty(), "and nothing that starts it is held");
+    }
+
+    #[tokio::test]
+    async fn an_agent_updated_any_other_way_is_noticed_once_its_file_is_still() {
+        let bench = Bench::codex("1.2.0");
+        let place = bench.fake.place.clone();
+        bench.updates.check(false).await;
+        bench.updates.watch(&place).await;
+        bench.updates.watch(&place).await;
+        assert!(bench.told.lock().unwrap().is_empty(), "nothing changed");
+        // The person runs npm themselves.
+        bench.fake.npm_codex("1.1.0");
+        std::fs::write(
+            bench.fake.root.join("usr/lib/node_modules/@openai/codex/bin/codex.js"),
+            "#!/bin/sh\necho codex-cli 1.1.0 # new\n",
+        )
+        .unwrap();
+        bench.updates.watch(&place).await;
+        assert!(bench.told.lock().unwrap().is_empty(), "it may still be written");
+        bench.updates.watch(&place).await;
+        bench.updates.watch(&place).await;
+        assert_eq!(*bench.told.lock().unwrap(), ["codex"], "told once");
+        assert_eq!(
+            (bench.first().installed.as_deref(), bench.first().state),
+            (Some("1.1.0"), "available")
+        );
+        assert_eq!(bench.ran(), "", "nothing was run but its version");
+        // One that is installed only now is told too.
+        bench.fake.script("usr/bin/gemini", "echo 0.75.0");
+        for _ in 0..2 {
+            bench.updates.watch(&place).await;
+        }
+        assert_eq!(*bench.told.lock().unwrap(), ["codex", "gemini"]);
+    }
+
+    #[tokio::test]
+    async fn opencodes_own_installer_is_compared_with_the_package_of_its_second_version() {
+        let fake = Fake::new();
+        fake.script("home/.opencode/bin/opencode", "echo opencode v2.6.7");
+        let bench = bench(fake, LIMIT);
+        *bench.answer.lock().unwrap() = Some(r#"{"latest":"2.7.0"}"#.into());
+        bench.updates.check(false).await;
+        assert_eq!(
+            *bench.asked.lock().unwrap(),
+            ["https://registry.npmjs.org/-/package/@opencode%2Fcli/dist-tags"]
+        );
+        assert_eq!(
+            (bench.first().installed.as_deref(), bench.first().state),
+            (Some("2.6.7"), "available")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_start_waits_for_its_agents_update_and_is_refused_only_when_it_takes_too_long() {
+        let hold = |agent| *HELD.lock().unwrap() = agent;
+        hold(Some("testOnly"));
+        assert!(admits(Some("claudeCode")).await.is_ok(), "another agent's");
+        let waiting = tokio::spawn(admits(Some("testOnly")));
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert!(!waiting.is_finished());
+        hold(None);
+        assert!(waiting.await.unwrap().is_ok());
+        hold(Some("testOnly"));
+        let refused = admits_within(Some("testOnly"), Duration::from_millis(100)).await;
+        hold(None);
+        assert_eq!(refused.unwrap_err().reason, "agentUpdating");
     }
 
     #[tokio::test]

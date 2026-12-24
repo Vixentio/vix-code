@@ -201,7 +201,7 @@ import { playCloudTerminal, previewCloudTerminal } from "./cloudTerminal.ts";
 import { previewComputers, seedComputers } from "./computers.ts";
 import { openComputers, previewGlance, previewRunHost, seedNotes, SHARE_SIDE } from "./glance.ts";
 import { previewMemoryFeature, previewRole, previewTeamMemory } from "./teamMemory.ts";
-import { previewTeamPeople, teamPeoplePreview } from "./teamPeople.ts";
+import { previewInvitations, previewTeamPeople, teamPeoplePreview } from "./teamPeople.ts";
 import { openSlackResult, previewSlack, slackRowProject } from "./slack.ts";
 import { applyCloudEnvPreview, cloudEnvPreviewRole, previewCloudEnv, triggersPreviewMode } from "./cloudEnv.ts";
 import { previewTeamNotes } from "./teamNotes.ts";
@@ -738,6 +738,9 @@ function createCloudMock(team: boolean, hosting = false) {
         }
         return { projects: [...teamProjectsList, ...(["localbots", "demo"].includes(new URLSearchParams(location.search).get("preview") ?? "") ? [NORTH_PROJECT] : [])]
           .map(p => matchLocalFolder && p.project === PROJ_WEB ? { ...p, localProjectIds: ["p-web"] } : p)
+          // &missing=1: one with no folder here, and one of the person's own whose repository moved.
+          .map(p => !new URLSearchParams(location.search).has("missing") || p.project === PROJ_WEB ? p : p.project === PROJ_API ? { ...p, localProjectIds: [] }
+            : { ...p, role: "owner", localProjectIds: [], moved: { id: PROJ_WEB, repository: "github.com/acme-inc/acme-docs" } })
           .map(p => {
             const envRole = cloudEnvPreviewRole();
             if (envRole) return { ...p, role: envRole };
@@ -1821,7 +1824,7 @@ export function installPreview(): string {
         }
         case "backend_call": {
           const body = (a.body ?? {}) as Record<string, unknown>;
-          return previewSlack(a.function, body) ?? previewCloudEnv(a.function, body) ?? previewTeamPeople(a.function, body) ?? previewLiveBackend(a.function, body) ?? localBotsSharing(body) ?? botsPreview(body) ?? cloudSharing(body);
+          return previewSlack(a.function, body) ?? previewCloudEnv(a.function, body) ?? previewInvitations(String(a.function), body) ?? previewTeamPeople(a.function, body) ?? previewLiveBackend(a.function, body) ?? localBotsSharing(body) ?? botsPreview(body) ?? cloudSharing(body);
         }
         case "plan_request": {
           if (scenario === "refused") throw { reason: "pro_required", message: "The planner needs Vixentio Pro, Max or a team seat." };
@@ -2125,6 +2128,10 @@ export function installPreview(): string {
           nativeConfirmation(now.hostSharing.limited && (a.limited !== true || people.some((user) => !had.includes(user))));
           return cloudSharing({ action: "hostSharingSet", share: a.share, limited: a.limited, people });
         }
+        case "team_project_repository":
+          return a.project === PROJ_WEB ? "acme/web" : null;
+        case "team_project_moved":
+          return null;
         case "team_changes_share":
           return previewTeamChangesShare();
         case "thread_publish_review":

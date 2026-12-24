@@ -594,6 +594,17 @@ pub(crate) fn changes_switch(answer: &serde_json::Value) -> Option<ChangesSwitch
     })
 }
 
+/// The team's owner gives a team project its repository's new address (`team_folders.rs`).
+pub(crate) fn moved_question(project: &str, repository: &str) -> Question {
+    Question {
+        title: format!("Use {} for {}?", display_name(repository, 200), display_name(project, 80)),
+        message: "Your team's requests for this project then run in folders cloned from this address, on your computer and on \
+                  teammates' that host. Teammates whose folder still has the old address need to update it or clone again."
+            .into(),
+        allow: "Use this address".into(),
+    }
+}
+
 /// Turning "Show agents' changes to reviewers" on for a team project: code leaves this computer (and the cloud's
 /// sandboxes) for the team's reviewers, so it asks each time it goes from off to on, and a yes is never remembered.
 /// Turning it off stays on the web (it deletes what reviewers can read).

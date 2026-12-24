@@ -137,3 +137,10 @@ test("a link that leaves New request asks it to keep its words, once", async () 
   store.keepNewRequest("");
   assert.equal(store.get().links.came, false);
 });
+
+test("an invitation link shows Settings › Teams and reads the invitations again; it joins nothing", async () => {
+  const { store, acted, open } = await harness();
+  await open({ kind: "invitations" });
+  assert.deepEqual(store.get().view, { kind: "settings", section: "account" });
+  assert.deepEqual(acted, []);
+});

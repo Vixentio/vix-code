@@ -14,6 +14,8 @@ export interface AttentionPorts {
   extra?(): View | null;
   /** The agents' reported limits in words (model/limits.ts). */
   limits?(): string[];
+  /** Whether a file edited here isn't saved (fileStore.ts). */
+  unsaved?(): boolean;
   /** Requests on other Macs over ssh (remote/live.ts): their signals, the keys a page shows, and back to a page. */
   remote?: { signals(): Signal[]; looking(view: View): string[]; saw(keys: ReadonlySet<string>): void; page(notice: string): View | null };
   /** Optional sound preferences and player (comfortStore). */
@@ -58,7 +60,7 @@ export function linkAttention(store: Pick<Store, "get" | "subscribe" | "show" | 
     const state = store.get();
     const summary = attentionOf(state, ports.remote?.signals());
     const offered = !!state.account?.signedIn && !state.localOnly && state.host.supported;
-    const report = trayReport(summary, offered ? state.host.enabled : null, ports.limits?.());
+    const report = trayReport(summary, offered ? state.host.enabled : null, ports.limits?.(), ports.unsaved?.());
     const extra = ports.extra?.();
     const currentLooking = extra ? looking({ ...state, view: extra }, true) : looking(state, ports.focused());
     for (const key of (extra || ports.focused() ? ports.remote?.looking(extra ?? state.view) : null) ?? []) currentLooking.add(key);

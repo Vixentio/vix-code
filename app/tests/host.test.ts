@@ -332,7 +332,7 @@ test("hosting that's on with no team says why: no folder here, no role, no proje
     hostingIdleReason({ ...base, teamProjects: [link(a, b, "web", "viewer", [c])] }),
     "You can host only for teams where you’re an editor or owner.",
   );
-  assert.equal(hostingIdleReason({ ...base, teamProjects: [] }), "No team project to host yet.");
+  assert.equal(hostingIdleReason({ ...base, teamProjects: [] }), "None of your teams has a project yet. One you join shows here.");
   assert.equal(
     hostingIdleReason({ ...base, teamError: "Vix Code can’t reach Vixentio." }),
     "Hosting couldn’t load your teams. Vix Code can’t reach Vixentio.",

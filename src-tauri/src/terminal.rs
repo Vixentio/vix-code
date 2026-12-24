@@ -1189,7 +1189,8 @@ impl Terminals {
         }
     }
 
-    /// Terminals open now (an update waits while any is).
+    /// Terminals open now.
+    #[cfg(test)]
     pub(crate) fn open_count(&self) -> usize {
         self.open.lock().unwrap().len()
     }

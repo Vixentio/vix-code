@@ -486,6 +486,8 @@ export interface Ports {
   memoryFeature?(): Promise<unknown>;
   /** A team project's "Show agents' changes to reviewers", turned on after the core's native question (ipc.ts). */
   teamChanges?: typeof import("./ipc.ts").teamChanges;
+  /** Where a team project's code is (ipc.ts). */
+  teamFolders?: typeof import("./ipc.ts").teamFolders;
   /** The person's teams live, "assigned to you" and the `chat` function's live cards (teamLiveStore.ts). */
   teamLive?: TeamLivePorts["teamLive"];
   assigned?: TeamLivePorts["assigned"];
@@ -564,6 +566,9 @@ const textOf = ({ title, body, draft }: Draft): Draft => ({ title, body, draft }
 /** Whether a lane's change is another one than before, its status unchanged. */
 const changeDiffers = (before: Thread["task"] | undefined, after: Thread["task"] | undefined) => !!before && !!after && before.status === after.status &&
   (before.files !== after.files || before.added !== after.added || before.removed !== after.removed);
+
+/** Coming back to the window asks for the team projects at most this often. */
+const TEAMS_FRESH = 60_000;
 
 export function createStore(ports: Ports) {
   let state: State = {
@@ -719,6 +724,8 @@ export function createStore(ports: Ports) {
   let agentsAskedAt: number | null = null;
   let agentsAsking = false;
   const modelsAsking = new Map<string, object>();
+  /** When the team projects were last asked for. */
+  let teamsAt = 0;
   const keepModels = (agentModels: Record<string, OfferedModels>) => {
     rememberModels(agentModels);
     set({ agentModels });
@@ -1857,6 +1864,7 @@ export function createStore(ports: Ports) {
     show: (view) => display(view),
     work: (item) => store.openWork(item),
     loadWork: () => store.loadWork(),
+    loadInvitations: () => teamPeople.loadInvitations(true),
     pickProject: (id) => store.pickProject(id),
     begin: (requestPrefill) => { set({ requestPrefill }); display({ kind: "new" }); },
     say: (words) => set({ banner: words }),
@@ -2114,7 +2122,7 @@ export function createStore(ports: Ports) {
       void scheduled.load();
       lessons.load();
       startWorkWatch();
-      if (account.signedIn) { void store.loadTeams(); void profile.load(); await hosting.refresh(); }
+      if (account.signedIn) { void store.loadTeams(); void teamPeople.loadInvitations(); void profile.load(); await hosting.refresh(); }
       await store.restore();
       set({ loaded: true });
       localBots.restoreStarted();
@@ -2356,6 +2364,7 @@ export function createStore(ports: Ports) {
       void profile.load();
       startWorkWatch();
       void store.loadTeams();
+      void teamPeople.loadInvitations();
       void hosting.refresh();
     },
 
@@ -2835,12 +2844,49 @@ export function createStore(ports: Ports) {
     /** Takes the group away; its projects stay. */
     ungroupProjects(id: string) { return store.editProjectGroups((groups) => groups.ungroup(id)); },
 
-    async loadTeams() {
+    /** The team projects and the invitations again, at most once a minute: the person may have joined a team on the web.
+     *  A read that fails keeps what is known, and one that says the same changes nothing. */
+    async refreshTeams() {
+      if (ports.now() - teamsAt >= TEAMS_FRESH) await Promise.all([store.loadTeams(true), teamPeople.loadInvitations()]);
+    },
+
+    /** The team project's code for this computer: New project's Clone with its repository picked. Else why not, in words. */
+    async cloneTeamProject(link: TeamProject): Promise<string | null> {
+      let repository: string | null = null;
+      try {
+        repository = await ports.teamFolders?.repository(link.share, link.project) ?? null;
+      } catch (error) {
+        // Without GitHub's CLI, or signed out of it, the sheet says so and has the way to set it up.
+        if (!["ghUnavailable", "ghSignedOut"].includes(failureOf(error).reason)) return failureOf(error).message;
+        newProject.open({ way: "clone", then: () => {} });
+        return null;
+      }
+      if (!repository) return `Your GitHub account can’t see its repository. Ask the owner of ${link.teamTitle} to add you to it on GitHub, then try again.`;
+      newProject.open({ way: "clone", then: () => {} });
+      newProject.edit({ source: repository, picked: repository });
+      return null;
+    },
+
+    /** The team's owner: the project's repository is this folder's now. Asked natively first. */
+    async teamProjectMoved(link: TeamProject, folder: string): Promise<string | null> {
+      try {
+        await ports.teamFolders?.moved(link.share, link.project, folder);
+        await store.loadTeams();
+        return null;
+      } catch (error) {
+        const { reason, message } = failureOf(error);
+        return reason === "declined" ? null : message;
+      }
+    },
+
+    async loadTeams(quiet = false) {
       const { account } = state;
       if (!account?.signedIn || !ports.sharing) return;
+      teamsAt = ports.now();
       try {
         const links = teamProjects(await ports.sharing("teamProjects", {}));
         if (state.account !== account) return;
+        if (quiet && !state.teamError && JSON.stringify(links) === JSON.stringify(state.teamProjects)) return;
         const shareRequests = { ...state.shareRequests };
         for (const { id } of state.projects) {
           if (!matchedTeam(id, links) || id in shareRequests) continue;
@@ -2856,7 +2902,7 @@ export function createStore(ports: Ports) {
         void teamPages.probe(links);
         void shares.load();
       } catch (error) {
-        if (state.account === account) set({ teamProjects: [], teamError: cloudWords(error) });
+        if (state.account === account && !quiet) set({ teamProjects: [], teamError: cloudWords(error) });
       }
     },
 
@@ -3296,6 +3342,8 @@ export function createStore(ports: Ports) {
     async agentUpdated(agent: string) {
       await store.refreshAgents(true);
       const lanes = Object.keys(state.agentModels).filter((key) => key.startsWith(`${agent} `)).map((key) => key.slice(agent.length + 1));
+      // One still being asked may be the old version's answer.
+      for (const thread of [undefined, ...lanes]) modelsAsking.delete(modelsKey(agent, thread));
       await Promise.all([store.askModels(agent), ...lanes.map((thread) => store.askModels(agent, thread))]);
     },
 

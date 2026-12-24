@@ -253,14 +253,17 @@ pub async fn backend_call(state: State<'_, AppState>, function: String, body: Va
     if is_team_projects {
         let links = crate::host::parse_team_projects(&answer);
         state.host.set_team_projects(links).await;
-        let local: Vec<(Uuid, Option<String>)> = state
-            .projects
-            .list()
-            .await
-            .into_iter()
+        let projects = state.projects.list().await;
+        let local: Vec<(Uuid, Option<String>)> = projects
+            .iter()
             .map(|project| (project.id, crate::host::local_repository_hash(&project.root)))
             .collect();
         crate::team::annotate(&mut answer, &local);
+        let addresses: Vec<(Uuid, String)> = projects
+            .iter()
+            .filter_map(|project| Some((project.id, crate::host::local_repository(&project.root)?)))
+            .collect();
+        crate::team_folders::offer(&mut answer, &addresses);
     }
     Ok(answer)
 }

@@ -83,6 +83,7 @@ import { RestartEngine } from "./RestartEngine.tsx";
 import { RaceCompare } from "./RaceCompare.tsx";
 import { Review } from "./Review.tsx";
 import { CloudReview } from "./CloudReview.tsx";
+import { InvitationNotice } from "./InvitationNotice.tsx";
 import { Settings } from "./Settings.tsx";
 import { shortcutText } from "./shortcuts.ts";
 import { ShortcutsSheet } from "./ShortcutsSheet.tsx";
@@ -497,6 +498,7 @@ export function Workbench() {
       {!own && <MachinesSheet />}
       {!own && <RemoteSheet />}
       {!own && <SavedCommands />}
+      {!own && <InvitationNotice />}
       {over("newBot") && <NewBotSheet />}
       {over("scheduled") && <ScheduledSheet />}
       {over("newProject") && <NewProjectSheet />}

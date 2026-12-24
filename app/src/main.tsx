@@ -10,7 +10,7 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, scheduled, profile, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
+import { agentUpdates as agentVersions, acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, scheduled, profile, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamFolders, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
 import { encodePicture } from "./ui/pictureEncode.ts";
 import { ErrorBoundary } from "./ui/ErrorBoundary.tsx";
 import { linkAttention } from "./attentionLink.ts";
@@ -18,9 +18,8 @@ import { comfortStore } from "./comfortStore.ts";
 import { agentName } from "./model/agents.ts";
 import { limitLines } from "./model/limits.ts";
 import { remoteAttention, remoteStore } from "./remote/live.ts";
-import { agentUpdates } from "./ui/AgentUpdates.tsx";
 import { limits } from "./ui/limitsRead.ts";
-import { scanText } from "./fileStore.ts";
+import { edits, scanText } from "./fileStore.ts";
 import { runStartup, type Startup } from "./startup.ts";
 import { createStore } from "./store.ts";
 import { App } from "./ui/App.tsx";
@@ -85,6 +84,7 @@ const store = createStore({
   assigned,
   memoryFeature: rollout.memory,
   teamChanges,
+  teamFolders,
   workWaiting,
   pictures: { read: attachments.preview, encode: encodePicture, upload: guidancePictures.upload },
   planRequest: plan.request,
@@ -193,21 +193,27 @@ void runStartup(async (wait) => {
     focused: () => document.hasFocus() && document.visibilityState === "visible" && !windows.holder(store.get().view),
     extra: () => windows.list().find((each) => each.win === frontPage())?.view ?? null,
     limits: () => limitLines(limits.get().reads, Date.now(), (agent) => agentName(agent, store.get().agents), comfortStore.get().settings.limitView),
+    unsaved: () => edits.size > 0,
     sounds: () => comfortStore.get().settings.sounds,
     playSound: (sound) => comfortStore.playSound(sound),
     remote: remoteAttention,
   });
   remoteStore.subscribe(attentionLink.update);
   limits.subscribe(attentionLink.update);
-  // An agent's new version may have new models: its version and its list are asked for again.
-  agentUpdates.onChanged((agent) => void store.agentUpdated(agent));
+  // An agent's new version may have new models: its version and its list are asked for again, whoever updated it.
+  await wait("core", () => agentVersions.onChanged((agent) => void store.agentUpdated(agent)));
   comfortStore.subscribe(attentionLink.update);
+  edits.changed = attentionLink.update;
   await wait("core", () => tray.onOpen(attentionLink.open));
   // A link that opened the app waits until its places are here.
   await wait("core", () => links.onOpened(() => void store.links.take()));
   void store.links.take();
   await wait("core", () => tray.onHosting((result) => void attentionLink.hosting(result)));
   for (const event of ["focus", "blur"]) window.addEventListener(event, attentionLink.update);
+  // A team joined on the web, or a project linked to one, shows once the person is back.
+  window.addEventListener("focus", () => void store.refreshTeams());
+  // And an invitation while they're here.
+  setInterval(() => { if (document.visibilityState === "visible") void store.refreshTeams(); }, 3 * 60_000);
   document.addEventListener("visibilitychange", attentionLink.update);
   lookedAt = attentionLink.update;
   attentionLink.update();

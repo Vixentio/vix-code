@@ -13,6 +13,7 @@ The scheme is `vixentio-code` (a second app built from source uses `vixentio-cod
 | `vixentio-code://open/goal/<id>` | a goal |
 | `vixentio-code://open/project/<id>` | New request in that project |
 | `vixentio-code://open/pull/<owner>/<repository>/<number>` | the pull request page of a request made here |
+| `vixentio-code://open/invitations` | Settings › Teams, with the team invitations of whoever is signed in; joining is still a press there |
 | `vixentio-code://open/new?text=<words>` | New request, with the words as a draft (`text` is optional) |
 
 Nothing else opens. An id is a lowercase UUID; words are percent-escaped UTF-8, at most 4,000 characters. Another

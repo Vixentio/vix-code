@@ -269,7 +269,7 @@ impl Session {
 
     pub(crate) async fn request(&self, method: &str, params: Value, deadline: Option<Duration>) -> Result<Value, Failure> {
         check_request(method, &params, self.lane_base)?;
-        // The agent whose command line is being updated starts nothing until that's done (agent_updates.rs).
+        // The agent whose command line is being updated starts nothing until that's done: this waits for it (agent_updates.rs).
         if crate::agent_updates::starts(method) {
             let agent = match (params["agent"].as_str(), params["thread"].as_str().and_then(|id| id.parse().ok())) {
                 (Some(agent), _) => Some(agent.to_owned()),
@@ -277,7 +277,7 @@ impl Session {
                 (None, Some(thread)) => self.agent_of(thread).await,
                 _ => None,
             };
-            crate::agent_updates::admits(agent.as_deref())?;
+            crate::agent_updates::admits(agent.as_deref()).await?;
         }
         self.connection.request(method, params, deadline).await.map_err(health::normalize)
     }

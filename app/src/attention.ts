@@ -189,10 +189,12 @@ export interface TrayReport {
   hosting: boolean | null;
   /** Each agent's own limits, a line a window, as the agents reported them. */
   limits: string[];
+  /** A file edited here isn't saved. */
+  unsaved: boolean;
 }
 
 /** What the tray shows: what needs you first, then what's running, at most eight. */
-export function trayReport(summary: Attention, hosting: boolean | null, limits: readonly string[] = []): TrayReport {
+export function trayReport(summary: Attention, hosting: boolean | null, limits: readonly string[] = [], unsaved = false): TrayReport {
   const listed = [...summary.signals.filter((s) => s.needsYou), ...summary.signals.filter((s) => s.running)];
   return {
     running: summary.running,
@@ -201,6 +203,7 @@ export function trayReport(summary: Attention, hosting: boolean | null, limits: 
     items: listed.slice(0, TRAY_ITEMS).map(({ kind, id, title, needsYou }) => ({ kind, id, title, needsYou })),
     hosting,
     limits: limits.slice(0, TRAY_ITEMS),
+    unsaved,
   };
 }
 

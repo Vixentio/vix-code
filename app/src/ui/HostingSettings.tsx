@@ -11,6 +11,7 @@ import type { Store } from "../store.ts";
 import { uiPreferences } from "./GettingStarted.tsx";
 import { KeepAwake } from "./KeepAwake.tsx";
 import { Chip, SETTING, Setting, SettingsGroup, SettingsPage, SettingSwitch } from "./SettingsRows.tsx";
+import { TeamFolders } from "./TeamFolders.tsx";
 import { useStore } from "./useStore.ts";
 
 type AccessResult = Awaited<ReturnType<Store["hosting"]["access"]>>;
@@ -94,6 +95,7 @@ export function HostingSettings() {
           </Setting>
         )}
       </SettingsGroup>
+      {account?.signedIn && <TeamFolders />}
       <YourComputers />
       {account?.signedIn &&
         host.supported &&

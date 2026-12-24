@@ -899,6 +899,14 @@ export const assigned = {
 /** Why a team request's queued agents or coordinator wait, in the server's words (src-tauri/src/work_waiting.rs). */
 export const workWaiting = (work: string) => call<unknown>("work_waiting", { work });
 
+/** A team project's folder on this computer (src-tauri/src/team_folders.rs). */
+export const teamFolders = {
+  /** The team project's repository as the person's own GitHub sign-in sees it (`acme/web`), or null. */
+  repository: (share: string, project: string) => call<string | null>("team_project_repository", { share, project }),
+  /** The team's owner: its repository is the one of this folder now. Asks natively first. */
+  moved: (share: string, project: string, folder: string) => call<void>("team_project_moved", { share, project, folder }),
+};
+
 /** A team project's "Show agents' changes to reviewers": turning it on asks natively in the core first (a declined dialog
  *  fails with `declined`), and only the team's owner may (`teamOwnerOnly`). `project` is the owner's project id. */
 export const teamChanges = {
@@ -1050,6 +1058,8 @@ export const agentUpdates = {
   update: (agent: string) => call<unknown>("agent_updates_update", { agent }),
   set: (automatic: boolean) => call<unknown>("agent_updates_set", { automatic }),
   onStatus: (handler: (status: unknown) => void) => listen<unknown>("agent-updates://status", (event) => handler(event.payload)),
+  /** An agent's program on this computer is another one than before, whoever updated it. */
+  onChanged: (handler: (agent: string) => void) => listen<string>("agent-updates://changed", (event) => handler(event.payload)),
 };
 
 /** Send feedback, content-free diagnostics export, and GitHub CLI recovery (src-tauri/src/diagnostics.rs). */

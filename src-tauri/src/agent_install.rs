@@ -29,6 +29,11 @@ pub(crate) struct Own {
     under: &'static str,
     launcher: &'static str,
     arguments: &'static [&'static str],
+    /// The package that says its newest version, where that isn't the one npm copies have.
+    package: Option<&'static str>,
+    /// It puts each version in a folder of its own and only then points the launcher there, so what already runs goes on
+    /// as it was. Claude Code's own background updates do the same.
+    pub beside: bool,
 }
 
 #[derive(Debug)]
@@ -79,6 +84,8 @@ pub(crate) const TABLE: &[Row] = &[
             under: ".local/share/claude/versions",
             launcher: ".local/bin/claude",
             arguments: &["update"],
+            package: None,
+            beside: true,
         }),
         managers: &[Npm],
         line: "claude update",
@@ -92,6 +99,8 @@ pub(crate) const TABLE: &[Row] = &[
             under: ".codex/packages/standalone/releases",
             launcher: ".local/bin/codex",
             arguments: &["update"],
+            package: None,
+            beside: false,
         }),
         managers: &[Npm, Pnpm, Bun],
         line: "codex update",
@@ -114,6 +123,9 @@ pub(crate) const TABLE: &[Row] = &[
             under: ".opencode/bin",
             launcher: ".opencode/bin/opencode",
             arguments: &["upgrade", "--method", "curl"],
+            // Version 2 is published under another name; `opencode-ai` stays at the last version 1.
+            package: Some("@opencode/cli"),
+            beside: false,
         }),
         managers: &[Npm, Pnpm, Bun],
         line: "opencode upgrade",
@@ -158,6 +170,21 @@ pub(crate) const TABLE: &[Row] = &[
         "npm install -g @tencent-ai/codebuddy-code@latest",
     ),
 ];
+
+impl Row {
+    /// The package that says the newest version of this copy.
+    pub fn published(&self, install: &Install) -> &'static str {
+        match (&self.own, install) {
+            (Some(own), Install::Own) => own.package.unwrap_or(self.package),
+            _ => self.package,
+        }
+    }
+
+    /// Whether this copy can be updated while something runs it.
+    pub fn beside(&self, install: &Install) -> bool {
+        *install == Install::Own && self.own.as_ref().is_some_and(|own| own.beside)
+    }
+}
 
 pub(crate) fn row(agent: &str) -> Option<&'static Row> {
     TABLE.iter().find(|row| row.agent == agent)
@@ -311,6 +338,33 @@ pub(crate) fn find(row: &Row, place: &Place) -> Option<Found> {
         Install::Unsafe
     };
     Some(Found { launcher, real, install })
+}
+
+/// The file an agent's launcher leads to now. Another version is another file, so nothing has to be started to notice one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Mark {
+    real: PathBuf,
+    size: u64,
+    changed: Option<std::time::SystemTime>,
+    #[cfg(unix)]
+    node: u64,
+}
+
+pub(crate) fn mark(row: &Row, place: &Place) -> Option<Mark> {
+    let launcher = place
+        .folders
+        .iter()
+        .map(|folder| folder.join(row.program))
+        .find(|program| executable(program))?;
+    let real = launcher.canonicalize().ok()?;
+    let file = std::fs::metadata(&real).ok()?;
+    Some(Mark {
+        size: file.len(),
+        changed: file.modified().ok(),
+        #[cfg(unix)]
+        node: std::os::unix::fs::MetadataExt::ino(&file),
+        real,
+    })
 }
 
 fn classify(row: &Row, launcher: &Path, real: &Path, place: &Place) -> Install {

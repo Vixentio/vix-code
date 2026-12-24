@@ -25,6 +25,7 @@ import { signedOutNote } from "./firstRun.ts";
 import { FolderTryStatus } from "./FolderTry.tsx";
 import { FollowItems } from "./Follow.tsx";
 import { GettingStarted } from "./GettingStarted.tsx";
+import { UpdateRow } from "./Updates.tsx";
 import { GoalsTree } from "./GoalsTree.tsx";
 import { HostStatus } from "./HostRequestCard.tsx";
 import { KeepAwakeStatus } from "./KeepAwake.tsx";
@@ -366,6 +367,7 @@ export function Sidebar({ hidden, onSearch, onShortcuts }: { hidden: boolean; on
       </div>
       <div className="shrink-0 px-2.5 pt-1 pb-2.5">
         <GettingStarted />
+        <UpdateRow />
         <div className="flex items-center gap-1">
           <button type="button" className="tree-row min-w-0 flex-1" title={`Settings ${shortcutText("settings")}`} onClick={() => store.show({ kind: "settings", section: "general" })}>
             <span aria-hidden className="flex w-4 shrink-0 justify-center text-fg-secondary"><SlidersHorizontal size={15} /></span>Settings

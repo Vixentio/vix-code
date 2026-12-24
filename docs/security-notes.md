@@ -1798,15 +1798,18 @@ and the same users as the website, so a Vixentio account is a Vix Code account a
   `updater_check` (check now) and `updater_restart` (restart to update). None takes an argument, so the page can't
   name a feed, a version or a file; no `updater:` permission is granted, so the plugin's own commands are out of
   reach. `src-tauri/tests/capabilities.rs` pins both.
-- **When it installs.** Only at an idle moment, decided in Rust from what Rust keeps: no agent on this computer
-  (working or waiting on a permission question), Quit's question not on screen, hosting not answering or running a
-  request, no terminal open, no quit under way, and the window not the key window (unless the person chose Restart to
-  update). The install goes through Quit's own path (the drain, terminals closed) and happens at exit; a person's own
-  quit installs a waiting update too (not on Windows, where the installer would reopen the app).
+- **When it installs.** When the person chooses Restart to update (the sidebar, Settings or the tray), or at the next quit
+  they make (not on Windows, where the installer would reopen the app). Never by itself: a restart takes what is on
+  screen with it. A chosen restart waits in Rust until no agent works here or on a machine reached from here, no edited
+  file is unsaved (the window reports that as a yes or no, never which), Quit's question isn't on screen and hosting isn't
+  answering or running a request. The install goes through Quit's own path (the drain, terminals closed).
+- **When it asks.** Within a minute of launch, then about every four hours by the clock, so a Mac that slept asks when it
+  wakes. A failed check is tried again after five minutes, then twice as long each time, up to an hour. While an update
+  waits, a newer one replaces it once it's verified; one that isn't leaves the good one.
 - **Never a password prompt nobody asked for.** On macOS the updater swaps the app in place and, when that is
   refused, falls back to a script that asks for an administrator's password. Rust checks once whether the app and the
-  folder it sits in are the person's to write; where they aren't, nothing installs by itself, at an idle moment or at
-  a quit, and the update waits as "Restart to update": only that choice installs there.
+  folder it sits in are the person's to write; where they aren't, nothing installs at a quit, and only Restart to update
+  installs there.
 - **Bounded.** The updater keeps a download in memory. One that announces or reaches more than 400 MB (the packed app
   is about 60 MB) is dropped while it arrives and never offered.
 - **The key pair and the feed** (`docs/releasing.md`). The public key is committed (`src-tauri/updater.key.pub`, key
@@ -1817,6 +1820,18 @@ and the same users as the website, so a Vixentio account is a Vix Code account a
   the public key into the release build, refuses a build without a key that parses, checks the built binary carries
   both, signs the stapled app's archive with `--app-version`, and checks the `.sig` names the committed key and the
   version before writing `latest.json`. A release's version must be greater than the live feed's.
+
+## A team project's folder
+
+`src-tauri/src/team_folders.rs`. The server keeps a fingerprint (SHA-256) of a team project's repository address, never the
+address, so two things are worked out on this computer:
+
+- **Clone….** The fingerprint is compared with those of the repositories the person's own `gh` lists. The match is put in New
+  project's Clone, which the person still presses. Nothing about their repositories is sent.
+- **Use this address.** A repository renamed or given to another account has another fingerprint, and then no folder
+  matches. The team's owner is offered the one folder here that has the project's name. A native question names the
+  address each time, and only then the new fingerprint is sent (`teamLinkProject`, one of the confirmed actions the page
+  can't call); the server checks the owner again.
 
 ## Agent updates
 
@@ -1846,11 +1861,11 @@ again by itself for a day. One update at a time, at most ten minutes, then it's 
 agent's version is read again afterwards, and that, not the installer's word, says whether it worked.
 
 **What is contacted.** `https://registry.npmjs.org/-/package/<package>/dist-tags`, or for a Homebrew copy
-`https://formulae.brew.sh/api/cask/<name>.json` or `/api/formula/<name>.json`: one GET per agent found here, about once a
-day, plus Check now (at most once a minute). It carries the app's name and version and nothing about the person, but the
+`https://formulae.brew.sh/api/cask/<name>.json` or `/api/formula/<name>.json`: one GET per agent found here, about every
+four hours, plus Check now (at most once a minute). It carries the app's name and version and nothing about the person, but the
 address does say which agent is asked about, and the registry sees the computer's IP address as for any request. No
 redirect is followed and at most 128 KB is read. With the switch off nothing is asked in the background; opening
-Settings › Agents still asks when the last answer is a day old. The update itself contacts whatever that installer
+Settings › Agents still asks when the last answer is four hours old. The update itself contacts whatever that installer
 contacts, with the person's own proxy and npm settings.
 
 **Who could make it run something else, and what stops them:**
@@ -1873,7 +1888,12 @@ contacts, with the person's own proxy and npm settings.
   terminal (a session of its own) and none of the shell's variables but proxies, certificates, language and temporary
   folder, so no `SUDO_ASKPASS` and no keys.
 - **A running agent.** `ps` is asked what runs here; when anything runs that agent, or `ps` can't say, the update waits.
-  While one goes on, a request that would start that agent is refused with "Try again in a moment".
+  While one goes on, a request that would start that agent waits for it, two minutes at most, and is then refused with
+  "Try again in a moment". Claude Code's own installer is the exception: it puts each version in a folder of its own and
+  only then points the launcher there, as Claude Code's background updates do, so what runs goes on as it was.
+- **Noticing an update.** Every two seconds Rust looks where each agent's launcher leads (a path, a size, a date), starts
+  nothing and asks nobody. When that changed and is still, the agent is asked for its version (under the same refusals as
+  above), and the window for its models. Whether the switch is on doesn't matter.
 
 **What stays open.** The package itself is trusted, as it was when the person installed it: npm runs its install scripts,
 and a compromised release would arrive here as it would by hand, only sooner. Vix Code has no list of good versions. A bot

@@ -66,5 +66,7 @@ jobs:
         working-directory: src-tauri
       - run: cargo clippy --all-targets -- -D warnings
         working-directory: src-tauri
-      - run: cargo test
+      # Tests write small scripts and run them. On Linux a file still open for writing can't be run, and a program another
+      # test starts at that moment has it open too ("text file busy"), so there they go one at a time.
+      - run: cargo test ${{ runner.os == 'Linux' && '-- --test-threads=1' || '' }}
         working-directory: src-tauri

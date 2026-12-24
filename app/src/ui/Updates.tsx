@@ -1,14 +1,16 @@
-// Settings › General › Updates: the app's mark, its name and installed version, and what the
-// core says about updates. The core checks by itself and installs only at an idle moment; here the person can check
-// now, or restart to update when one is ready.
+// Settings › General › Updates: the app's mark, its name and installed version, and what the core says about updates; and
+// the row at the sidebar's foot when one is ready. The core checks by itself and never restarts by itself: the person
+// restarts here, or quits.
 
 import { Button } from "@vixentio/ui";
+import { RotateCw } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import mark from "../assets/brand/vix-code-mark.svg";
 import { isFailure, updates } from "../ipc.ts";
 import { updateStatus, updateWords, type UpdateStatus } from "../model/updates.ts";
 import { META, SETTING, SettingsGroup } from "./SettingsRows.tsx";
+import { useStore } from "./useStore.ts";
 
 /** What the core says about updates, kept current: null until it first answers. */
 export function useUpdateStatus(): UpdateStatus | null {
@@ -31,6 +33,22 @@ function useUpdates() {
     };
   }, []);
   return [status, setStatus] as const;
+}
+
+/** A verified update waits: said above Settings in the sidebar, where a click restarts into it. Nothing otherwise. */
+export function UpdateRow() {
+  const status = useUpdateStatus();
+  const [, store] = useStore();
+  if (status?.phase !== "ready") return null;
+  const { line, canRestart } = updateWords(status);
+  const icon = <span aria-hidden className="flex w-4 shrink-0 justify-center"><RotateCw size={15} /></span>;
+  if (!canRestart) return <p role="status" title={line} className="tree-row text-fg-secondary">{icon}<span className="truncate">Restarts when work here ends</span></p>;
+  return (
+    <button type="button" title={line} className="tree-row w-full font-medium"
+      onClick={() => void updates.restart().catch(() => store.show({ kind: "settings", section: "general" }))}>
+      {icon}Restart to update
+    </button>
+  );
 }
 
 /** The Updates group, once the core has said where updates stand (a group of its own, never an empty one). */

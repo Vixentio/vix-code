@@ -94,6 +94,9 @@ pub struct Report {
     /// Each agent's own limits in words, a line a window (model/limits.ts).
     #[serde(default)]
     pub limits: Vec<String>,
+    /// A file edited in the window isn't saved. Only a restart to update waits for it (updater.rs).
+    #[serde(default)]
+    pub unsaved: bool,
     #[serde(default)]
     pub notices: Vec<Notice>,
 }
@@ -137,6 +140,7 @@ pub struct Summary {
     pub items: Vec<(ItemKind, Uuid, String, bool)>,
     pub hosting: Option<bool>,
     pub limits: Vec<String>,
+    pub unsaved: bool,
     /// A verified update waits (updater.rs), never from the report.
     pub update_ready: bool,
 }
@@ -170,6 +174,7 @@ pub fn summary(report: &Report) -> Result<Summary, Failure> {
             .map(|text| line(text, SHOWN_LIMIT))
             .filter(|line| line.as_ref().map_or(true, |line| !line.is_empty()))
             .collect::<Result<_, _>>()?,
+        unsaved: report.unsaved,
         update_ready: false,
     })
 }
@@ -328,6 +333,10 @@ pub struct Attention {
 
 impl Attention {
     /// Agents on this computer, working or waiting on a permission question, as the window last reported them.
+    pub(crate) fn unsaved(&self) -> bool {
+        self.summary.lock().unwrap().unsaved
+    }
+
     pub(crate) fn local_agents(&self) -> u32 {
         self.summary.lock().unwrap().local_agents
     }
@@ -482,7 +491,7 @@ fn hosting_on(app: &AppHandle) -> bool {
 }
 
 /// Agents that work on other machines now.
-fn agents_there(app: &AppHandle) -> u32 {
+pub(crate) fn agents_there(app: &AppHandle) -> u32 {
     app.try_state::<std::sync::Arc<crate::remote::Remotes>>()
         .map_or(0, |remotes| remotes.working() as u32)
 }
@@ -683,6 +692,7 @@ mod tests {
             ],
             hosting: Some(true),
             limits: vec!["Claude Code · 5-hour · 41 % used".into()],
+            unsaved: false,
             update_ready: true,
         };
         let labels: Vec<String> = entries(&summary)

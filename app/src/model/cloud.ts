@@ -76,6 +76,8 @@ export function regionLabel(region: string | null | undefined): string {
 export interface TeamProject {
   /** Registered folders matched by Rust against a unique repository fingerprint. */
   localProjectIds?: string[];
+  /** The person owns the team and has a folder of this name at another address (`team_folders.rs`). */
+  moved?: { id: string; repository: string };
   share: string;
   project: string;
   name: string;
@@ -215,7 +217,8 @@ export function teamProjects(value: unknown): TeamProject[] {
   if (!Array.isArray(projects)) throw { reason: "invalid_answer" };
   return projects.slice(0, 500).flatMap((item) => {
     if (!item || typeof item !== "object") return [];
-    const { share, project, name, teamTitle, role, localProjectIds } = row(item);
+    const { share, project, name, teamTitle, role, localProjectIds, moved } = row(item);
+    const { id: folder, repository } = optionalRow(moved);
     if (
       typeof share !== "string" || !uuid.test(share) ||
       typeof project !== "string" || !uuid.test(project) ||
@@ -231,6 +234,7 @@ export function teamProjects(value: unknown): TeamProject[] {
       ...(Array.isArray(localProjectIds) ? {
         localProjectIds: localProjectIds.filter((id): id is string => typeof id === "string" && !!id && id.length <= 64),
       } : {}),
+      ...(typeof folder === "string" && uuid.test(folder) && typeof repository === "string" ? { moved: { id: folder, repository: repository.slice(0, 200) } } : {}),
       role,
     }];
   });

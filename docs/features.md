@@ -190,7 +190,12 @@ something hasn't been tried against the real service yet, this page says so.
 - **Goals a team shares.** Share a goal with its tasks and chosen notes, once your team's server has the feature.
 - **Hosting.** Teammates send requests to your Mac under per-team access ("Who may ask") and local rules, with native
   confirmation on every widening. You review hosted results in the app: Accept, Ask for changes, Share for review,
-  Continue with guidance or Discard.
+  Continue with guidance or Discard. An agent works on a project's files, so your Mac needs a clone of the team's
+  repository: Settings › Hosting lists the team projects that have none here, with **Clone…** (your own GitHub sign-in,
+  which has to be able to see the repository). When a repository moved on GitHub, the team's owner gives the team its new
+  address there.
+- **Team invitations.** One addressed to your account shows at the window's top right with Join, and in Settings › Teams.
+  Once you've joined, the card offers to clone the team's project.
 - **Cloud lanes.** Start one in the cloud, or **Move to cloud** a running local lane. Invite and manage team members in
   Settings › Teams.
 - **Cloud work, continued here.** When a team request has a pull request, **Continue on this Mac** opens New request on
@@ -224,8 +229,9 @@ something hasn't been tried against the real service yet, this page says so.
   `Vixentio/vix-code` with the app, engine and macOS versions filled in.
 - **Export diagnostics.** Read, then save, a plain-text report with versions, OS, agent names and versions, engine state
   and recent error codes. It never holds project names, paths, prompts, messages, code, emails, tokens or addresses.
-- **Updates.** The app checks for a new version, verifies its signature and installs it at an idle moment, or when you
-  choose Restart to update ([updates](security-notes.md#updates)).
+- **Updates.** The app checks for a new version soon after it opens and every few hours, and verifies its signature.
+  **Restart to update** then stands above Settings in the sidebar; it's also installed when you quit. Vix Code never
+  restarts by itself ([updates](security-notes.md#updates)).
 - **Export your data.** Settings › General writes your requests with their whole conversations, your notes, goals, bots,
   saved commands and presets as Markdown and JSON in a new folder you choose.
 
@@ -277,7 +283,8 @@ Aider, Crush and OpenClaw open in a terminal tab. DeepSeek is a family of models
 
 Settings › Agents shows each one's level, how to install it and how to sign in. Vix Code never installs an agent or signs
 you in to one. Once you say yes to Keep agents up to date, it runs the agent's own documented update command when a newer
-version is out ([agent updates](security-notes.md#agent-updates)).
+version is out ([agent updates](security-notes.md#agent-updates)). However an agent was updated, by Vix Code, by itself or
+in a terminal, its new version and models show within a few seconds.
 
 ## Platform support
 

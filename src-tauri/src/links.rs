@@ -1,7 +1,7 @@
 //! Links that open a place in Vix Code (docs/links.md): `vixentio-code://open/…`.
 //!
 //! Any web page, message or program can hand the app one, so a link only ever navigates. This file turns it into one
-//! of five typed places or refuses it whole; the webview gets the place, never the link. Nothing here reaches the
+//! of six typed places or refuses it whole; the webview gets the place, never the link. Nothing here reaches the
 //! engine, the account, the projects or the network, and the page still checks that the place is on this computer.
 
 use std::sync::Mutex;
@@ -20,11 +20,23 @@ const MAX_TEXT: usize = 4_000;
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Link {
-    Request { id: Uuid },
-    Goal { id: Uuid },
-    Project { id: Uuid },
-    Pull { url: String },
-    New { text: String },
+    Request {
+        id: Uuid,
+    },
+    Goal {
+        id: Uuid,
+    },
+    Project {
+        id: Uuid,
+    },
+    Pull {
+        url: String,
+    },
+    /// The team invitations addressed to whoever is signed in. The link says nothing about them.
+    Invitations,
+    New {
+        text: String,
+    },
 }
 
 /// The place a link names, or None: exact scheme, host and path, with no credentials, port, fragment or anything the
@@ -34,6 +46,9 @@ pub fn parse(scheme: &str, link: &str) -> Option<Link> {
         return None;
     }
     let place = link.strip_prefix(scheme)?.strip_prefix("://open/")?;
+    if place == "invitations" {
+        return Some(Link::Invitations);
+    }
     if place == "new" {
         return Some(Link::New { text: String::new() });
     }

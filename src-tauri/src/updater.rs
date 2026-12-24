@@ -1,22 +1,23 @@
-//! Updates (design § 12): Tauri's updater, checked quietly, installed only at an idle moment, as Vixentio's Mac bridge
-//! does.
+//! Updates (design § 12): Tauri's updater, checked quietly, installed when the person quits or restarts.
 //!
 //! - **Inert unless built for it.** The feed address and the updater's public key are baked in at build time
 //!   (`VIXCODE_UPDATE_FEED`, `VIXCODE_UPDATE_PUBKEY`). A debug build, a build without both, a feed that isn't https or
 //!   a key that doesn't parse has no updater: the plugin isn't even registered, nothing is fetched and every command
 //!   only answers "not set up in this build". Nothing at run time (the webview, a file, the environment) can name a
 //!   feed, a key, a version or a file.
-//! - **Quiet.** A while after launch and then every few hours (with jitter), one request at a time. A failed check
-//!   says so in Settings and nowhere else. The plugin downloads the update and verifies its signature against the
+//! - **Quiet.** Soon after launch and then every few hours by the clock (with jitter; a Mac that slept through one asks
+//!   when it wakes), one request at a time. A failed check says so in Settings and nowhere else, and is tried again
+//!   within minutes. While one update waits, a newer one takes its place. The plugin downloads the update and verifies its signature against the
 //!   baked key (and that the signature was made for the version the feed announced); one that fails is dropped and
 //!   never offered.
-//! - **Idle only.** The decision is `decide`, pure. While the person uses the window (it's the key window), or anything
-//!   is going on here, a ready update is offered as "Restart to update" in Settings and the tray, and otherwise it's
-//!   installed at the next quit the person makes. Installing always goes through Quit's own path (`tray::request_quit`:
-//!   the question while agents run, the hosting drain, terminals closed) and happens at `RunEvent::Exit`.
+//! - **Never by itself.** A restart nobody asked for would take what is on screen with it (a file being edited, pages
+//!   that are open), so a ready update is only offered: "Restart to update" in the sidebar, Settings and the tray, and
+//!   otherwise it's installed at the next quit the person makes. The decision is `decide`, pure. Installing always goes
+//!   through Quit's own path (`tray::request_quit`: the question while agents run, the hosting drain, terminals closed)
+//!   and happens at `RunEvent::Exit`.
 //! - **Never a password prompt nobody asked for.** Where replacing the app would ask for an administrator's password
-//!   (macOS, when the app or its folder isn't the person's to write), nothing installs by itself, at an idle moment or
-//!   at a quit: only "Restart to update", the person's own choice, installs there.
+//!   (macOS, when the app or its folder isn't the person's to write), nothing installs at a plain quit: only "Restart to
+//!   update", the person's own choice, installs there.
 //! - **Bounded.** A download larger than `MAX_DOWNLOAD` is dropped while it arrives and never offered.
 
 use std::future::Future;
@@ -24,7 +25,7 @@ use std::path::Path;
 use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use serde::Serialize;
@@ -35,14 +36,19 @@ use url::Url;
 use crate::commands::AppState;
 use crate::failure::Failure;
 
-/// The first check, a while after launch: launching is busy enough.
-pub const FIRST_CHECK: Duration = Duration::from_secs(10 * 60);
+/// The first check, soon after launch, up to `FIRST_JITTER` later.
+pub const FIRST_CHECK: Duration = Duration::from_secs(20);
+pub const FIRST_JITTER: Duration = Duration::from_secs(40);
 /// Then every few hours.
 pub const EVERY: Duration = Duration::from_secs(4 * 60 * 60);
 /// Added to every wait, so copies launched together don't ask the feed together.
 pub const JITTER: Duration = Duration::from_secs(20 * 60);
-/// How often a ready update looks for an idle moment.
-pub const IDLE_POLL: Duration = Duration::from_secs(30);
+/// After a check that failed: the network may only have been away. Twice as long after each one more, up to an hour (a
+/// release that doesn't verify is downloaded each time).
+pub const AGAIN: Duration = Duration::from_secs(5 * 60);
+pub const AGAIN_AT_MOST: Duration = Duration::from_secs(60 * 60);
+/// How often the clock is looked at, and a chosen restart looks for a quiet moment.
+pub const POLL: Duration = Duration::from_secs(10);
 /// The feed's answer, then the download (the bundle is tens of megabytes).
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(20 * 60);
@@ -114,28 +120,24 @@ pub fn delay(base: Duration, jitter: Duration, sample: u64) -> Duration {
 
 // MARK: The decision
 
-/// What Rust knows about this moment. Every field comes from state Rust keeps (the tray's attention summary, the host
-/// state, the terminals, the quit), except `window_key`, which is the window's own.
+/// What Rust knows about this moment, from state Rust keeps (the tray's attention summary, the host state, the quit).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Moment {
     /// A verified update is waiting.
     pub ready: bool,
-    /// Agents on this computer: working, or waiting on the person's answer to a permission question (the count Quit
-    /// asks about). Questions, plans and reviews of requests that aren't running here don't count.
-    pub agents_here: bool,
+    /// Agents here or on machines reached from here: working, or waiting on the person's answer to a permission question
+    /// (the counts Quit asks about). Questions, plans and reviews of requests that aren't running don't count.
+    pub agents_working: bool,
+    /// A file edited in the window isn't saved.
+    pub unsaved: bool,
     /// Quit's own question is on screen.
     pub asking: bool,
     /// Hosting is answering a request or running one (or holds work to hand back).
     pub hosting_busy: bool,
-    pub terminals_open: bool,
     /// A quit or its drain is under way.
     pub quitting: bool,
-    /// The person is using the window: it's the key window.
-    pub window_key: bool,
     /// The person chose Restart to update.
     pub chose_restart: bool,
-    /// Replacing the app here asks for no password (`replaces_quietly`).
-    pub quiet: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,42 +148,35 @@ pub enum Act {
     Offer,
     /// The person chose to restart, but something here is going on: restart once it's quiet.
     Wait,
-    /// Install and relaunch now, through Quit's path.
+    /// The person chose it and nothing is in the way: install and relaunch now, through Quit's path.
     Install,
 }
 
 impl Moment {
-    /// Anything a restart would stop or interrupt.
+    /// Work a restart would stop or lose. An open terminal isn't: its page and text come back, and waiting for it to be closed
+    /// would mean never.
     pub fn busy(&self) -> bool {
-        self.agents_here || self.asking || self.hosting_busy || self.terminals_open
+        self.agents_working || self.unsaved || self.asking || self.hosting_busy
     }
 }
 
 /// The decision table:
 ///
-/// | ready | quitting | busy | chose restart | window key | quiet | act     |
-/// |-------|----------|------|---------------|------------|-------|---------|
-/// | no    | any      | any  | any           | any        | any   | Nothing |
-/// | yes   | yes      | any  | any           | any        | any   | Nothing |
-/// | yes   | no       | yes  | no            | any        | any   | Offer   |
-/// | yes   | no       | yes  | yes           | any        | any   | Wait    |
-/// | yes   | no       | no   | yes           | any        | any   | Install |
-/// | yes   | no       | no   | no            | no         | yes   | Install |
-/// | yes   | no       | no   | no            | no         | no    | Offer   |
-/// | yes   | no       | no   | no            | yes        | any   | Offer   |
+/// | ready | quitting | busy | chose restart | act     |
+/// |-------|----------|------|---------------|---------|
+/// | no    | any      | any  | any           | Nothing |
+/// | yes   | yes      | any  | any           | Nothing |
+/// | yes   | no       | any  | no            | Offer   |
+/// | yes   | no       | yes  | yes           | Wait    |
+/// | yes   | no       | no   | yes           | Install |
 ///
-/// Busy is any of: agents here, Quit's question on screen, hosting busy, a terminal open. Not quiet means installing
-/// would ask for an administrator's password: only the person's own choice installs then.
+/// Busy is any of: agents working, an edited file that isn't saved, Quit's question on screen, hosting busy.
 pub fn decide(moment: Moment) -> Act {
-    if !moment.ready || moment.quitting {
-        return Act::Nothing;
-    }
-    match (moment.busy(), moment.chose_restart, moment.window_key) {
+    match (moment.ready && !moment.quitting, moment.chose_restart, moment.busy()) {
+        (false, _, _) => Act::Nothing,
         (true, false, _) => Act::Offer,
-        (true, true, _) => Act::Wait,
-        (false, true, _) => Act::Install,
-        (false, false, false) if moment.quiet => Act::Install,
-        (false, false, _) => Act::Offer,
+        (true, true, true) => Act::Wait,
+        (true, true, false) => Act::Install,
     }
 }
 
@@ -254,8 +249,9 @@ pub struct Found<P> {
 /// The network side, behind a trait so every path is tested with a fake.
 pub trait Source: Send + Sync + 'static {
     type Package: Send + Sync + 'static;
-    /// Asks the feed and, when it names a newer version, downloads it and verifies its signature.
-    fn fetch(&self) -> Fetching<'_, Result<Option<Found<Self::Package>>, Problem>>;
+    /// Asks the feed and, when it names a newer version than this one, and another than `have` (the one already waiting),
+    /// downloads it and verifies its signature.
+    fn fetch(&self, have: Option<String>) -> Fetching<'_, Result<Option<Found<Self::Package>>, Problem>>;
     /// Replaces the installed app (verifying again first). On Windows the plugin hands over to the installer and the
     /// process ends here.
     fn install(&self, package: &Self::Package) -> Result<(), Problem>;
@@ -364,8 +360,8 @@ impl<S: Source> Updates<S> {
         self.inner.lock().unwrap().chose_restart
     }
 
-    /// Asks the feed once. A check already under way, an update already waiting or a build without a feed answers the
-    /// current status without asking again.
+    /// Asks the feed once. A check already under way or a build without a feed answers the current status without asking.
+    /// An update already waiting stays, unless the feed has another by now.
     pub async fn check(&self) -> Status {
         let Some(source) = &self.source else {
             return self.status();
@@ -373,38 +369,41 @@ impl<S: Source> Updates<S> {
         let Ok(_one) = self.one.try_lock() else {
             return self.status();
         };
-        {
+        let have = {
             let mut inner = self.inner.lock().unwrap();
-            if inner.ready.is_some() {
-                drop(inner);
-                return self.status();
+            let have = inner.ready.as_ref().map(|ready| ready.version.clone());
+            if have.is_none() {
+                inner.phase = Phase::Checking;
             }
-            inner.phase = Phase::Checking;
-        }
-        let result = source.fetch().await;
+            have
+        };
+        let result = source.fetch(have).await;
         {
             let mut inner = self.inner.lock().unwrap();
-            inner.phase = match result {
-                Ok(None) => Phase::UpToDate,
-                Ok(Some(found)) => match shown_version(&found.version) {
-                    Some(version) => {
-                        inner.ready = Some(Ready {
-                            version,
-                            package: Arc::new(found.package),
-                        });
-                        Phase::Ready
-                    }
-                    // A version that can't be shown plainly isn't offered.
-                    None => Phase::Failed,
-                },
+            let found = match result {
+                // A version that can't be shown plainly isn't offered.
+                Ok(Some(found)) => shown_version(&found.version).map(|version| Ready {
+                    version,
+                    package: Arc::new(found.package),
+                }),
+                _ if inner.ready.is_some() => None,
+                Ok(None) => {
+                    inner.phase = Phase::UpToDate;
+                    drop(inner);
+                    return self.status();
+                }
                 // An update that failed verification was never kept: it's dropped here with the error.
-                Err(_) => Phase::Failed,
+                Err(_) => None,
             };
+            if found.is_some() {
+                inner.ready = found;
+            }
+            inner.phase = if inner.ready.is_some() { Phase::Ready } else { Phase::Failed };
         }
         self.status()
     }
 
-    /// The person chose Restart to update (Settings or the tray).
+    /// The person chose Restart to update (the sidebar, Settings or the tray).
     pub fn choose_restart(&self) -> Result<(), Failure> {
         let mut inner = self.inner.lock().unwrap();
         if inner.ready.is_none() {
@@ -475,7 +474,7 @@ fn problem(error: tauri_plugin_updater::Error) -> Problem {
 impl Source for PluginSource {
     type Package = Package;
 
-    fn fetch(&self) -> Fetching<'_, Result<Option<Found<Package>>, Problem>> {
+    fn fetch(&self, have: Option<String>) -> Fetching<'_, Result<Option<Found<Package>>, Problem>> {
         Box::pin(async move {
             let updater = self
                 .app
@@ -488,6 +487,9 @@ impl Source for PluginSource {
             let Some(mut update) = updater.check().await.map_err(problem)? else {
                 return Ok(None);
             };
+            if have.is_some() && shown_version(&update.version) == have {
+                return Ok(None);
+            }
             // The plugin only warns about a plaintext download; only https is fetched here.
             if update.download_url.scheme() != "https" {
                 return Err(Problem::Unverified);
@@ -547,24 +549,18 @@ fn publish(app: &AppHandle, updates: &AppUpdates) {
 fn moment(app: &AppHandle, updates: &AppUpdates) -> Option<Moment> {
     let state = app.try_state::<AppState>()?;
     let attention = app.try_state::<crate::tray::Attention>()?;
-    let terminals = app.try_state::<Arc<crate::terminal::Terminals>>()?;
-    let window_key = app
-        .get_webview_window("main")
-        .is_some_and(|window| window.is_visible().unwrap_or(true) && window.is_focused().unwrap_or(true));
     Some(Moment {
         ready: updates.ready(),
-        agents_here: attention.local_agents() > 0,
+        agents_working: attention.local_agents() > 0 || crate::tray::agents_there(app) > 0,
+        unsaved: attention.unsaved(),
         asking: attention.asking_to_quit(),
         hosting_busy: crate::health::hosting_busy(&state.host.state()["state"]),
-        terminals_open: terminals.open_count() > 0,
         quitting: state.exiting.load(Ordering::SeqCst) || attention.quit_confirmed(),
-        window_key,
         chose_restart: updates.chose_restart(),
-        quiet: quiet_here(),
     })
 }
 
-/// Installs now if this is an idle moment (or the person chose it and it's quiet).
+/// Installs now if the person chose it and nothing here would be stopped by it.
 fn consider(app: &AppHandle, updates: &AppUpdates) {
     let Some(moment) = moment(app, updates) else { return };
     if decide(moment) == Act::Install && updates.begin_install() {
@@ -572,7 +568,16 @@ fn consider(app: &AppHandle, updates: &AppUpdates) {
     }
 }
 
-/// The quiet checks and the idle watch. Call once, from setup; does nothing in a build without a feed.
+/// When to ask the feed next, by the clock: `tokio`'s own time stands still while a Mac sleeps.
+/// `failed`: how many checks in a row have failed.
+fn next_check(failed: u32, now: SystemTime, sample: u64) -> SystemTime {
+    now + match failed {
+        0 => delay(EVERY, JITTER, sample),
+        _ => delay((AGAIN * 2u32.pow((failed - 1).min(4))).min(AGAIN_AT_MOST), FIRST_JITTER, sample),
+    }
+}
+
+/// The quiet checks, and the watch for a chosen restart. Call once, from setup; does nothing in a build without a feed.
 pub fn start(app: &AppHandle, updates: Arc<AppUpdates>) {
     if !updates.configured() {
         return;
@@ -580,13 +585,17 @@ pub fn start(app: &AppHandle, updates: Arc<AppUpdates>) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let sample = || uuid::Uuid::new_v4().as_u128() as u64;
-        let mut next = tokio::time::Instant::now() + delay(FIRST_CHECK, JITTER, sample());
+        let mut failed = 0;
+        let mut next = SystemTime::now() + delay(FIRST_CHECK, FIRST_JITTER, sample());
         loop {
-            tokio::time::sleep(IDLE_POLL).await;
-            if !updates.ready() && tokio::time::Instant::now() >= next {
-                updates.check().await;
+            tokio::time::sleep(POLL).await;
+            let now = SystemTime::now();
+            // A clock set back must not put the next check off for as long.
+            if now >= next || next > now + EVERY + JITTER {
+                let status = updates.check().await;
                 publish(&app, &updates);
-                next = tokio::time::Instant::now() + delay(EVERY, JITTER, sample());
+                failed = if status.phase == Phase::Failed { failed + 1 } else { 0 };
+                next = next_check(failed, SystemTime::now(), sample());
             }
             if updates.ready() {
                 consider(&app, &updates);
@@ -595,7 +604,7 @@ pub fn start(app: &AppHandle, updates: Arc<AppUpdates>) {
     });
 }
 
-/// The person chose Restart to update, in Settings or the tray.
+/// The person chose Restart to update, in the sidebar, Settings or the tray.
 pub fn restart_chosen(app: &AppHandle) -> Result<(), Failure> {
     let updates = app.state::<Arc<AppUpdates>>();
     updates.choose_restart()?;
@@ -627,9 +636,6 @@ pub async fn updater_check(app: AppHandle, updates: State<'_, Arc<AppUpdates>>) 
     let updates = updates.inner().clone();
     updates.check().await;
     publish(&app, &updates);
-    if updates.ready() {
-        consider(&app, &updates);
-    }
     Ok(updates.status())
 }
 
@@ -708,6 +714,12 @@ mod tests {
         assert_eq!(delay(EVERY, JITTER, 0), EVERY);
         assert!(delay(EVERY, JITTER, u64::MAX) < EVERY + JITTER);
         assert_eq!(delay(FIRST_CHECK, Duration::ZERO, 12345), FIRST_CHECK);
+        // A check that failed is tried again within minutes, the others in a few hours.
+        let now = SystemTime::now();
+        assert!(next_check(1, now, u64::MAX) < now + Duration::from_secs(6 * 60));
+        assert_eq!(next_check(2, now, 0), now + AGAIN * 2);
+        assert_eq!(next_check(40, now, 0), now + AGAIN_AT_MOST);
+        assert_eq!(next_check(0, now, 0), now + EVERY);
     }
 
     #[test]
@@ -734,13 +746,6 @@ mod tests {
         } else {
             assert!(replaces_quietly(&executable, |_| false), "the platform's installer decides");
         }
-        // Idle and away from the window, but installing would ask: offered, never started.
-        let waiting = Moment {
-            ready: true,
-            ..Default::default()
-        };
-        assert_eq!(decide(waiting), Act::Offer);
-        assert_eq!(decide(Moment { quiet: true, ..waiting }), Act::Install);
     }
 
     #[test]
@@ -756,123 +761,30 @@ mod tests {
     }
 
     #[test]
-    fn the_decision_table() {
-        let ready = Moment {
-            ready: true,
-            quiet: true,
-            ..Default::default()
-        };
-        let rows: [(Moment, Act); 14] = [
-            (Moment { quiet: false, ..ready }, Act::Offer),
-            (
-                Moment {
-                    quiet: false,
-                    chose_restart: true,
-                    ..ready
-                },
-                Act::Install,
-            ),
-            (Moment::default(), Act::Nothing),
-            (
-                Moment {
-                    chose_restart: true,
-                    ..Default::default()
-                },
-                Act::Nothing,
-            ),
-            (Moment { quitting: true, ..ready }, Act::Nothing),
-            (
-                Moment {
-                    quitting: true,
-                    chose_restart: true,
-                    ..ready
-                },
-                Act::Nothing,
-            ),
-            (ready, Act::Install),
-            (Moment { window_key: true, ..ready }, Act::Offer),
-            (
-                Moment {
-                    window_key: true,
-                    chose_restart: true,
-                    ..ready
-                },
-                Act::Install,
-            ),
-            (
-                Moment {
-                    agents_here: true,
-                    ..ready
-                },
-                Act::Offer,
-            ),
-            (Moment { asking: true, ..ready }, Act::Offer),
-            (
-                Moment {
-                    hosting_busy: true,
-                    ..ready
-                },
-                Act::Offer,
-            ),
-            (
-                Moment {
-                    terminals_open: true,
-                    chose_restart: true,
-                    ..ready
-                },
-                Act::Wait,
-            ),
-            (
-                Moment {
-                    agents_here: true,
-                    chose_restart: true,
-                    window_key: true,
-                    ..ready
-                },
-                Act::Wait,
-            ),
-        ];
-        for (moment, act) in rows {
-            assert_eq!(decide(moment), act, "{moment:?}");
-        }
-    }
-
-    #[test]
     fn every_combination_gives_the_documented_action() {
-        for bits in 0u32..512 {
+        for bits in 0u32..128 {
             let bit = |n: u32| bits & (1 << n) != 0;
             let moment = Moment {
                 ready: bit(0),
-                agents_here: bit(1),
+                agents_working: bit(1),
                 asking: bit(2),
                 hosting_busy: bit(3),
-                terminals_open: bit(4),
-                quitting: bit(5),
-                window_key: bit(6),
-                chose_restart: bit(7),
-                quiet: bit(8),
+                quitting: bit(4),
+                chose_restart: bit(5),
+                unsaved: bit(6),
             };
-            let busy = bit(1) || bit(2) || bit(3) || bit(4);
+            let busy = bit(1) || bit(2) || bit(3) || bit(6);
             let expected = if !moment.ready || moment.quitting {
                 Act::Nothing
-            } else if busy && moment.chose_restart {
-                Act::Wait
+            } else if !moment.chose_restart {
+                // Never by itself, however quiet it is.
+                Act::Offer
             } else if busy {
-                Act::Offer
-            } else if moment.chose_restart || (!moment.window_key && moment.quiet) {
-                Act::Install
+                Act::Wait
             } else {
-                Act::Offer
+                Act::Install
             };
             assert_eq!(decide(moment), expected, "{moment:?}");
-            // Never a restart while anything here is going on, during a quit, or with nothing verified.
-            if busy || moment.quitting || !moment.ready {
-                assert_ne!(decide(moment), Act::Install, "{moment:?}");
-            }
-            // Never under the person's hands unless they chose it.
-            if moment.window_key && !moment.chose_restart {
-                assert_ne!(decide(moment), Act::Install, "{moment:?}");
-            }
         }
     }
 
@@ -909,7 +821,7 @@ mod tests {
     impl Source for Fake {
         type Package = String;
 
-        fn fetch(&self) -> Fetching<'_, Result<Option<Found<String>>, Problem>> {
+        fn fetch(&self, have: Option<String>) -> Fetching<'_, Result<Option<Found<String>>, Problem>> {
             Box::pin(async move {
                 self.fetched.fetch_add(1, Ordering::SeqCst);
                 if let Some(gate) = &self.gate {
@@ -917,6 +829,7 @@ mod tests {
                 }
                 match self.answers.lock().unwrap().pop().expect("an answer") {
                     Answer::UpToDate => Ok(None),
+                    Answer::Ready(version) if have.as_deref() == Some(version) => Ok(None),
                     Answer::Ready(version) => Ok(Some(Found {
                         version: version.into(),
                         package: format!("package {version}"),
@@ -983,21 +896,30 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_ready_update_is_kept_and_not_asked_for_again() {
-        let updates = Updates::new("0.1.0", Some(Fake::new(&[Answer::Ready("0.2.0")])));
-        let status = updates.check().await;
-        assert_eq!(
-            status,
-            Status {
-                installed: "0.1.0".into(),
-                phase: Phase::Ready,
-                available: Some("0.2.0".into()),
-                restart_when_idle: false,
-            }
-        );
-        // No second request (the fake has no second answer).
-        assert_eq!(updates.check().await.phase, Phase::Ready);
-        assert_eq!(updates.source.as_ref().unwrap().fetched.load(Ordering::SeqCst), 1);
+    async fn a_ready_update_stays_until_a_newer_one_takes_its_place() {
+        let feed = [
+            Answer::Ready("0.2.0"),
+            Answer::Ready("0.2.0"),
+            Answer::Unreachable,
+            Answer::Ready("0.3.0"),
+            Answer::Unverified,
+        ];
+        let updates = Updates::new("0.1.0", Some(Fake::new(&feed)));
+        let ready = |version: &str| Status {
+            installed: "0.1.0".into(),
+            phase: Phase::Ready,
+            available: Some(version.into()),
+            restart_when_idle: false,
+        };
+        assert_eq!(updates.check().await, ready("0.2.0"));
+        // The same one again, then a feed that doesn't answer.
+        assert_eq!(updates.check().await, ready("0.2.0"));
+        assert_eq!(updates.check().await, ready("0.2.0"));
+        assert_eq!(updates.check().await, ready("0.3.0"));
+        // One that doesn't verify leaves the good one.
+        assert_eq!(updates.check().await, ready("0.3.0"));
+        assert!(!updates.at_exit(true));
+        assert_eq!(*updates.source.as_ref().unwrap().installed.lock().unwrap(), ["package 0.3.0"]);
     }
 
     #[tokio::test]
@@ -1022,7 +944,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_idle_install_relaunches_and_installs_once() {
+    async fn a_chosen_restart_relaunches_and_installs_once() {
         let updates = Updates::new("0.1.0", Some(Fake::new(&[Answer::Ready("0.2.0")])));
         updates.check().await;
         assert!(updates.begin_install());

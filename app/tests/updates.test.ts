@@ -20,7 +20,7 @@ test("each phase has its sentence and only the controls that apply", () => {
 
 test("a chosen restart that waits says so and offers nothing more", () => {
   const words = updateWords(status({ phase: "ready", available: "0.2.0", restartWhenIdle: true }));
-  assert.equal(words.line, "Version 0.2.0 is ready. Vix Code restarts to update when nothing is running here.");
+  assert.equal(words.line, "Version 0.2.0 is ready. Vix Code restarts to update when nothing is running here and every edited file is saved.");
   assert.equal(words.canRestart, false);
   assert.equal(words.canCheck, false);
 });
