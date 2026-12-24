@@ -3,6 +3,7 @@
 // invites by address with a role, and changes a role or removes someone after an inline question; anyone else sees the
 // members only. Who may is the server's (teamPeopleStore.ts); every name, number and role here is what it answered.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, FIELD, ICON_TRIGGER, Select } from "@vixentio/ui";
 import { Check, ChevronRight, Trash2, UserPlus, X } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
@@ -160,9 +161,9 @@ function MemberRow({ member, you, manage, busy, problem, asking, setAsking, onCo
         ? <>
           <Select size="sm" label={`${name}’s role`} value={member.role as InviteRole} options={ROLE_OPTIONS} disabled={!!busy}
             onChange={(role) => { if (role !== member.role) setAsking({ kind: "role", user: member.user, role }); }} />
-          <button type="button" className={ICON_TRIGGER} disabled={!!busy} aria-label={`Remove ${name}`} title="Remove" onClick={() => setAsking({ kind: "remove", user: member.user })}>
+          <Tooltip content="Remove"><button type="button" className={ICON_TRIGGER} disabled={!!busy} aria-label={`Remove ${name}`} onClick={() => setAsking({ kind: "remove", user: member.user })}>
             <Trash2 size={14} aria-hidden />
-          </button>
+          </button></Tooltip>
         </>
         : !asking && <span className="text-xs text-fg-secondary">{ROLE_TITLES[member.role]}</span>}
       {asking && words && (

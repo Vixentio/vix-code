@@ -168,7 +168,7 @@ test("Stop keeps the lanes by default, and a failed stop leaves it running with 
   assert.equal(store.get().banner, "The engine didn't answer in time.");
   base.coordinator!.stop = async () => ({ ok: true });
   await store.stopCoordinator(id, "keep");
-  assert.equal(endWords(store.get().requests[id]!.coordinator!), "Stopped by you. Its lanes keep working.");
+  assert.equal(endWords(store.get().requests[id]!.coordinator!), "Stopped by you. Its agents keep working.");
 });
 
 test("a team's request is coordinated for the team, once the engine takes it", async () => {

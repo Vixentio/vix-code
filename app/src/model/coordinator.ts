@@ -412,10 +412,10 @@ export function budget(coordinator: Coordinator, now: number): Budget {
   };
 }
 
-/** "2 of 4 lanes · 3 of 20 messages · 12 of 60 min". */
+/** "2 of 4 agents · 3 of 20 messages · 12 of 60 min". */
 export function budgetLine(coordinator: Coordinator, now: number): string {
   const { lanes, messages, minutes } = budget(coordinator, now);
-  return `${lanes.used} of ${lanes.allowed} ${lanes.allowed === 1 ? "lane" : "lanes"} · ${messages.used} of ${messages.allowed} ${messages.allowed === 1 ? "message" : "messages"} · ${minutes.used} of ${minutes.allowed} min`;
+  return `${lanes.used} of ${lanes.allowed} ${lanes.allowed === 1 ? "agent" : "agents"} · ${messages.used} of ${messages.allowed} ${messages.allowed === 1 ? "message" : "messages"} · ${minutes.used} of ${minutes.allowed} min`;
 }
 
 /** The limits as New request says them: "Up to 4 lanes, 20 messages and 60 minutes." */
@@ -424,7 +424,7 @@ export function limitsLine(limits: CoordinatorLimits): string {
 }
 
 const UNIT: Record<BudgetLimit, (n: number) => string> = {
-  lanes: (n) => `${n} ${n === 1 ? "lane" : "lanes"}`,
+  lanes: (n) => `${n} ${n === 1 ? "agent" : "agents"}`,
   messages: (n) => `${n} ${n === 1 ? "message" : "messages"}`,
   time: (n) => `${n} minutes`,
 };
@@ -455,11 +455,11 @@ export function endWords(coordinator: Coordinator): string | null {
   switch (end.reason) {
     case "limit": {
       const limit = end.limit;
-      return limit ? `It reached its limit of ${UNIT[limit](allowedFor(coordinator, limit))} and stopped. Its lanes keep working.`
-        : "It reached one of its limits and stopped. Its lanes keep working.";
+      return limit ? `It reached its limit of ${UNIT[limit](allowedFor(coordinator, limit))} and stopped. Its agents keep working.`
+        : "It reached one of its limits and stopped. Its agents keep working.";
     }
     case "stopped":
-      return end.lanesStopped ? "Stopped by you, with its lanes. Their changes are kept." : "Stopped by you. Its lanes keep working.";
+      return end.lanesStopped ? "Stopped by you, with its lanes. Their changes are kept." : "Stopped by you. Its agents keep working.";
     case "restarted":
       return "Stopped when the engine restarted. Its lanes are kept.";
     case "notStarted":

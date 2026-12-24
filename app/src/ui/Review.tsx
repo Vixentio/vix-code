@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, OBJECT, PaneTabs, Select, StatusDot } from "@vixentio/ui";
 import { CornerDownLeft, ExternalLink, GitBranch, GitPullRequest, ListChecks, Pencil, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -23,15 +24,13 @@ import { FolderTryRow } from "./FolderTry.tsx";
 import { IssueReply } from "./IssueReply.tsx";
 import { LaneConflictChoices, LaneJoins } from "./LaneConflicts.tsx";
 import { DiffPanel } from "./DiffPanel.tsx";
-import { laneAgent } from "../model/request.ts";
-import { ProductMark } from "./AgentMarks.tsx";
 import { ProofSection } from "./ProofSection.tsx";
 import { PublishRecoveryCard } from "./HostRequestCard.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Split } from "./Split.tsx";
 import { LocalReviewNote, useLocalReview } from "./LocalReview.tsx";
 import { LocalTeamReview } from "./TeamReview.tsx";
-import { QuestionCard } from "./ThreadView.tsx";
+import { Question } from "./Asks.tsx";
 import { useStore } from "./useStore.ts";
 
 type Props = { request: Request; publication: Publication };
@@ -259,7 +258,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
       {questions.length > 0 && (
         <ul className="max-h-[45%] overflow-auto pb-4 wrap-anywhere">
           {questions.map((question, i) =>
-            <QuestionCard key={question.id} question={question} cloudQuestion={null} shortcuts={i === 0} stopping={false} />)}
+            <li key={question.id} className={`${OBJECT} mt-3 p-3`} aria-label="Permission question"><Question question={question} name={question.laneName} cloudQuestion={null} shortcuts={i === 0} stopping={false} /></li>)}
         </ul>
       )}
       {status === "ready" && !nothing && !questions.length && !reverted && (!followUp || followUpReady(publication)) && <LocalReviewNote request={request} view={review} />}
@@ -267,10 +266,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
         {withheld && <p className={`mr-auto min-w-0 text-fg-secondary ${error ? "basis-full" : "flex-1"}`}>{error ?? publishOnWindows(wheel)}</p>}
         {withheld && error && <Button variant="plain" onClick={() => void store.checkPublish(id)}><RefreshCw size={13} />Check again</Button>}
         {!locked && !withheld && !site && (
-          <label className="mr-auto flex cursor-pointer items-center gap-2 text-fg-secondary hover:text-fg">
-            <input type="checkbox" className="accent-fg" checked={draft} onChange={(event) => store.editPublication(id, { draft: event.target.checked })} />
-            Create as draft
-          </label>
+          <Checkbox className="mr-auto text-fg-secondary hover:text-fg" checked={draft} onChange={(event) => store.editPublication(id, { draft: event.target.checked })} label="Create as draft" />
         )}
         {pullRequest ? <>
           {words && <p role="status" className="min-w-0 basis-full text-fg-secondary">{words}</p>}
@@ -340,7 +336,6 @@ function Changes({ request, publication, actions }: Props & { actions?: ReactNod
           tabs={lanes.map((lane) => ({
             value: lane.threadId,
             label: lane.name,
-            icon: <ProductMark kind={laneAgent(lane)} size={14} />,
             title: lane.thread?.task ? `${lane.name} · ${lane.thread.task.files} ${lane.thread.task.files === 1 ? "file" : "files"}` : lane.name,
           }))}
           drag trailing={<>

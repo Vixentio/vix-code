@@ -99,8 +99,7 @@ test("asking for what is true now changes nothing and tells no one", async () =>
   store.subscribe(() => { told += 1; });
   const before = store.get();
   own.store.canGoBack();
-  own.store.besideTerminal();
-  own.store.setLayout("nothing", "grid");
+  own.store.besideTabs();
   assert.equal(store.get(), before);
   assert.equal(told, 0);
   store.dispose();

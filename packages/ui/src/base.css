@@ -3,26 +3,37 @@
    exists. Light and dark follow the system (data-theme is set from prefers-color-scheme in the app). */
 
 @theme {
-  --font-sans: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: "Inter Tight Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
+  /* The Mac's own typeface, so the window reads as part of the system; Inter where there is none. */
+  --font-sans: -apple-system, "SF Pro Text", "Inter Variable", "Inter", ui-sans-serif, system-ui, sans-serif;
+  --font-display: -apple-system, "SF Pro Display", "Inter Tight Variable", "Inter Variable", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "Geist Mono Variable", "Geist Mono", ui-monospace, "SF Mono", Menlo, monospace;
   --ease-out-quart: cubic-bezier(0.25, 1, 0.5, 1);
   --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
   /* Names and labels are 550 in the Workbench mockups (`strong`), between Inter's 500 and 600; `font-medium` is it. */
   --font-weight-medium: 550;
-  /* Objects on a surface (a card in the sidebar, a message bubble, the composer): 12 px; controls stay 6 px. */
-  --radius-card: 12px;
+  /* Objects on a surface (a card in the sidebar, a message bubble, the composer): 8 px; controls stay 6 px. */
+  --radius-card: 8px;
 }
 
 /* Vix Code's own roles on top of the web's: the filled control (secondary buttons, the selected segment) and its
    hover, one step towards the text colour so it reads in light and dark (neutral.css sets --vx-fill per theme). */
 @theme inline {
   --color-fill: var(--vx-fill);
+  /* "Needs you", and nothing else: a badge, a chip, the Cube's faces (neutral.css). */
+  --color-signal: var(--vx-signal);
+  --color-on-signal: var(--vx-signal-label);
+  --color-syn-keyword: var(--vx-syn-keyword);
+  --color-syn-function: var(--vx-syn-function);
+  --color-syn-type: var(--vx-syn-type);
+  --color-syn-string: var(--vx-syn-string);
+  --color-syn-comment: var(--vx-syn-comment);
+  --color-syn-line: var(--vx-syn-line);
   /* An object's edge: `border-edge` on cards, bubbles, panes' strips and the composer (neutral.css). */
   --color-edge: var(--vx-edge);
   /* What floats over the whole window: `bg-scrim` under a sheet or the palette, `shadow-float` on it (neutral.css). */
   --color-scrim: var(--vx-scrim);
   --shadow-float: var(--vx-shadow-float);
+  --shadow-object: var(--vx-shadow-object);
   --color-fill-hover: color-mix(in srgb, var(--vx-text-primary) 8%, var(--vx-fill));
 }
 
@@ -139,6 +150,22 @@
 }
 @utility animate-vx-pulse {
   animation: vx-pulse 1.6s var(--ease-out-quart) infinite;
+}
+
+/* The Cube at work (StateGlyph.tsx): its three faces take turns, a step at a time. Still, with the top face filled, under
+   Reduce Motion. */
+@keyframes vx-face {
+  0% { fill-opacity: 1; }
+  33.3%, 100% { fill-opacity: 0; }
+}
+@utility vx-cube-working {
+  & path { fill: currentColor; fill-opacity: 0; animation: vx-face 1.5s steps(1) infinite; }
+  & path:nth-child(2) { animation-delay: 0.5s; }
+  & path:nth-child(3) { animation-delay: 1s; }
+  @media (prefers-reduced-motion: reduce) {
+    & path { animation: none; }
+    & path:first-child { fill-opacity: 1; }
+  }
 }
 
 /* A quiet word that appears only once a wait is long enough to notice (the start-up screen's "Starting…"). */

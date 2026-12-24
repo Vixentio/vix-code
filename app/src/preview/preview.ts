@@ -18,7 +18,7 @@
 //                     for the working one's terminals, preview/terminal.ts; &states=1 adds one that
 //                     failed, one stopped and one finished without changes, so the tree shows every state's shape)
 //   ?preview=plan     review a proposal
-//   ?preview=lanes    follow an approved plan (&many=1 for seven agents, &view=grid opens it in Grid, &conflict=1 blocks the credit note,
+//   ?preview=lanes    follow an approved plan (&many=1 for seven agents, &conflict=1 blocks the credit note,
 //                     &tab=raw for the raw view (&raw=dropped|empty|unsupported|older|failed: preview/rawOutput.ts), &tab=terminal for a scripted terminal (&terminals=tabs|split|big|restored|
 //                     ended|menu|command|quote: preview/terminal.ts), &turns=1 for a lane of three
 //                     turns with checkpoints, &rewind=confirm|done to open or finish Rewind to here on turn 1,
@@ -72,7 +72,7 @@
 //                       (&pr=…, and &ship=1 turned on; preview/pullRequest.ts)
 //                       &kept=1 before that, from the change the cloud kept (secret: some files look secret; failed:
 //                       its commit can't be fetched), also with ?preview=work&open=review
-//   ?preview=cloudplan  a cloud plan of three agents: two running, one queued, one question (&stage=approve, &view=grid)
+//   ?preview=cloudplan  a cloud plan of three agents: two running, one queued, one question (&stage=approve)
 //   ?preview=move       hosted lane with an optional teammate suggestion (&asked=1) or refusal (&refused=1)
 //   ?preview=hosting    hosting on, one ask waiting, one hosted run (&view=settings|ask|run, &takeover=1, &backend=codex;
 //                       &hostrun=running|review|question|done|unavailable|failed: working, at review (with the agent's final
@@ -105,7 +105,7 @@
 //                       (found here, not installed, not offered); &others=1 unfolds them; &codex=missing: Codex isn't
 //                       installed (settings&section=agents|accounts, usage&settings=accounts)
 //   ?preview=agents     agent choice: the picker with Codex missing and Gemini CLI limited (&stage=plan for a plan's
-//                       per-row agents, &stage=lanes for lanes on Claude Code, Codex and Gemini CLI; &view=grid)
+//                       per-row agents, &stage=lanes for lanes on Claude Code, Codex and Gemini CLI)
 //                       from this Mac (&remove=1 opens Remove request, &select=review|gone opens that request)
 //   ?preview=realdata   the window with real-world data: eight projects, twelve requests in one with a 40-character
 //                       name, a 140-character title on an 80-character branch, 300-character words, thirty tool rows
@@ -127,11 +127,12 @@
 //   &fold=open          on any of them, opens every project's folded requests ("n more" reads Show fewer)
 //   &checklist=open|hidden|restored  opens, hides or restores Getting started after Hide.
 //                       ?preview=review&bots=unread&checklist=restored shows the completed list.
-//                       &botscard=skipped skips the empty Bots card
-//   &page=tasks|automations|needsyou|activity  on any of them, opens that place of the rail (activity: the sidebar's
-//                       list; &bots=unread adds this computer's bots, one with news); &more=1 opens the rail's More menu;
+//   &page=tasks|automations|needsyou  on any of them, opens that page of the sidebar (&bots=unread adds this computer's
+//                       bots, one with news); &more=1 opens the sidebar's More menu;
 //                       &sidebar=hidden hides the sidebar
 //   &finished=1         threads: finish without changes
+//   &loading=1          the page never answers: a pull or merge request (?preview=tasks&open=pull|merge), a project's list,
+//                       a session, a bot's messages keep their grey shapes
 //   &startup=slow|failed   hold or refuse the initial core read
 //   &engine=died        on any of them, the engine dies 1.5 s in while the window stays: lanes stop, Restart engine offered
 //   &platform=windows   on any of them, a Windows engine: hosting, Publish and Move to cloud withheld (src-tauri's
@@ -141,10 +142,11 @@ import { addPreviewAgent, fleet, removePreviewAgent } from "./fleet.ts";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
 
-import { BOTS_CARD_KEY, CHECKLIST_KEY } from "../model/onboarding.ts";
+import { CHECKLIST_KEY } from "../model/onboarding.ts";
 import type { StartPoint } from "../model/startPoint.ts";
 import type { Store } from "../store.ts";
 import { laneView } from "../terminal/laneView.ts";
+import { rightPanel } from "../ui/rightPanel.ts";
 import { requestTree } from "../ui/selectors.ts";
 import { botsPreview, seedBots } from "./bots.ts";
 import { handleComfortIpc, seedComfort } from "./comfort.ts";
@@ -194,6 +196,7 @@ import { seedWalkthrough, walkedDiff } from "./walkthrough.ts";
 import { previewWorkspaces, seedWorkspaces } from "./workspaces.ts";
 import { previewWindowCommand, previewWindowPicture, seedPreviewWindow } from "./previewWindow.ts";
 import { previewBrowserCommand, seedBrowser } from "./browser.ts";
+import { playBrowserTabs, previewBrowserTabCommand } from "./browserTabs.ts";
 import { playCloudTerminal, previewCloudTerminal } from "./cloudTerminal.ts";
 import { previewComputers, seedComputers } from "./computers.ts";
 import { openComputers, previewGlance, previewRunHost, seedNotes, SHARE_SIDE } from "./glance.ts";
@@ -212,6 +215,8 @@ import { previewGoals, seedGoals } from "./goals.ts";
 import { previewNight, previewVariables, seedNight } from "./night.ts";
 import { previewPlaces, seedPlaces } from "./places.ts";
 import { previewLearn, seedLearn } from "./learn.ts";
+
+const NEVER_READ = new Set(["pull_request_page", "merge_request_page", "project_pulls", "session_read", "bots_messages"]);
 
 const projects = [
   { id: "p-web", name: "acme-web", root: "/Users/ada/code/acme-web" },
@@ -367,7 +372,7 @@ const refunds = {
 };
 
 // `&many=1` (plan, lanes): seven agents, the most a local plan with writers holds (PLAN_LIMITS), one named in 40
-// characters, the planner's longest: Split's two worker panes and Grid's tiles with more agents than fit.
+// characters, the planner's longest: for the conversation's rows and the agent on the right.
 if (new URLSearchParams(globalThis.location?.search ?? "").get("many") === "1") {
   refunds.agents.push(
     { name: "Signed archive manifest and its verifier", responsibility: "implement",
@@ -1200,12 +1205,10 @@ function createCloudMock(team: boolean, hosting = false) {
   };
 }
 
-function previewOnboarding(checklist: string | null, card: string | null) {
+function previewOnboarding(checklist: string | null) {
   try {
     if (checklist === "hidden" || checklist === "restored") localStorage.setItem(CHECKLIST_KEY, "hidden");
     else localStorage.removeItem(CHECKLIST_KEY);
-    if (card === "skipped") localStorage.setItem(BOTS_CARD_KEY, "skipped");
-    else localStorage.removeItem(BOTS_CARD_KEY);
   } catch {
     // A browser without storage starts fresh anyway.
   }
@@ -1235,9 +1238,9 @@ export function installPreview(): string {
   // `&theme=light|dark` draws any preview in that theme, whatever the system's appearance (for pictures of both).
   const theme = search.get("theme");
   if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
-  // Getting started and the empty Bots card start as a new window has them, whatever an earlier preview remembered;
-  // `&checklist=open` opens the list, `&checklist=hidden` hides it and `&botscard=skipped` skips the card.
-  previewOnboarding(search.get("checklist"), search.get("botscard"));
+  // Getting started starts as a new window has it, whatever an earlier preview remembered;
+  // `&checklist=open` opens the list, `&checklist=hidden` hides it.
+  previewOnboarding(search.get("checklist"));
   if (scenario === "faces") void import("./faces.tsx").then(({ showFaces }) => showFaces()); // bots' faces on one sheet
   // The core's native confirmations: the preview answers yes, or no with `&confirm=no` to see a declined dialog.
   const confirmsNo = search.get("confirm") === "no";
@@ -1553,6 +1556,7 @@ export function installPreview(): string {
   mockIPC(
     (command, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
+      if (search.get("loading") === "1" && NEVER_READ.has(command)) return new Promise(() => {});
       if (command === "git_panel" || command === "file_panel") return previewFiles(command, a);
       if (command === "thread_line_authors") return previewLineAuthors(a, reviewFiles.get(String(a.thread))?.diff);
       const comfortReply = handleComfortIpc(command, a);
@@ -1622,6 +1626,8 @@ export function installPreview(): string {
       if (proof !== undefined) return proof;
       const cloudShell = previewCloudTerminal(command, a);
       if (cloudShell !== undefined) return cloudShell;
+      const browserTab = previewBrowserTabCommand(command, a);
+      if (browserTab !== undefined) return browserTab;
       const laneBrowser = previewBrowserCommand(command, a);
       if (laneBrowser !== undefined) return laneBrowser;
       // Extra windows are the browser's own popups here (windowPage.tsx); `&windows=off` is a computer without them.
@@ -2211,21 +2217,22 @@ export async function seedPreview(store: Store, scenario: string) {
   void seedLive(store);
   // &pages=one|several|split|menu|projects|closing|find|quote|beside|none: a project's own terminals, as tabs of the strip.
   void playProjectTerminals(store);
+  // &web=empty|page|linked|menu|refused: a browser tab of the strip.
+  void playBrowserTabs(store);
   // &machines=: another machine over SSH, its sheet and its terminals.
   void playMachines(store);
   // &remote=: agents on another Mac over SSH, the machine's page and a request there.
   void playRemote(store);
-  // The rail (Rail.tsx), on any of them: `&page=tasks|automations|needsyou` opens that page, `&page=activity` presses the
-  // rail's Activity (the sidebar's list), `&more=1` opens More's menu, `&sidebar=hidden` hides the sidebar as ⌃⌘S does.
-  const rail = new URLSearchParams(location.search);
-  if (rail.get("checklist") === "restored") store.setChecklistShown(true);
-  const page = rail.get("page");
+  // The sidebar, on any of them: `&page=tasks|automations|needsyou` opens that page, `&more=1` opens More's menu, `&sidebar=hidden` hides the sidebar as ⌃⌘S does.
+  const place = new URLSearchParams(location.search);
+  if (place.get("checklist") === "restored") store.setChecklistShown(true);
+  const page = place.get("page");
   if (page === "tasks" || page === "automations") store.show({ kind: page });
   if (page === "needsyou") store.show({ kind: "asks" });
   // `&page=new` opens New request. `&history=back` puts a page (Usage) just behind the place shown, so Back goes there;
   // `&history=both` puts another (Needs you) ahead of it too, so Forward goes somewhere as well.
   if (page === "new") store.show({ kind: "new" });
-  const history = rail.get("history");
+  const history = place.get("history");
   if (history === "back" || history === "both") {
     const here = store.get().view;
     store.show(here.kind === "usage" ? { kind: "tasks" } : { kind: "usage" });
@@ -2240,17 +2247,16 @@ export async function seedPreview(store: Store, scenario: string) {
     if (target) target.click();
     else requestAnimationFrame(() => press(selector));
   };
-  if (page === "activity") press('nav[aria-label="Places"] button[aria-label^="Activity"]');
   // `&tr=page&press=change` opens the request's change for review; `&press=handover` starts handing its next step to
   // the first teammate listed (teamReview.ts).
-  if (rail.get("tr") === "page" && rail.get("press") === "change") press('li[aria-label="Changes for review"] button[aria-expanded]');
-  if (rail.get("tr") === "page" && rail.get("press") === "handover") {
+  if (place.get("tr") === "page" && place.get("press") === "change") press('li[aria-label="Changes for review"] button[aria-expanded]');
+  if (place.get("tr") === "page" && place.get("press") === "handover") {
     press('summary[aria-label="Hand over the next step"]');
     press('details:has(> summary[aria-label="Hand over the next step"]) [role="menuitem"]');
   }
-  if (rail.get("more") === "1") press('nav[aria-label="Places"] summary[aria-label="More"]');
-  if (rail.get("sidebar") === "hidden") press('button[aria-label="Toggle tree"]');
-  if (rail.get("fold") === "open") {
+  if (place.get("more") === "1") press('nav[aria-label="Sidebar"] summary[aria-label="More"]');
+  if (place.get("sidebar") === "hidden") press('button[aria-label="Toggle sidebar"]');
+  if (place.get("fold") === "open") {
     const { folders, cloudFolders } = requestTree(store.get());
     for (const folder of [...folders, ...cloudFolders]) store.setMoreOpen(folder.id, true);
   }
@@ -2461,7 +2467,6 @@ async function seedScenario(store: Store, scenario: string) {
         "retry-tests": { backend: "claude-code", model: "claude-haiku-5-5", cap: "200" },
       },
     });
-    if (params.get("view") === "grid") store.setLayout(requestId, "grid");
     return;
   }
   if (scenario === "cloud" || scenario === "cloudreview") {
@@ -2504,7 +2509,6 @@ async function seedScenario(store: Store, scenario: string) {
     if (slugs[1]) store.chooseLaneAgent(id, slugs[1], { agent: "gemini", model: null });
     if (slugs[2]) store.chooseLaneAgent(id, slugs[2], { agent: "codex", model: null });
     await store.approveRequest(id);
-    if (params.get("view") === "grid") store.setLayout(id, "grid");
     return;
   }
   if (["plan", "lanes", "refused", "review", "environment"].includes(scenario)) {
@@ -2564,11 +2568,11 @@ async function seedScenario(store: Store, scenario: string) {
       if (scenario === "environment") void seedPreviewWindow(store, id);
       if (scenario === "environment") void seedBrowser(store, id);
       const params = new URLSearchParams(location.search);
-      if (params.get("view") === "grid") store.setLayout(id, "grid");
       if (params.get("newest") === "waiting") setTimeout(() => void store.bases.get(id), 600);
       if (params.get("newest") === "menu") setTimeout(() => document.querySelector<HTMLElement>("summary[aria-label='Request actions']")?.click(), 900);
-      // &tab=raw shows the followed lane's raw view; &tab=terminal opens a scripted terminal.
+      // &open=lane opens the followed agent on the right; &tab=raw its raw view, &tab=terminal a scripted terminal.
       const followed = store.get().requests[id]?.followed;
+      if (followed && params.get("open") === "lane") rightPanel.open(followed);
       if (followed && params.get("tab") === "raw") laneView.setTab(followed, "Raw");
       if (followed && params.get("tab") === "terminal") {
         laneView.takeTheWheel(followed);
@@ -2660,6 +2664,41 @@ async function seedStates(store: Store, web: Parameters<Store["startThread"]>[0]
 const REFUNDS_ASK = "Let support refund part of an EU order. Pick items or an amount, recompute VAT and email a credit note. Keep full refunds working as they do today.";
 const CHART_ASK = "Make the revenue chart use the new chart tokens instead of hard-coded colors";
 
+const CHART_TOKENS = `--- a/src/theme/tokens.ts
++++ b/src/theme/tokens.ts
+@@ -18,4 +18,8 @@
+   danger: "var(--vx-danger)",
+   success: "var(--vx-success)",
++  chart: {
++    revenue: "var(--vx-chart-1)",
++    refunds: "var(--vx-chart-2)",
++  },
+ } as const
+ 
+`;
+const CHART_COLOURS = `--- a/src/charts/RevenueChart.tsx
++++ b/src/charts/RevenueChart.tsx
+@@ -31,6 +31,6 @@
+       <XAxis dataKey="month" />
+-      <Bar dataKey="revenue" fill="#1F5FD6" />
+-      <Bar dataKey="refunds" fill="#D6451F" />
++      <Bar dataKey="revenue" fill={tokens.chart.revenue} />
++      <Bar dataKey="refunds" fill={tokens.chart.refunds} />
+     </BarChart>
+   )
+ }
+`;
+const CHART_TYPES = `> acme-web@4.2.0 typecheck
+> tsc --noEmit
+
+src/charts/RevenueChart.test.tsx:14:38 - error TS2339: Property 'blue' does not exist on type 'Tokens'.
+
+14   expect(bar).toHaveAttribute("fill", tokens.blue)
+                                                ~~~~
+
+Found 1 error in src/charts/RevenueChart.test.tsx:14
+ ELIFECYCLE  Command failed with exit code 2.`;
+
 /** The threads scenario's working request: the agent reads, edits, is refused a git write and runs the tests. */
 function revenueChart(): Step[] {
   return [
@@ -2668,14 +2707,20 @@ function revenueChart(): Step[] {
     [120, "thread.activity", { kind: "tool", id: "t1", text: "Read src/charts/RevenueChart.tsx" }],
     [130, "thread.activity", { kind: "toolDecided", id: "t1", allowed: true, text: "" }],
     [140, "thread.activity", { kind: "toolFinished", id: "t1", succeeded: true }],
-    [160, "thread.activity", { kind: "tool", id: "t2", text: "Search “#1F5FD6” in src" }],
+    [160, "thread.activity", { kind: "tool", id: "t2", text: "Search src" }],
+    [165, "thread.activity", { kind: "detail", id: "t2", search: { pattern: "#1F5FD6" } }],
     [170, "thread.activity", { kind: "toolFinished", id: "t2", succeeded: true }],
     [200, "thread.activity", { kind: "narration", text: "The colors are hard-coded in two places. src/theme/tokens.ts has no chart tokens yet, so I'll add them there and use them in the chart." }],
     [240, "thread.activity", { kind: "tool", id: "t3", text: "Edit src/theme/tokens.ts" }],
     [250, "thread.activity", { kind: "toolFinished", id: "t3", succeeded: true }],
+    [255, "thread.activity", { kind: "detail", id: "t3", files: [{ path: "src/theme/tokens.ts", change: "modified", added: 4, removed: 0, diff: CHART_TOKENS }] }],
     [270, "thread.activity", { kind: "tool", id: "t4", text: "Edit src/charts/RevenueChart.tsx" }],
     [280, "thread.activity", { kind: "toolFinished", id: "t4", succeeded: true }],
-    [300, "thread.activity", { kind: "tool", id: "t5", text: "git stash" }],
+    [285, "thread.activity", { kind: "detail", id: "t4", files: [{ path: "src/charts/RevenueChart.tsx", change: "modified", added: 2, removed: 2, diff: CHART_COLOURS }] }],
+    [287, "thread.activity", { kind: "tool", id: "t4b", text: "Run pnpm typecheck" }],
+    [288, "thread.activity", { kind: "toolFinished", id: "t4b", succeeded: false, durationMs: 3900 }],
+    [289, "thread.activity", { kind: "detail", id: "t4b", output: { exitCode: 2, text: CHART_TYPES } }],
+    [300, "thread.activity", { kind: "tool", id: "t5", text: "Run git stash" }],
     [310, "thread.activity", { kind: "toolDecided", id: "t5", allowed: false, text: "Agents never write git outside Publish." }],
     [330, "thread.filesWritten", { paths: ["src/theme/tokens.ts", "src/charts/RevenueChart.tsx", "src/charts/RevenueChart.test.tsx"] }],
     [360, "thread.activity", { kind: "tool", id: "t6", text: "Run pnpm test charts" }],

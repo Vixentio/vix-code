@@ -129,7 +129,9 @@ test("its messages reach the lane's conversation, or its queue, as from the coor
   let request = fold(coordinated(), lane(SCHEMA, "Schema"));
   request = fold(request, { kind: "sent", lane: SCHEMA, text: "Use the new column name.", delivery: "steered", used: { lanes: 1, messages: 1 } });
   const items = request.lanes[0]!.thread!.items;
-  assert.deepEqual(items.at(-1), { kind: "you", id: `${SCHEMA}:you:1`, text: "Use the new column name.", from: "coordinator" });
+  const { at, ...sent } = items.at(-1)!;
+  assert.equal(typeof at, "number", "the request's conversation puts it in its place by this");
+  assert.deepEqual(sent, { kind: "you", id: `${SCHEMA}:you:1`, text: "Use the new column name.", from: "coordinator" });
   assert.deepEqual(request.coordinator?.used, { lanes: 1, messages: 1 });
 
   request = fold(request, { kind: "sent", lane: SCHEMA, text: "Then add a test.", delivery: "queued", deliver: "Then add a test for the migration.", used: { lanes: 1, messages: 2 } });
@@ -173,7 +175,7 @@ test("tool rows say what it did, the budget counts used against allowed, and its
   ]);
   const c = request.coordinator!;
   assert.deepEqual(budget(c, c.startedAt + 12 * 60_000 + 59_000).minutes, { used: 12, allowed: 60 });
-  assert.equal(budgetLine({ ...c, used: { lanes: 2, messages: 3 } }, c.startedAt + 12 * 60_000), "2 of 4 lanes · 3 of 20 messages · 12 of 60 min");
+  assert.equal(budgetLine({ ...c, used: { lanes: 2, messages: 3 } }, c.startedAt + 12 * 60_000), "2 of 4 agents · 3 of 20 messages · 12 of 60 min");
   assert.equal(budget(c, c.startedAt + 999 * 60_000).minutes.used, 60, "never past what was allowed");
 
   request = fold(request, { kind: "limit", limit: "lanes", allowed: 4 });
@@ -181,12 +183,12 @@ test("tool rows say what it did, the budget counts used against allowed, and its
   const ended = request.coordinator!;
   assert.equal(ended.state, "ended");
   assert.equal(ended.end?.limit, "lanes", "the limit it reached, from its limit row");
-  assert.equal(endWords(ended), "It reached its limit of 4 lanes and stopped. Its lanes keep working.");
+  assert.equal(endWords(ended), "It reached its limit of 4 agents and stopped. Its agents keep working.");
   assert.deepEqual(coordinatorState(ended), { word: "Reached a limit", tone: "done" });
   assert.equal(budget(ended, T0 + 999 * 60_000).minutes.used, 29, "minutes stop at its end");
   assert.equal(coordinatorActive(request), false);
   const time = { ...ended, end: { reason: "limit" as const, succeeded: false, limit: "time" as const } };
-  assert.equal(endWords(time), "It reached its limit of 60 minutes and stopped. Its lanes keep working.");
+  assert.equal(endWords(time), "It reached its limit of 60 minutes and stopped. Its agents keep working.");
 });
 
 test("Stop keeps its lanes unless asked to stop them, and each end reads plainly", () => {
@@ -199,7 +201,7 @@ test("Stop keeps its lanes unless asked to stop them, and each end reads plainly
   assert.equal(stopAnswered(request.coordinator!, "stop", T0), request.coordinator, "the end came first");
 
   const kept = stopAnswered(stopping(running.coordinator!, "keep"), "keep", T0 + 5);
-  assert.equal(endWords(kept), "Stopped by you. Its lanes keep working.");
+  assert.equal(endWords(kept), "Stopped by you. Its agents keep working.");
   assert.equal(stopFailed(stopping(running.coordinator!, "keep")).stopping, undefined);
 
   const ends: [string, string][] = [

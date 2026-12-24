@@ -6,6 +6,7 @@ import { agentKindOf, DEFAULT_AGENT, type AgentKind } from "./agents.ts";
 import { agentWords } from "./agentWords.ts";
 import { toolLine } from "./toolLine.ts";
 import { turnOver, withDetail, workReport, workReported, workDecided, workFinished, type BackgroundWork, type TodoList } from "./agentWork.ts";
+import { parseResult, withResult } from "./toolResults.ts";
 
 export interface Plan {
   goals: string[];
@@ -47,8 +48,9 @@ export type ChatItem = { at?: number } & (
    *  (model/coordinator.ts) sent the lane, shown as from it rather than from the person. */
   | { kind: "you"; id: string; text: string; attachments?: import("./attachments.ts").Attachment[]; from?: Sender }
   | { kind: "agent"; id: string; text: string }
-  /** `subagent`: the call that started the subagent whose step this is (model/agentWork.ts). Absent: the agent's own. */
-  | { kind: "tool"; id: string; summary: string; allowed?: boolean; reason?: string; succeeded?: boolean; durationMs?: number; subagent?: string }
+  /** `subagent`: the call that started the subagent whose step this is (model/agentWork.ts). Absent: the agent's own.
+   *  `result`: what the call did, while the window is open (model/toolResults.ts); never saved. */
+  | { kind: "tool"; id: string; summary: string; allowed?: boolean; reason?: string; succeeded?: boolean; durationMs?: number; subagent?: string; result?: import("./toolResults.ts").ToolResult }
   | { kind: "question"; id: string; summary: string; reason: string; offersAlwaysAllow: boolean; resolved: boolean;
       /** The agent was stopped with it open: it closed without an answer. */
       unanswered?: true }
@@ -223,6 +225,11 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
         return { ...touched, items: [...thread.items, { kind: "tool", ...time, id, summary: toolLine(text(params.text, 600)) }] };
       }
       if (kind === "detail") {
+        const result = id ? parseResult(params) : null;
+        if (result) {
+          const items = withResult(thread.items, id, result);
+          return items === thread.items ? thread : { ...touched, items };
+        }
         const next = withDetail(touched, id, params);
         return next ?? thread;
       }
@@ -296,7 +303,7 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
 
 /** The person's own message (steering or a follow-up), shown at once; with `from`, whose words they are instead. */
 export function said(thread: Thread, message: string, now: number, attachments?: import("./attachments.ts").Attachment[], from?: Sender): Thread {
-  const item: ChatItem = { kind: "you", id: itemID(thread.id, "you", thread.items, thread.earlier), text: message,
+  const item: ChatItem = { kind: "you", at: now, id: itemID(thread.id, "you", thread.items, thread.earlier), text: message,
     ...(attachments?.length ? { attachments } : {}), ...(from ? { from } : {}) };
   return { ...thread, updatedAt: now, items: [...thread.items, item] };
 }

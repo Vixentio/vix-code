@@ -1,4 +1,4 @@
-import { Button, CardState, OBJECT, StatusDot } from "@vixentio/ui";
+import { Button, CardState, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
 import { Check, Copy, GitPullRequest, Globe, Laptop, Lock, Users } from "lucide-react";
 import { useEffect, useRef } from "react";
 
@@ -8,12 +8,12 @@ import { GUIDANCE_PICTURES } from "../model/guidancePictures.ts";
 import { moveText } from "../model/move.ts";
 import { hostedHere, teamRequestPage, type TeamRequestNeed, type TeamRequestRun } from "../model/teamRequest.ts";
 import type { WorkItem } from "../model/work.ts";
-import { ProductMark } from "./AgentMarks.tsx";
+import { TALK, Voice } from "./Voice.tsx";
 import { AssignRow } from "./Assign.tsx";
 import { ComputerRequestRow, useComputerRequest } from "./Computers.tsx";
 import { ContinueHere } from "./ContinueHere.tsx";
 import { Elapsed } from "./Elapsed.tsx";
-import { MessageTime, Stream } from "./Events.tsx";
+import { Stream } from "./Events.tsx";
 import { runPlaceOf } from "./Glance.tsx";
 import { InlineMarkdown, Markdown, useCopy } from "./Markdown.tsx";
 import { useArrivals } from "./motion.ts";
@@ -21,7 +21,7 @@ import { PlanHeading, PlanRow, PlanRows } from "./RequestPlan.tsx";
 import { OfferControl, Suggestions, Typing } from "./Team.tsx";
 import { TeamComposer, TeamNotes } from "./TeamNotes.tsx";
 import { AgentChat, HandOver, TeamChanges } from "./TeamReview.tsx";
-import { CLOUD_ANSWER_LABELS } from "./ThreadView.tsx";
+import { CLOUD_ANSWER_LABELS } from "./Asks.tsx";
 import { SlackOriginLine } from "./SlackOrigin.tsx";
 import { SlackResultRow } from "./SlackResult.tsx";
 import { useStore } from "./useStore.ts";
@@ -60,21 +60,16 @@ export function TeamRequest({ item }: { item: WorkItem }) {
       {/* The column scrolls above the composer, which stays in place. While something waits on someone, it opens at
           the bottom (and follows, as the local thread does) so the cards' buttons are never under the composer. */}
       <Stream follow={page.needs.length > 0}>
-        <ol className="py-5 leading-5 wrap-anywhere" aria-live="polite" aria-relevant="additions">
-          {/* The request as a bubble: the person's own at the right, a teammate's at the left with their name above. */}
-          <li className={`message flex flex-col ${page.asker?.you ? "items-end" : "items-start"}`}>
-            <div className="mb-1.5 flex w-full min-w-0 items-center gap-2 text-xs text-fg-secondary">
-              <strong className={`min-w-0 truncate font-medium ${page.asker?.you ? "sr-only" : "text-fg"}`}>{page.asker ? (page.asker.you ? "You" : page.asker.name) : "Team request"}</strong>
-              <span className="sr-only"><MessageTime at={time(item.createdAt)} /></span>
+        <ol className={`${TALK} pt-[26px] pb-5`} aria-live="polite" aria-relevant="additions">
+          <li className="message">
+            <Voice you={page.asker?.you} person={!!page.asker} name={page.asker ? (page.asker.you ? "You" : page.asker.name) : "Team request"} at={time(item.createdAt)}>
               <span className="flex shrink-0 items-center gap-1 text-fg-tertiary"
                 title={item.restricted ? "Only the people it names can see this request" : `Everyone in ${item.teamTitle || "the team"} can see this request`}>
                 {item.restricted ? <><Lock aria-hidden size={12} />Restricted</> : item.teamTitle && <><Users aria-hidden size={12} />{item.teamTitle}</>}
               </span>
-              {page.chip && <StatusDot {...page.chip} shape className="ml-auto shrink-0" />}
-            </div>
-            <div className={`${OBJECT} max-w-[80%] px-3.5 py-2`} title={page.asker ? (page.asker.you ? "You" : page.asker.name) : "Team request"}>
-              <Markdown className="selectable md-talk" text={page.words} />
-            </div>
+              {page.chip && <StatusDot {...page.chip} className="ml-auto shrink-0" />}
+            </Voice>
+            <Markdown className="selectable md-talk" text={page.words} />
           </li>
 
           <li className="message mt-2 empty:hidden"><SlackOriginLine work={item.id} /></li>
@@ -125,7 +120,7 @@ export function TeamRequest({ item }: { item: WorkItem }) {
         </ol>
       </Stream>
 
-      <div className="shrink-0 px-5 pb-5">
+      <div className="mx-auto w-full max-w-[700px] shrink-0 px-7 pb-[18px]">
         {team?.error && <p role="alert" className="mb-2 text-xs text-danger">{team.error}</p>}
         {!team?.error && team?.notice && <p role="status" className="mb-2 text-xs text-fg-secondary">{team.notice}</p>}
         <Typing />
@@ -236,7 +231,7 @@ function RunRow({ run, driver, me, columns }: { run: TeamRequestRun; driver: str
   return (
     <PlanRow
       // The card centres a run's one line; a mark beside a single line drops to sit on it (the plan's cells start at the top).
-      mark={<span className={line ? "block" : "mt-2 block"}><ProductMark kind={run.agent} size={16} /></span>}
+      mark={<span className={line ? "mt-[3px] block" : "mt-2 block"}><StateGlyph kind={run.status.tone} /></span>}
       name={run.name}
       nameAfter={run.model && <span className="min-w-0 truncate font-mono text-xs text-fg-tertiary">{run.model}</span>}
       step={line && <span className="block truncate">{line}</span>}

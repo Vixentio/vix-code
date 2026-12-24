@@ -81,17 +81,17 @@
 :is(.md, .md-inline) .md-image { color: var(--vx-text-secondary); }
 :is(.md, .md-inline) .md-image-icon { display: inline; margin-right: 4px; vertical-align: -1px; }
 
-/* A code block: the recessed surface, a quiet language label and a copy button that copies exactly the code. */
+/* A diagram's frame, as a code block's is (packages/ui/src/affect/code-block-clean.tsx). */
 .md .md-codeblock {
   max-width: 100%;
   overflow: hidden;
-  border-radius: var(--radius-panel, 10px);
+  border-radius: var(--radius-card, 8px);
   background: var(--vx-surface-chrome);
   box-shadow: inset 0 0 0 1px var(--vx-hairline);
 }
 .md .md-codeblock-bar {
   display: flex;
-  height: 28px;
+  height: 32px;
   padding: 0 4px 0 12px;
   align-items: center;
   justify-content: space-between;
@@ -99,8 +99,8 @@
   user-select: none;
   -webkit-user-select: none;
 }
-.md .md-lang { font: 11px/16px var(--font-mono); color: var(--vx-text-tertiary); }
-.md .md-copy {
+.md .md-lang { font-size: 12px; line-height: 16px; color: var(--vx-text-secondary); }
+:is(.md, .ui-codec) .md-copy {
   display: inline-flex;
   height: 22px;
   padding: 0 6px;
@@ -111,22 +111,7 @@
   color: var(--vx-text-secondary);
   cursor: pointer;
 }
-.md .md-copy:hover { background: var(--vx-hover-wash); color: var(--vx-text-primary); }
-.md pre {
-  margin: 0;
-  padding: 10px 12px;
-  overflow-x: auto;
-  font-family: var(--font-mono);
-  font-size: var(--vx-code-size, 12px);
-  line-height: 1.5;
-  white-space: pre;
-  overflow-wrap: normal;
-  tab-size: 4;
-  color: var(--vx-text-primary);
-}
-
-.md .md-note { max-width: none; padding: 6px 12px; border-top: 1px solid var(--vx-hairline); font-size: 12px; color: var(--vx-text-secondary); }
-
+:is(.md, .ui-codec) .md-copy:hover { background: var(--vx-hover-wash); color: var(--vx-text-primary); }
 /* A drawn diagram: a picture (ui/Diagram.tsx), at its own size until the message is narrower. */
 .md .md-diagram { padding: 12px; overflow-x: auto; border-radius: 0 0 var(--radius-panel, 10px) var(--radius-panel, 10px); background: var(--vx-surface-content); box-shadow: inset 0 0 0 1px var(--vx-hairline); }
 .md .md-diagram img { display: block; max-width: 100%; height: auto; margin-inline: auto; }
@@ -153,16 +138,3 @@
 .md tbody tr:last-child td { border-bottom: 0; }
 .md .md-center { text-align: center; }
 .md .md-right { text-align: right; }
-
-/* Syntax colours (highlight.js's class names), from the status and agent roles; never the accent. */
-.md pre :is(.hljs-comment, .hljs-quote) { color: var(--vx-text-tertiary); font-style: italic; }
-.md pre :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-template-tag) { color: var(--vx-agent); }
-.md pre :is(.hljs-string, .hljs-regexp, .hljs-symbol, .hljs-char, .hljs-template-variable) { color: var(--vx-success); }
-.md pre :is(.hljs-number, .hljs-literal, .hljs-built_in, .hljs-type, .hljs-attr, .hljs-attribute, .hljs-property, .hljs-variable.language_) { color: var(--vx-warning); }
-.md pre :is(.hljs-title, .hljs-section) { color: var(--vx-text-primary); font-weight: 600; }
-.md pre :is(.hljs-name, .hljs-selector-class, .hljs-selector-id, .hljs-selector-pseudo, .hljs-bullet, .hljs-link) { color: var(--vx-danger); }
-.md pre :is(.hljs-meta, .hljs-params, .hljs-subst) { color: var(--vx-text-secondary); }
-.md pre .hljs-emphasis { font-style: italic; }
-.md pre .hljs-strong { font-weight: 600; }
-.md pre .hljs-addition { color: var(--vx-success); background: var(--vx-success-wash); }
-.md pre .hljs-deletion { color: var(--vx-danger); background: var(--vx-danger-wash); }

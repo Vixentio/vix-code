@@ -1,14 +1,16 @@
-import { Button, ICON_TRIGGER, Menu, MenuItem, OBJECT, PaneTabs, StateGlyph, StatusDot, type PaneTab } from "@vixentio/ui";
-import { Activity, Check, Cloud, Ellipsis, ExternalLink, FileDiff, Folder, GitBranch, Globe, GitFork, GitPullRequest, MessageSquareText, MessagesSquare, PanelRightClose, PanelRightOpen, Pin, Pause, Play, ScrollText, Square, SquareTerminal } from "lucide-react";
-import { lazy, Suspense, useState, useSyncExternalStore, type ReactNode, useEffect } from "react";
+import { Button, ICON_TRIGGER, Menu, MenuItem, OBJECT, PaneTabs, StateGlyph, useWindow, type PaneTab } from "@vixentio/ui";
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { Activity, ChevronLeft, Cloud, Ellipsis, ExternalLink, FileDiff, Folder, GitBranch, Globe, GitFork, GitPullRequest, MessageSquareText, MessagesSquare, PanelRightClose, PanelRightOpen, Pin, Pause, Play, ScrollText, Square, SquareTerminal } from "lucide-react";
+import { lazy, Suspense, useSyncExternalStore, type ReactNode, useEffect } from "react";
 
 import type { Thread } from "../model/thread.ts";
-import type { Lane, Request } from "../model/request.ts";
+import { agentName } from "../model/agents.ts";
+import { cloudCost, modelLabel } from "../model/cloud.ts";
+import { laneAgent, type Lane, type Request } from "../model/request.ts";
 import { usePullPage } from "./usePullPage.ts";
 import { FilesPanel } from "./FilesPanel.tsx";
 import { GitPanel } from "./GitPanel.tsx";
 import { DiffPanel } from "./DiffPanel.tsx";
-import { ProductMark } from "./AgentMarks.tsx";
 import { LaneFindBar } from "./FindBar.tsx";
 import { EarlierItems } from "./EarlierItems.tsx";
 import { Events, Stream, ToolRow } from "./Events.tsx";
@@ -20,10 +22,11 @@ import { useCloudTerminal } from "./useCloudTerminal.ts";
 import { Driver } from "./Team.tsx";
 import { Split } from "./Split.tsx";
 import { WorkerHeader } from "./WorkerHeader.tsx";
+import { TALK } from "./Voice.tsx";
 import { workerTask } from "../model/worker.ts";
 import { THIS_HOST, type StateWord } from "../model/words.ts";
 import { allPublished } from "../model/publication.ts";
-import { CLOUD_HOST, GONE, laneBranch, laneClock, laneFacts, laneWorking, requestTitle, stopControl } from "./selectors.ts";
+import { CLOUD_HOST, GONE, laneBranch, laneClock, laneFacts, laneHost, laneRow, requestTitle, stopControl } from "./selectors.ts";
 import { oneAgent } from "../model/coordinator.ts";
 import { LaneComposer } from "./ThreadView.tsx";
 import { useStore } from "./useStore.ts";
@@ -37,6 +40,8 @@ import { SideChatSheet } from "./SideChat.tsx";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { PAUSE_LIMIT, PAUSED, PAUSING, pauseWatched } from "../model/laneControls.ts";
 import { rightPanel } from "./rightPanel.ts";
+import { agentRow } from "./agentRow.ts";
+import { Markdown } from "./Markdown.tsx";
 
 import { EmptyState } from "./EmptyState.tsx";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
@@ -80,70 +85,43 @@ function useLane(laneId: string, gone: boolean) {
   };
 }
 
-/** The agent's state and its few actions, at the right end of the strip over its conversation: a state word with
- * its clock, then quiet icon buttons (their names are the words the buttons had). `compact` (a worker's strip, where
- * the tab's ring already says it works) keeps the state to its dot and folds the rarer actions into the menu. `more`: the
- * request's own actions, for a request that is this one agent, so it has one menu. */
-export function LaneActions({ laneId, gone = false, compact = false, more }: { laneId: string; gone?: boolean; compact?: boolean; more?: ReactNode }) {
+/** What a person does to one agent: Pause and Stop while it works, and a menu with the rest. `more`: the request's own
+ * actions, for a request that is this one agent, so it has one menu. Its state word is announced, politely and once, when
+ * it changes; the Cube beside its name (or the conversation itself) shows it. */
+export function LaneActions({ laneId, gone = false, more }: { laneId: string; gone?: boolean; more?: ReactNode }) {
   const [, store] = useStore();
   const lane = useLane(laneId, gone);
   if (!lane) return null;
-  const { thread, facts, request, control, pause, stop, clock, sideOpen, canSide, canFork, canWheel, canPause } = lane;
-  const state = pause === "held" ? { tone: "waiting" as const, word: PAUSED } : facts.status;
-  // The button shows the lane's terminal, or puts it away; the shortcut also moves to it (terminal/actions.ts).
-  const wheel = () => toggleLaneTerminal(laneId, false);
-  const side = () => store.lanes.openSide(laneId);
-  // A lane of a request with several can be pinned to the top of its request's lanes in the sidebar.
+  const { thread, facts, request, control, pause, stop, sideOpen, canSide, canFork, canWheel, canPause } = lane;
+  const word = pause === "held" ? PAUSED : facts.status.word;
+  // A lane of a request with several can be pinned to the top of its request's agents.
   const pinnable = !!request && request.lanes.length > 1;
-  const own = canFork || canWheel || pinnable || (compact && ((canSide && !sideOpen) || canPause || !!stop));
+  const own = canFork || canWheel || pinnable || (canSide && !sideOpen) || canPause || !!stop;
   const pauseNow = () => void store.lanes.pause(laneId);
-  // In a worker's strip the tab's ring already says it works: only a state that asks for the person shows here.
-  const loud = state.tone === "needs-you" || state.tone === "failed";
   return (
     <>
-      {/* The lane's state word is announced, politely and once, when it changes (it finished, it asks, it paused). */}
-      <span role="status" className={`flex min-w-0 items-center gap-1.5 text-xs ${compact ? "" : "mr-1"}`}>
-        {/* Paused draws the tree's own two bars, so the strip and the tree say it with one shape. */}
-        {pause === "held" && !compact ? (
-          <span className="flex items-center gap-1.5 text-fg-secondary"><StateGlyph kind="paused" /><span className="@max-[520px]:sr-only">{PAUSED}</span></span>
-        ) : (!compact || loud) && <StatusDot {...state} {...(compact ? { word: undefined } : {})} wordClassName="@max-[520px]:sr-only" />}
-        {compact && <span className="sr-only">{state.word}</span>}
-        {!compact && clock && pause !== "held" && <span className="flex shrink-0 items-center gap-1.5 @max-[600px]:hidden"><span aria-hidden className="text-fg-tertiary">·</span><span className="text-fg-secondary"><Elapsed facts={clock} /></span></span>}
-        {!compact && facts.cost && <span className="flex shrink-0 items-center gap-1.5 @max-[600px]:hidden"><span aria-hidden className="text-fg-tertiary">·</span><span className="font-mono text-[11px] text-fg-secondary tabular-nums">{facts.cost}</span></span>}
-      </span>
-      {!compact && canWheel && (
-        <button type="button" className={ICON_BUTTON} aria-label="Terminal" title={`Terminal: your own shell in this agent’s copy (${shortcutText("terminal")})`} onClick={wheel}>
-          <SquareTerminal size={15} />
-        </button>
-      )}
-      {!compact && canSide && !sideOpen && (
-        <button type="button" className={ICON_BUTTON} aria-label="Ask about this" title="Ask about this work without steering the agent" onClick={side}>
-          <MessagesSquare size={15} />
-        </button>
-      )}
-      {!compact && canPause && (
-        <button type="button" className={ICON_BUTTON} aria-label="Pause" title={`Pause at the agent’s next step (${shortcutText("stopLane")})`} disabled={control?.pausing}
+      <span role="status" className="sr-only">{word}</span>
+      {canPause && (
+        <Tooltip content="Pause at the agent’s next step" shortcut={shortcutText("stopLane")}><button type="button" className={ICON_BUTTON} aria-label="Pause" disabled={control?.pausing}
           onClick={pauseNow}>
           <Pause size={13} fill="currentColor" />
-        </button>
+        </button></Tooltip>
       )}
-      {stop && !compact && (
-        <button type="button" className={ICON_BUTTON} aria-label={stop} title={stop} disabled={thread.stopping} onClick={() => void store.stop(laneId)}>
+      {stop && (
+        <Tooltip><button type="button" className={ICON_BUTTON} aria-label={stop} disabled={thread.stopping} onClick={() => void store.stop(laneId)}>
           <Square size={11} fill="currentColor" />
-        </button>
+        </button></Tooltip>
       )}
       {(own || more) && (
-        <Menu className="shrink-0" label={more ? "Request actions" : "Lane actions"} triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width={more ? "w-72" : "w-64"}>
-          {compact && stop && <MenuItem disabled={thread.stopping} onClick={() => void store.stop(laneId)}><Square size={11} fill="currentColor" />{stop}</MenuItem>}
-          {compact && canPause && <MenuItem disabled={control?.pausing} onClick={pauseNow}><Pause size={12} fill="currentColor" />Pause<kbd className="ml-auto">{shortcutText("stopLane")}</kbd></MenuItem>}
+        <Menu className="shrink-0" label={more ? "Request actions" : "Agent actions"} triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width={more ? "w-72" : "w-64"}>
           {canWheel && <MenuItem onClick={() => void store.openCopy(laneId, "editor")}><ExternalLink size={14} />Open in editor<kbd className="ml-auto">{shortcutText("openEditor")}</kbd></MenuItem>}
           {canWheel && <MenuItem onClick={() => void store.openCopy(laneId, "terminal")}><SquareTerminal size={14} />Open in the Terminal app</MenuItem>}
           {canWheel && <MenuItem onClick={() => void store.openCopy(laneId, "finder")}><Folder size={14} />Reveal in Finder</MenuItem>}
-          {compact && canWheel && <MenuItem onClick={wheel}><SquareTerminal size={14} />Terminal<kbd className="ml-auto">{shortcutText("terminal")}</kbd></MenuItem>}
-          {compact && canSide && !sideOpen && <MenuItem onClick={side}><MessagesSquare size={14} />Ask about this</MenuItem>}
+          {canWheel && <MenuItem onClick={() => toggleLaneTerminal(laneId, false)}><SquareTerminal size={14} />Terminal<kbd className="ml-auto">{shortcutText("terminal")}</kbd></MenuItem>}
+          {canSide && !sideOpen && <MenuItem title="Ask about this work without steering the agent" onClick={() => askBeside(store, laneId)}><MessagesSquare size={14} />Ask about this</MenuItem>}
           {pinnable && (
             <MenuItem onClick={() => store.pinLane(laneId)}>
-              <Pin size={14} />{request!.lanes.find((each) => each.threadId === laneId)?.pinned ? "Unpin in the sidebar" : "Pin to top in the sidebar"}
+              <Pin size={14} />{request!.lanes.find((each) => each.threadId === laneId)?.pinned ? "Unpin" : "Pin to the top of the list"}
             </MenuItem>
           )}
           {canFork && request && (
@@ -171,7 +149,7 @@ export function LaneNotices({ laneId, gone = false }: { laneId: string; gone?: b
   const { thread, isCloud, request, control, pause } = lane;
   const worker = request?.lanes.find((l) => l.threadId === laneId);
   return (
-    // At most about half the pane, scrolling beyond: in a stacked worker pane at 700 pt the dev server, preview
+    // At most about half the pane, scrolling beyond: in a short pane at 700 pt the dev server, preview
     // window and setup rows otherwise pushed the conversation to nothing and the composer under the next pane.
     <div className="max-h-[45%] min-h-0 shrink-0 overflow-y-auto px-5 pt-3 empty:hidden">
       {/* A worker's task from the plan heads its pane as one object, as a started worker does in the planner's. */}
@@ -193,6 +171,12 @@ export function LaneNotices({ laneId, gone = false }: { laneId: string; gone?: b
 /** A view's name where people read it: the lane's diff is its Changes, as source control calls it. */
 const OUTPUT_WORD: Record<OutputTab, string> = { Files: "Files", Git: "Git", Diff: "Changes", Activity: "Activity", Terminal: "Terminal", Browser: "Browser", Raw: "Raw" };
 
+/** "Ask about this": a side chat in the agent's panel, which opens for it. */
+export function askBeside(store: ReturnType<typeof useStore>[1], lane: string, question?: string) {
+  store.lanes.openSide(lane, question);
+  rightPanel.open(lane);
+}
+
 /** `terminal`: the cloud run has one this person may open. */
 function outputTabs(thread: Thread, terminal: boolean): PaneTab<OutputTab>[] {
   // The browser is this computer's, for a lane whose copy is here.
@@ -203,20 +187,27 @@ function outputTabs(thread: Thread, terminal: boolean): PaneTab<OutputTab>[] {
   });
 }
 
-/** Hides a single agent's right panel (its strip's last control) or shows it again (the conversation's strip, while
- * the panel is away). One switch for the window; ⌘\, the palette and Terminal show the panel too. */
-export function PanelToggle() {
+/** Opens a one-agent request's work on the right, or puts it away: what a row does for each agent of a longer request. */
+export function WorkToggle({ lane }: { lane: Lane }) {
   const [state, store] = useStore();
-  const hidden = useSyncExternalStore(rightPanel.subscribe, rightPanel.hidden);
-  // Hiding the panel during a review of its diff leaves the review first (the review is drawn in the panel).
+  const win = useWindow();
+  useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
+  const open = rightPanel.isOpen([lane]);
+  // Putting the panel away during a review of its diff leaves the review first (the review is drawn in it).
   const toggle = () => {
-    if (!hidden && state.view.kind === "thread" && state.view.review) store.closeReview();
-    rightPanel.toggle();
+    // This button gives way to the panel, whose Close has the keys next.
+    if (!open) {
+      rightPanel.open(lane.threadId);
+      win.requestAnimationFrame(() => win.document.querySelector<HTMLElement>("[data-agent-close]")?.focus());
+      return;
+    }
+    if (state.view.kind === "thread" && state.view.review) store.closeReview();
+    rightPanel.close([lane]);
   };
-  const word = hidden ? "Show the agent’s work" : "Hide the agent’s work";
   return (
-    <button type="button" className={ICON_BUTTON} aria-label={word} title={word} aria-expanded={!hidden} onClick={toggle}>
-      {hidden ? <PanelRightOpen size={15} aria-hidden /> : <PanelRightClose size={15} aria-hidden />}
+    <button type="button" aria-expanded={open} data-agent-row={lane.threadId} onClick={toggle} title="Its changes, files, terminal and the rest"
+      className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] text-fg-secondary hover:bg-hover hover:text-fg aria-expanded:bg-selection aria-expanded:text-fg">
+      {open ? <PanelRightClose size={15} aria-hidden /> : <PanelRightOpen size={15} aria-hidden />}Work
     </button>
   );
 }
@@ -229,67 +220,20 @@ function chooseOutput(store: ReturnType<typeof useStore>[1], thread: Thread, nam
   if (thread.cloud) store.outputTab(name === "Diff" ? "diff" : "terminal");
 }
 
-/** A request with one agent, Split: the right panel is the agent's work at full height, its views as icons at the
- * top (Changes, Activity, Terminal, Raw) and the control that hides the panel at its
- * right edge. Its conversation is the left pane's, never printed twice. Changes starts with the branch and Review
- * (an agent's change is published only through Review); review mode opens Changes. An open
- * side chat takes the lower part of this pane. `trailing` is the window's own controls when this strip ends the top
- * row. */
-export function WorkPane({ laneId, review = false, gone = false, big = false, branch = null, onReview, trailing }: {
-  laneId: string; review?: boolean; gone?: boolean;
-  /** Big terminal: the pane fills the work area on its terminal. */
+/** One agent, on the right of its request's conversation: its Cube and name, its program and model in small words, what a
+ * person does to it, and Close. Under them its views: with several agents its own conversation first (its words, its
+ * steps and a composer that steers it; Back returns to the request's tasks, which it opened over), then its changes, files, git, activity, terminal, browser and raw output. A
+ * request with one agent has that conversation on the left already, so its panel is the work alone. An open side chat
+ * takes the lower part. */
+export function AgentPanel({ request, lane: laneRef, review = false, big = false, onReview, onClose, leading }: {
+  request: Request; lane: Lane; review?: boolean;
+  /** Big terminal: the panel fills the work area on its terminal. */
   big?: boolean;
-  /** The copy’s current branch or the published branch (`laneBranch`). */
-  branch?: string | null;
-  /** The request's Review (or its pull request), shown at the top of Changes; absent while reviewing or with nothing to review. */
+  /** One agent's Review (or its pull request), at the top of Changes; absent while reviewing or with nothing to review. */
   onReview?: { label: string; run: () => void };
-  trailing?: ReactNode;
-}) {
-  const [, store] = useStore();
-  useSyncExternalStore(laneView.subscribe, laneView.version);
-  const lane = useLane(laneId, gone);
-  const terminal = useCloudTerminal(lane?.thread.cloud);
-  if (!lane) return null;
-  const { thread, facts, isCloud, sideOpen } = lane;
-  const tab = review && !isCloud ? "Diff" : big ? "Terminal" : shownTab(laneView.tab(laneId, defaultTab(isCloud)), isCloud, terminal);
-  // One agent's lane is named after its agent, which says nothing about the copy: its request's title does.
-  const laneName = lane.request && oneAgent(lane.request) ? requestTitle(lane.request) : lane.request?.lanes.find((item) => item.threadId === laneId)?.name;
-  const body = <OutputBody thread={thread} tab={tab} gone={gone} branch={branch} review={review} onReview={onReview} big={big} name={laneName} />;
-  return (
-    <section className="@container flex h-full flex-col" aria-label={`${facts.agent}’s work`}>
-      <PaneTabs label={`${facts.agent}’s work`} tabs={outputTabs(thread, terminal)} value={tab}
-        onChange={(name) => { if (big) laneView.leaveBig(); chooseOutput(store, thread, name); }}
-        icons drag trailing={<>
-          {trailing}
-          {trailing && !big && <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />}
-          {!big && <PanelToggle />}
-        </>} />
-      {sideOpen ? (
-        // While the side chat is open it takes the larger share (its own remembered proportion), so its question and
-        // answer aren't cramped; closing it gives the work its whole height again.
-        <div className="min-h-0 flex-1">
-          <Split key="side" direction="vertical" label="Resize the agent’s work and side chat" name="vertical-side" initialSize={36} minSizes={[18, 40]}>
-            {body}
-            <SideChatSheet key={laneId} thread={laneId} agent={facts.agent} />
-          </Split>
-        </div>
-      ) : body}
-    </section>
-  );
-}
-
-/** A worker of a plan, Split: its own strip ([mark, ring, name], then its work as tabs), its own conversation and its
- * own composer. Choosing a work tab replaces the conversation; the name tab brings it back. ⌘\ and the palette's
- * "Show diff/activity/terminal" change the lane's output tab, which brings this pane to that tab. */
-export function WorkerPane({ request, lane: laneRef, composerLabel, close, top = false, trailing }: {
-  request: Request; lane: Lane;
-  /** The composer's accessible name: "Message to the agent" for the followed lane, "Message to <name>" below it. */
-  composerLabel: string;
-  /** Present: this pane can be closed (the second pane; the followed one stays). */
-  close?: { label: string; run: () => void };
-  /** The strip is the window's top row. */
-  top?: boolean;
-  trailing?: ReactNode;
+  onClose: () => void;
+  /** The window's own controls, when this panel is the first of the top row. */
+  leading?: ReactNode;
 }) {
   const [, store] = useStore();
   useSyncExternalStore(laneView.subscribe, laneView.version);
@@ -297,65 +241,83 @@ export function WorkerPane({ request, lane: laneRef, composerLabel, close, top =
   const gone = !!laneRef.gone;
   const lane = useLane(laneId, gone);
   const terminal = useCloudTerminal(lane?.thread.cloud);
+  const single = oneAgent(request);
+  const { status } = laneRow(request, laneRef);
+  const paused = lane?.pause === "held";
+  const title = single ? "Work" : laneRef.name;
+  // The program, its model, where it runs and what it used: small words, never a mark.
+  const cloudModel = laneRef.cloud?.model ? modelLabel(laneRef.cloud.model) : null;
+  const small = [lane?.facts.agent ?? agentName(laneAgent(laneRef)), lane?.facts.model ?? cloudModel, laneHost(request, laneRef) === CLOUD_HOST ? CLOUD_HOST : null].filter(Boolean).join(", ");
+  const views = lane ? outputTabs(lane.thread, terminal) : [];
   const output = lane ? shownTab(laneView.tab(laneId, defaultTab(lane.isCloud)), lane.isCloud, terminal) : "Diff";
-  const asks = laneView.asks(laneId);
-  // The conversation shows while the lane's output tab is the one it was, and nothing asked for a view, since the name
-  // tab was chosen: any ask (a tab here, ⌘\, the palette, Run again or a run action, even for the tab it has) shows the
-  // output. A tab set before this pane opened opens on it.
-  const [chatAt, setChatAt] = useState<{ tab: OutputTab; asks: number } | null>(() => (lane && output !== defaultTab(lane.isCloud) ? null : { tab: output, asks }));
-  if (!lane) return null;
-  const { thread, facts, sideOpen } = lane;
-  const chat = chatAt?.tab === output && chatAt.asks === asks;
-  // One tab (the worker: its mark, its ring, its name, close) and one switch for what the pane shows: its conversation,
-  // or its diff, activity, terminal or raw output. The strip stays as calm as a conversation's.
-  const tabs: PaneTab<"chat">[] = [
-    { value: "chat", label: laneRef.name, icon: <ProductMark kind={facts.agentKind ?? ""} size={14} />, busy: laneWorking(facts, lane.pause === "held"), title: `${laneRef.name} · ${facts.agent}`, ...(close ? { close } : {}) },
-  ];
-  const views = outputTabs(thread, terminal);
-  const ShownIcon = chat ? MessageSquareText : OUTPUT_ICONS[output];
-  const shownWord = chat ? "Conversation" : OUTPUT_WORD[output];
-  const conversation = (
+  const chat = !!lane && !single && !big && !review && laneView.talking(laneId);
+  const shown = review && !lane?.isCloud ? "Diff" : big ? "Terminal" : output;
+  const name = single ? requestTitle(request) : laneRef.name;
+  const body = !lane ? <Unstarted request={request} lane={laneRef} /> : chat ? (
     <div className="relative flex h-full min-h-0 flex-col" data-find-scope="">
       <LaneNotices laneId={laneId} gone={gone} />
-      <LaneFindBar items={thread.items} lane />
+      <LaneFindBar items={lane.thread.items} lane />
       <Stream>
-        <ol className="pt-3 pb-4 leading-5 wrap-anywhere">
-          <EarlierItems thread={thread.id} />
-          <Events items={thread.items} active={facts.active} lane agent={facts.agentKind ?? undefined} />
+        <ol className={`${TALK} pt-5 pb-4`}>
+          <EarlierItems thread={laneId} />
+          <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} />
         </ol>
       </Stream>
-      <LaneComposer request={request} followed={laneRef} label={composerLabel} />
+      <div className="mx-auto w-full max-w-[700px] shrink-0 px-5 pb-4"><LaneComposer request={request} followed={laneRef} /></div>
     </div>
-  );
+  ) : <OutputBody thread={lane.thread} tab={shown} gone={gone} branch={laneBranch(request, laneRef)} review={review} onReview={onReview} big={big} name={name} />;
+  const tabs: PaneTab<OutputTab | "Talk">[] = [
+    ...(single || big ? [] : [{ value: "Talk" as const, label: "Conversation", icon: <MessageSquareText size={15} aria-hidden /> }]), ...views,
+  ];
   return (
-    <section className="@container flex h-full min-h-0 flex-col" aria-label={`${laneRef.name}, ${facts.agent}`}>
-      <PaneTabs label={`${laneRef.name}’s views`} tabs={tabs} value="chat" drag={top}
-        onChange={() => setChatAt({ tab: output, asks })}
-        trailing={<>
-          <Menu className="shrink-0" label={`Show in ${laneRef.name}’s pane: ${shownWord}`} triggerClassName={ICON_TRIGGER}
-            trigger={<ShownIcon size={15} aria-hidden />} place="below-right" width="w-48">
-            <MenuItem aria-current={chat || undefined} onClick={() => setChatAt({ tab: output, asks })}>
-              <MessageSquareText size={14} aria-hidden />Conversation{chat && <Check size={14} aria-hidden className="ml-auto" />}
-            </MenuItem>
-            {views.map((view) => (
-              <MenuItem key={view.value} aria-current={(!chat && output === view.value) || undefined}
-                onClick={() => { setChatAt(null); chooseOutput(store, thread, view.value); }}>
-                {view.icon}{view.label}{!chat && output === view.value && <Check size={14} aria-hidden className="ml-auto" />}
-              </MenuItem>
-            ))}
-          </Menu>
-          <LaneActions laneId={laneId} gone={gone} compact />
-          {trailing && <><span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />{trailing}</>}
-        </>} />
+    <section className="@container flex h-full min-h-0 flex-col" aria-label={single ? "The agent’s work" : `${laneRef.name}, ${small}`}>
+      <div className="flex h-12 shrink-0 items-stretch border-b border-hairline">
+        {leading}
+        <header data-tauri-drag-region="deep" className="flex min-w-0 flex-1 items-center gap-2 pr-3 pl-5">
+          {!single && !big && <Tooltip content="Back to tasks" shortcut="Esc"><button type="button" data-agent-close className={`${ICON_BUTTON} -ml-2.5`} aria-label="Back to tasks" onClick={onClose}><ChevronLeft size={16} aria-hidden /></button></Tooltip>}
+          <StateGlyph kind={paused ? "paused" : status.tone} />
+          <h2 className="max-w-[60%] min-w-12 truncate font-semibold @lg:shrink-0">{title}</h2>
+          <span className="min-w-0 flex-1 basis-0 truncate text-fg-tertiary" title={small}>{small}
+            {lane?.clock && <>, <Elapsed facts={lane.clock} /></>}{lane?.facts.cost && <>, <span className="tabular-nums">{lane.facts.cost}</span></>}
+          </span>
+          {/* A one-agent request's actions are in its conversation's strip. */}
+          {lane && !single && <LaneActions laneId={laneId} gone={gone} />}
+          {(single || big) && <Button data-agent-close className="ml-1 shrink-0" onClick={onClose}>{big ? "Leave big terminal" : <>Close <span className="hidden font-normal text-fg-tertiary @sm:inline">Esc</span></>}</Button>}
+        </header>
+      </div>
+      {lane && (
+        <PaneTabs label={single ? "The agent’s views" : `${laneRef.name}’s views`} tabs={tabs} value={chat ? "Talk" : shown} icons named className="border-b-0! px-2"
+          onChange={(next) => {
+            if (big) laneView.leaveBig();
+            if (next === "Talk") laneView.talk(laneId);
+            else chooseOutput(store, lane.thread, next);
+          }} />
+      )}
       <div className="min-h-0 flex-1">
-        {chat && sideOpen ? (
-          <Split key="side" direction="vertical" label="Resize agent events and side chat" name="vertical-side" initialSize={36} minSizes={[18, 40]}>
-            {conversation}
-            <SideChatSheet key={laneId} thread={laneId} agent={facts.agent} />
+        {lane?.sideOpen ? (
+          // An open side chat takes the larger share (its own remembered proportion), so its question and answer aren't
+          // cramped; closing it gives the work its whole height again.
+          <Split key="side" direction="vertical" label="Resize the agent’s work and side chat" name="vertical-side" initialSize={36} minSizes={[18, 40]}>
+            {body}
+            <SideChatSheet key={laneId} thread={laneId} agent={lane.facts.agent} />
           </Split>
-        ) : chat ? conversation : <OutputBody thread={thread} tab={output} gone={gone} branch={laneBranch(request, laneRef)} name={laneRef.name} />}
+        ) : body}
       </div>
     </section>
+  );
+}
+
+/** An agent that hasn't started: what it was asked to do, what it may cost, and what it waits for. */
+function Unstarted({ request, lane }: { request: Request; lane: Lane }) {
+  const { step } = laneRow(request, lane);
+  const cap = lane.cloud?.capMilli ?? null;
+  return (
+    <div className="h-full overflow-auto px-5 py-5 wrap-anywhere">
+      {!lane.cancelled && <p className="text-fg-secondary">{agentRow(request, lane).doing}.</p>}
+      {cap !== null && <p className="mt-1 text-xs text-fg-secondary">{cloudCost({ costMilli: null, capMilli: cap })}</p>}
+      <Markdown className="selectable md-talk mt-4" text={lane.brief || step} />
+      {lane.areas.length > 0 && <p className="mt-3 text-xs text-fg-secondary">Areas: {lane.areas.join(", ")}</p>}
+    </div>
   );
 }
 

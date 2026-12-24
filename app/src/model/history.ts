@@ -35,6 +35,7 @@ export function placeKey(view: Place): string {
     case "bot":
     case "goal":
     case "terminal":
+    case "browser":
     case "hosted":
       return `${view.kind}:${view.id ?? ""}`;
     case "session":
@@ -46,14 +47,15 @@ export function placeKey(view: Place): string {
   }
 }
 
-/** What the places can be checked against: the store's requests, this computer's bots, the runs hosted here and
- *  the project terminals. */
+/** What the places can be checked against: the store's requests, this computer's bots, the runs hosted here,
+ *  the project terminals and the browser tabs. */
 export interface Places {
   requests: Readonly<Record<string, unknown>>;
   localBots?: { list: readonly { id: string }[] };
   goals?: { list: readonly { id: string }[] };
   host?: { live: { tasks: readonly { id: string }[] } };
   terminalPages?: readonly { id: string }[];
+  browser?: { pages: readonly string[] };
 }
 
 /** Whether a place can still be shown: its request, bot or hosted run is still here. Pages always can. */
@@ -69,6 +71,8 @@ export function placeExists(view: Place, places: Places): boolean {
       return !!places.host?.live.tasks.some((task) => task.id === view.id);
     case "terminal":
       return !!places.terminalPages?.some((page) => page.id === view.id);
+    case "browser":
+      return !!view.id && !!places.browser?.pages.includes(view.id);
     default:
       return true;
   }

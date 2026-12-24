@@ -11,7 +11,7 @@ import { useComfort } from "../comfortStore.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { useStore } from "./useStore.ts";
 
-const COLUMNS: readonly (readonly ShortcutScope[])[] = [["app", "lanes"], ["terminal", "needsYou", "composer", "diff", "grid"]];
+const COLUMNS: readonly (readonly ShortcutScope[])[] = [["app", "lanes"], ["terminal", "needsYou", "composer", "diff"]];
 
 function Keys({ id }: { id: ShortcutId }) {
   const { keys, after } = shortcutBinding(id);

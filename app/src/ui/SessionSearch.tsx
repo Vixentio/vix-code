@@ -10,6 +10,7 @@ import type { View } from "../store.ts";
 import { ProductMark } from "./AgentMarks.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { laneFind } from "./laneFind.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { clockTime } from "./selectors.ts";
 import { SessionSearchCard, useSessionIndex } from "./SessionIndex.tsx";
 import { useStore } from "./useStore.ts";
@@ -90,6 +91,7 @@ export function SessionSearch({ view }: { view: Extract<View, { kind: "search" }
     setOpening(hit.id + result.key);
     const there = await store.openChatResult(result);
     setOpening(null);
+    rightPanel.goTo(store, result.requestId, result.threadId);
     // The lane's stream mounts on the next frames; its find bar then starts at this row.
     await frame();
     await frame();

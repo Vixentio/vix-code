@@ -6,8 +6,9 @@
 //   Started when the window opens (seedDemo): the refunds plan approved and running in Split (the request it opens on),
 //   a cloud plan of Acme's, a plan to approve, a request waiting on a question, one working, one failed and one
 //   stopped. preview.ts adds hosting (an ask and a hosted run), the team's work, the bots and the teams' routines.
-//   &view=grid, &open=usage|work|bots|review: see the end of seedDemo.
+//   &open=usage|work|bots|review: see the end of seedDemo.
 
+import { rightPanel } from "../ui/rightPanel.ts";
 import type { Store } from "../store.ts";
 import type { Request } from "../model/request.ts";
 import { previewPages } from "./pages.ts";
@@ -30,7 +31,7 @@ const ACME_WEB = "22222222-2222-4222-8222-222222222222";
 const STARTED_LIVE = new Set(["Partial refunds for EU orders", "Retry webhooks with capped backoff"]);
 /** realData.ts's stress cases: a 300-character word in the long request and in the question of the one that asks. */
 const STRESS = new Set([LONG_TITLE, "Run the archive tests on the signer"]);
-/** What three of realData.ts's requests from earlier today reported, so the status bar and Usage have today's figures. */
+/** What three of realData.ts's requests from earlier today reported, so Usage has today's figures. */
 const REPORTED_TODAY: Record<string, { activeMs: number; costUSD: number; turns: number }> = {
   "Fix rounding": { activeMs: 6 * 60_000 + 40_000, costUSD: 0.31, turns: 2 },
   "Explain why the March VAT report differs from the ledger by 0.02": { activeMs: 4 * 60_000 + 10_000, costUSD: 0.22, turns: 1 },
@@ -192,15 +193,14 @@ export async function seedDemo(store: Store, { play, task, refunds, chart, state
   await store.approveRequest(split);
   store.show({ kind: "thread", id: split });
 
-  // `&view=grid` shows it in Grid; `&open=usage|work|bots` opens that place, `&open=review` reviews the orders table's
-  // empty state (ready for review), `&open=lane` follows a request with one agent (its right panel beside it). The
-  // rail's `&page=…` works too (preview.ts).
+  // `&open=usage|work|bots` opens that place, `&open=review` reviews the orders table's
+  // empty state (ready for review), `&open=lane` opens a request with one agent and its work beside it. The
+  // sidebar's `&page=…` works too (preview.ts).
   const params = new URLSearchParams(location.search);
-  if (params.get("view") === "grid") store.setLayout(split, "grid");
   const open = params.get("open");
   if (open === "usage" || open === "work" || open === "bots") store.show({ kind: open });
   // The revenue chart's request: one agent, working.
-  if (open === "lane") store.show({ kind: "thread", id: running });
+  if (open === "lane") rightPanel.openAgent(store, running, running);
   if (open === "review") {
     const waiting = Object.values(store.get().requests).find((request) => request.title === "Empty state for the orders table");
     if (waiting) await store.review(waiting.id);

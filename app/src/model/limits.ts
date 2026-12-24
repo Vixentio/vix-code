@@ -1,7 +1,7 @@
 // Each agent's own subscription limits (engine `agentLimitsV1`, `agents.limits`): its usage-limit windows (Claude Code's
 // 5-hour and weekly windows from its own `rate_limit_event` lines, Codex's from its `account/rateLimits/read`), with
 // the share used and the reset, exactly as the agent reported them. Never an estimate: an agent that reported nothing
-// reads "Not reported". Pure: the engine's answer in, rows and words out. The status bar's meters and their panel
+// reads "Not reported". Pure: the engine's answer in, rows and words out. The meters and their panel
 // (AgentLimits.tsx, UsagePanel.tsx), Settings › AI accounts and the menu bar all read these, so they never disagree.
 
 import { DEFAULT_PROFILE, profileName, resetWords, type Profile } from "./laneOptions.ts";
@@ -188,7 +188,7 @@ export function stateWords(state: LimitState): string {
   }
 }
 
-/** The status bar's meter for one agent: its window nearest its limit, only from what it reported. */
+/** One agent's meter: its window nearest its limit, only from what it reported. */
 export interface LimitMeter {
   agent: string;
   window: LimitWindow;

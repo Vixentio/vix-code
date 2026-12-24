@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, CardState, DIALOG, ICON_TRIGGER, Menu, MenuItem, OBJECT } from "@vixentio/ui";
 import { ArrowRight, Cloud, CloudUpload, Ellipsis, LockKeyhole } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -86,13 +87,8 @@ export function MoveConsent() {
       })}
       <div className="space-y-3 py-4 leading-5">
         <p>The recorded change moves with the project and revision details needed to apply it. The cloud host can already read the team request. {THIS_HOST.name} stops only after the cloud takes over.</p>
-        <label className="flex cursor-pointer items-start gap-2">
-          <input type="checkbox" className="mt-1 shrink-0 accent-fg" checked={history} disabled={pending} onChange={e => include(e.target.checked)} />
-          <span>
-            <span className="font-medium">Include the conversation</span>
-            <span className="block text-xs leading-5 text-fg-secondary">Adds the request, plan, constraints and validation notes, plus recent guidance and recent agent messages.</span>
-          </span>
-        </label>
+        <Checkbox checked={history} disabled={pending} onChange={e => include(e.target.checked)} label={<span className="font-medium">Include the conversation</span>}
+          description="Adds the request, plan, constraints and validation notes, plus recent guidance and recent agent messages." />
         <p className="text-xs leading-5 text-fg-secondary">Logins, local MCP servers, environment variables, personal settings, private CLI history and tool output stay on {THIS_HOST.inSentence}.</p>
         <p className="flex items-start gap-2 text-xs leading-5 text-fg-secondary">
           <LockKeyhole size={14} className="mt-0.5 shrink-0" />

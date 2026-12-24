@@ -10,7 +10,7 @@ repository. With an older server, or with pages off for the team, none of this s
 - **Again** from the same file is the next version: it takes the place of the one before, and comments say which version
   they were about. Which file became which page is kept on this computer (`vixcode.teamPages`), so from another computer
   the file becomes a new page.
-- **Team pages**, in the rail's More menu, lists them. Open page shows one in the preview window. The page is read again
+- **Team pages**, in the sidebar's More menu, lists them. Open page shows one in the preview window. The page is read again
   when it's opened and by Refresh.
 - **Send to the agent** on a comment shows the words first, as a teammate's quoted words. For a request on this computer
   they go into its message box, unsent. For a teammate's request they are guidance, and whoever drives it decides.

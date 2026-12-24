@@ -67,7 +67,7 @@ export function previewRunHost(): Record<string, unknown> {
   return { host: jun, hostName: "Jun Ortiz", hostKind: "mac" };
 }
 
-/** `&computers=open`: focus the status bar's computers line so its list shows, as a person tabbing to it sees it. */
+/** `&computers=open`: focus Usage's computers line so its list shows, as a person tabbing to it sees it. */
 export function openComputers() {
   if (new URLSearchParams(location.search).get("computers") !== "open") return;
   setTimeout(() => document.querySelector<HTMLButtonElement>("footer button[aria-describedby]")?.focus(), 400);

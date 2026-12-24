@@ -84,7 +84,7 @@ for (const theme of ["light", "dark"] as const) {
       assert.ok(ratio(v(text), wash) >= 4.5, `${theme}: --${text} on its wash is ${ratio(v(text), wash).toFixed(2)}`);
       assert.ok(ratio(v("vx-text-primary"), wash) >= 4.5, `${theme}: code on the ${text} wash`);
     }
-    // A code block is the chrome surface (markdown.css); comments are tertiary, keywords the agent's violet.
+    // A code block is the chrome surface (markdown.css); its own colours are measured below.
     for (const text of ["vx-text-tertiary", "vx-text-secondary", "vx-agent", "vx-success", "vx-warning", "vx-danger"]) {
       assert.ok(ratio(v(text), surfaces.chrome) >= 4.5, `${theme}: --${text} in a code block is ${ratio(v(text), surfaces.chrome).toFixed(2)}`);
     }
@@ -120,7 +120,6 @@ for (const theme of ["light", "dark"] as const) {
 
 test("light keeps its surfaces apart: the work area, the chrome and the selection are three steps, white the lightest", () => {
   const p = palette("light");
-  assert.equal(p["vx-surface-content"], "#FFFFFF");
   assert.ok(luminance(p["vx-surface-chrome"]!) < luminance(p["vx-surface-content"]!));
   assert.ok(luminance(p["vx-selection"]!) < luminance(p["vx-surface-chrome"]!));
   // A grey fill alone would vanish on the chrome, so a light filled control carries an edge (base.css).
@@ -292,6 +291,15 @@ for (const theme of ALL_THEMES) {
       }
       assert.ok(ratio(v("vx-text-primary"), v("vx-fill")) >= 4.5, `${tag}: text on fill`);
       assert.ok(ratio(v("vx-text-tertiary"), v("vx-fill")) >= 3, `${tag}: chevron on fill`);
+      // "Needs you": its words on the yellow, and the Cube's ink outline on it (the yellow alone is never the only sign).
+      assert.ok(ratio(v("vx-signal-label"), v("vx-signal")) >= 4.5, `${tag}: "Needs you" on its yellow`);
+      // Code, on the work area, in a code block and on a diff's added and removed lines.
+      const under = { content: surfaces.content, chrome: surfaces.chrome, added: over(v("vx-success"), surfaces.content, 0.12), removed: over(v("vx-danger"), surfaces.content, 0.1) };
+      for (const role of ["keyword", "function", "type", "string", "comment", "line"]) {
+        for (const [where, surface] of Object.entries(under)) {
+          assert.ok(ratio(v(`vx-syn-${role}`), surface) >= 4.5, `${tag}: code's ${role} on ${where} is ${ratio(v(`vx-syn-${role}`), surface).toFixed(2)}`);
+        }
+      }
       for (const [kind, token] of Object.entries(GLYPH_TOKEN)) {
         for (const [where, surface] of Object.entries({ content: surfaces.content, chrome: surfaces.chrome, selection: surfaces.selection })) {
           assert.ok(ratio(v(token), surface) >= 3, `${tag}: ${kind} glyph on ${where}`);

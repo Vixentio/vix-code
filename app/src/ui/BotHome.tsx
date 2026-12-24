@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { BrandMark, BusyRing, Button, FIELD, ICON_TRIGGER, OBJECT, PaneTabs, Select, StateGlyph, SwitchTrack, type PaneTab } from "@vixentio/ui";
 import { COMPOSER_BOX, sendClass } from "./Composer.tsx";
 import {
@@ -25,6 +26,7 @@ import { MemoryTab, SwitchLine } from "./BotMemory.tsx";
 import { useAvatarField } from "./AvatarPicker.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { TalkLoading } from "./PageLoading.tsx";
 import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 
@@ -59,7 +61,8 @@ export function BotHome({ id, tab = "home" }: { id: string; tab?: BotTab }) {
 
   if (!available) return <Empty>{state.engine.state === "ready" ? UPDATE_ENGINE : "Waiting for the engine…"}</Empty>;
   if (!bot) {
-    return <Empty>{localBots.loadedAt === null ? "Reading your bots…" : localBots.failure ?? "This bot isn’t on this computer any more."}</Empty>;
+    if (localBots.loadedAt === null) return <section className="h-full bg-surface-content px-8 pt-16"><TalkLoading label="Reading your bots…" className="mx-auto max-w-[720px]" /></section>;
+    return <Empty>{localBots.failure ?? "This bot isn’t on this computer any more."}</Empty>;
   }
   // An older engine keeps no memory: the tab isn't there, and an address that names it opens Home.
   const tabs = state.engine.features?.botMemory === "available" ? PANEL_TABS : PANEL_TABS.filter((t) => t.value !== "memory");
@@ -167,7 +170,7 @@ function Conversation({ bot }: { bot: LocalBot }) {
             </Button>
           )}
           {thread?.error && <p role="alert" className="mt-4 text-danger">{thread.error}</p>}
-          {!thread || (thread.loading && !thread.items.length) ? <p className="mt-8 text-fg-tertiary">Reading its messages…</p>
+          {!thread || (thread.loading && !thread.items.length) ? <TalkLoading label="Reading its messages…" className="mt-8" />
             : !items.length ? <Setup bot={bot} />
             : items.map((item) => item.kind === "marker"
               ? <p key={`m${item.at}`} data-chat={`m${item.at}`} tabIndex={-1} className="mt-6 flex min-h-7 scroll-mt-4 items-center gap-2.5 text-[13px] text-fg-secondary outline-none">
@@ -368,14 +371,14 @@ function HomeTab({ bot }: { bot: LocalBot }) {
           <div className="flex min-w-0 items-center gap-2">
             <h2 className="title-section min-w-0 flex-1 truncate" title={bot.name}>{bot.name}</h2>
             <div className="-my-1 -mr-1 flex shrink-0 items-center gap-0.5">
-              <button type="button" className={ICON_TRIGGER} aria-label={action.label} title={action.title === action.label ? action.label : `${action.label} · ${action.title}`}
-                disabled={action.disabled} onClick={action.run}><action.Icon size={15} aria-hidden /></button>
-              <button type="button" className={ICON_TRIGGER} aria-label={bot.enabled ? "Pause its schedule" : "Resume its schedule"}
-                title={bot.enabled ? "Pause its schedule: it runs only when you press Run now" : "Resume its schedule"} disabled={busy}
+              <Tooltip content={action.title === action.label ? action.label : `${action.label} · ${action.title}`}><button type="button" className={ICON_TRIGGER} aria-label={action.label}
+                disabled={action.disabled} onClick={action.run}><action.Icon size={15} aria-hidden /></button></Tooltip>
+              <Tooltip content={bot.enabled ? "Pause its schedule: it runs only when you press Run now" : "Resume its schedule"}><button type="button" className={ICON_TRIGGER} aria-label={bot.enabled ? "Pause its schedule" : "Resume its schedule"}
+                disabled={busy}
                 onClick={() => void store.localBots.save({ ...formOf(bot), enabled: !bot.enabled })}>
                 {bot.enabled ? <CirclePause size={15} aria-hidden /> : <CirclePlay size={15} aria-hidden />}
-              </button>
-              <button type="button" className={ICON_TRIGGER} aria-label="Settings" title="Settings" onClick={settings}><Settings2 size={15} aria-hidden /></button>
+              </button></Tooltip>
+              <Tooltip><button type="button" className={ICON_TRIGGER} aria-label="Settings" onClick={settings}><Settings2 size={15} aria-hidden /></button></Tooltip>
             </div>
           </div>
           <p className="mt-1 flex min-w-0 items-start gap-1.5 text-xs leading-4 text-fg-secondary" title={line.word}>

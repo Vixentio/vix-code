@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useWindow } from "@vixentio/ui/window";
 import { BrandMark, Button, ICON_TRIGGER, OBJECT, SCRIM, Select, SHEET, SHEET_TITLE, sourceBrand, StatusDot, SwitchTrack } from "@vixentio/ui";
 import {
@@ -160,7 +161,7 @@ function Templates({ inert, chosen, onChoose, onUse, close }: {
       <header className="flex h-14 shrink-0 items-center gap-2 border-b border-hairline pr-3 pl-5">
         <h2 id="new-bot-title" className={`${SHEET_TITLE} mr-auto`}>New bot</h2>
         <Button onClick={() => onUse("blank")} disabled={!!full} title="Start from nothing: you write its instructions"><Plus size={13} aria-hidden />Blank bot</Button>
-        <button type="button" className={ICON_TRIGGER} aria-label="Close" title="Close" onClick={close}><X size={15} aria-hidden /></button>
+        <Tooltip><button type="button" className={ICON_TRIGGER} aria-label="Close" onClick={close}><X size={15} aria-hidden /></button></Tooltip>
       </header>
       {full && <PlanLine line={full} className="shrink-0 border-b border-hairline px-5 py-2.5" />}
       <div className="flex min-h-0 flex-1">
@@ -344,7 +345,7 @@ function BotFormSheet({ layered, back, close }: { layered: boolean; back: () => 
         className={`absolute top-[12vh] left-1/2 flex max-h-[80vh] w-[min(540px,calc(100vw-48px))] -translate-x-1/2 flex-col overflow-hidden ${SHEET}`}>
         <header className="flex h-12 shrink-0 items-center pr-3 pl-5">
           <h2 id="new-bot-form-title" className={`${SHEET_TITLE} mr-auto`}>New bot</h2>
-          <button type="button" className={ICON_TRIGGER} aria-label="Close" title="Close" onClick={close}><X size={15} aria-hidden /></button>
+          <Tooltip><button type="button" className={ICON_TRIGGER} aria-label="Close" onClick={close}><X size={15} aria-hidden /></button></Tooltip>
         </header>
         <form id={formId} className="min-h-0 flex-1 overflow-auto px-5 pb-5" onSubmit={(e) => { e.preventDefault(); void save(); }}>
           <div className="flex items-start gap-3">

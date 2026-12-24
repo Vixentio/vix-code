@@ -1,12 +1,12 @@
 import { Button, FIELD, Segmented, StatusDot, SwitchTrack } from "@vixentio/ui";
-import { AppWindow, ArrowLeft, ArrowRight, Globe, MousePointerClick, Plus, RotateCw, Square, X } from "lucide-react";
-import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { AppWindow, Globe, MousePointerClick, Plus, Square, X } from "lucide-react";
+import { useEffect, useId, useState } from "react";
 
 import { addressPlaceholder, agentBanner, BROWSER_WORDS, levelTone, MAX_TABS, namedWidth, PAGE_WIDTHS, shownTab, tabName, typedWidth, WIDTH_LIMITS, type PageWidth } from "../model/browser.ts";
+import { AddressRow, ICON } from "./AddressRow.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { useStore } from "./useStore.ts";
 
-const ICON = "grid size-7 shrink-0 place-items-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40";
 const LEVEL_CLASS = { danger: "text-danger", warning: "text-warning", quiet: "text-fg-secondary" } as const;
 /** How often an open console reads the tab's newest lines. */
 const CONSOLE_EVERY_MS = 1500;
@@ -23,6 +23,7 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
   const lane = lanes[thread];
   const view = ui[thread] ?? {};
   const tab = shownTab(lane);
+  const pick = support?.pick === true;
   const running = state.environments.lanes[thread]?.state === "running";
   const agents = state.engine.features?.browser === "available";
   const banner = agentBanner(lane, agent);
@@ -73,7 +74,12 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
         <button type="button" className={ICON} aria-label="New tab at the dev server" title={full ? `At most ${MAX_TABS} tabs` : running ? "New tab at the dev server" : BROWSER_WORDS.noServer}
           disabled={full || !running || view.busy} onClick={() => void store.browser.open(thread, null)}><Plus size={14} aria-hidden /></button>
       </div>
-      <AddressRow thread={thread} />
+      <AddressRow tab={tab} placeholder={addressPlaceholder(state.environments.lanes[thread]?.port)}
+        go={(address) => void (tab ? store.browser.navigate(thread, tab.id, address) : store.browser.open(thread, address))}
+        back={(id) => void store.browser.back(thread, id)} forward={(id) => void store.browser.forward(thread, id)} reload={(id) => void store.browser.reload(thread, id)}>
+        <button type="button" className={ICON} aria-label="Pick an element" title={pick ? "Pick an element" : "Picking an element needs a newer macOS."}
+          disabled={!tab || !pick || view.picking} onClick={() => tab && void store.browser.pick(thread, tab.id)}><MousePointerClick size={14} aria-hidden /></button>
+      </AddressRow>
       {(view.error || view.notice || view.picking) && (
         <p role={view.error ? "alert" : "status"} className={`shrink-0 border-b border-hairline px-3 py-1.5 text-xs ${view.error ? "text-danger" : "text-fg-secondary"}`}>
           {view.error ?? (view.picking ? "Click an element in the browser window. Esc cancels." : view.notice)}
@@ -118,40 +124,6 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
       </div>
       <Footer thread={thread} agents={agents} />
     </section>
-  );
-}
-
-/** Back, forward, reload, the address (Enter goes there), and Pick an element, for the shown tab. */
-function AddressRow({ thread }: { thread: string }) {
-  const [state, store] = useStore();
-  const lane = state.browser.lanes[thread];
-  const view = state.browser.ui[thread] ?? {};
-  const tab = shownTab(lane);
-  const pick = state.browser.support?.pick === true;
-  const [address, setAddress] = useState(tab?.url ?? "");
-  const editing = useRef(false);
-  // The field follows the page while the person isn't typing in it.
-  useEffect(() => { if (!editing.current) setAddress(tab?.url ?? ""); }, [tab?.id, tab?.url]);
-  const go = (event: FormEvent) => {
-    event.preventDefault();
-    const typed = address.trim();
-    if (!typed) return;
-    editing.current = false;
-    void (tab ? store.browser.navigate(thread, tab.id, typed) : store.browser.open(thread, typed));
-  };
-  return (
-    <form className="flex h-10 shrink-0 items-center gap-0.5 border-b border-hairline px-1.5" onSubmit={go}>
-      <button type="button" className={ICON} aria-label="Back" title="Back" disabled={!tab?.canBack} onClick={() => tab && void store.browser.back(thread, tab.id)}><ArrowLeft size={14} aria-hidden /></button>
-      <button type="button" className={ICON} aria-label="Forward" title="Forward" disabled={!tab?.canForward} onClick={() => tab && void store.browser.forward(thread, tab.id)}><ArrowRight size={14} aria-hidden /></button>
-      <button type="button" className={ICON} aria-label="Reload" title="Reload" disabled={!tab} onClick={() => tab && void store.browser.reload(thread, tab.id)}><RotateCw size={13} aria-hidden /></button>
-      <input aria-label="Address" spellCheck={false} autoCapitalize="off" autoCorrect="off" placeholder={addressPlaceholder(state.environments.lanes[thread]?.port)}
-        className={`${FIELD} mx-1 min-w-0 flex-1 font-mono text-xs`} value={address}
-        onFocus={() => { editing.current = true; }} onBlur={() => { editing.current = false; }}
-        onChange={(event) => setAddress(event.target.value)}
-        onKeyDown={(event) => { if (event.key === "Escape") { editing.current = false; setAddress(tab?.url ?? ""); } }} />
-      <button type="button" className={ICON} aria-label="Pick an element" title={pick ? "Pick an element" : "Picking an element needs a newer macOS."}
-        disabled={!tab || !pick || view.picking} onClick={() => tab && void store.browser.pick(thread, tab.id)}><MousePointerClick size={14} aria-hidden /></button>
-    </form>
   );
 }
 

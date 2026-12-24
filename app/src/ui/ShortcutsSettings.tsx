@@ -23,7 +23,7 @@ import {
 import { SettingsGroup, SettingsPage } from "./SettingsRows.tsx";
 import { useStore } from "./useStore.ts";
 
-const SCOPES: readonly ShortcutScope[] = ["app", "lanes", "terminal", "needsYou", "composer", "diff", "grid"];
+const SCOPES: readonly ShortcutScope[] = ["app", "lanes", "terminal", "needsYou", "composer", "diff"];
 
 export function ShortcutsSettings({ initialClash }: { initialClash?: { id: ShortcutId; message: string } | null }) {
   const [{ engine }] = useStore();

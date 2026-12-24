@@ -1,22 +1,25 @@
 import { useWindow } from "@vixentio/ui/window";
-import { BusyRing, OBJECT } from "@vixentio/ui";
+import { BusyRing } from "@vixentio/ui";
 import { KeepInNotes } from "./GoalLinks.tsx";
 import { SentAttachments } from "./Attachments.tsx";
-import { Ban, ChevronRight, CircleCheck, FileCode2, FilePenLine, Globe, Search, SquareTerminal, Wrench } from "lucide-react";
+import { ChevronRight, CircleCheck } from "lucide-react";
 import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { rewindSpot, type RewindColumn } from "../checkpointStore.ts";
-import { agentVoice, DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
+import { DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
 import { writtenBy } from "../model/botAgents.ts";
-import { laneRows } from "../model/findInLane.ts";
+import { laneRows, rowKey } from "../model/findInLane.ts";
 import { agentLabel } from "../model/laneMessages.ts";
 import type { ChatItem } from "../model/thread.ts";
-import { toolParts } from "../model/toolLine.ts";
+import { askedAbout, rowChanges, rowTools, turnFilesWords, type MergedEdits, type RowChange } from "../model/toolRows.ts";
+import { findTurn, type TurnFile } from "../model/turns.ts";
 import { Markdown, OwnWords } from "./Markdown.tsx";
-import { AgentMark } from "./AgentMarks.tsx";
+import { Voice } from "./Voice.tsx";
 import { groupFolding, turnModel, workGroups, workLine, type WorkGroup } from "../model/turnWork.ts";
-import { clockTime, elapsed, toolDuration, toolOutcome, type Tool } from "./selectors.ts";
+import { clockTime, elapsed, type Tool } from "./selectors.ts";
 import { useArrivals } from "./motion.ts";
+import { LineCounts } from "./FilePath.tsx";
+import { LookRow, ToolRow, TurnFiles } from "./ToolRows.tsx";
 import { RewindPanel, TurnTag } from "./Turns.tsx";
 import { EventWindow, FIND_RELEASE, FIND_REVEAL, StreamArea } from "./EventWindow.tsx";
 import { followsAfterScroll } from "./windowing.ts";
@@ -101,44 +104,16 @@ export function MessageTime({ at }: { at?: number }) {
   return <time className="text-xs font-normal text-fg-secondary" dateTime={new Date(at).toISOString()}>{clockTime(at, Date.now())}</time>;
 }
 
-/** A tool call as the reference draws work: a quiet row, an icon (a ring while it runs), the verb and its target in
- *  mono, and at the right only what is worth reading (a duration, Denied, Failed). A reason opens under it. */
-export function ToolRow({ tool, active }: { tool: Tool; active: boolean }) {
-  const outcome = toolOutcome(tool, active);
-  const { action, target, browser } = toolParts(tool.summary);
-  const Icon = action === "Read" ? FileCode2 : action === "Search" ? Search :
-    action === "Edit" || action === "Write" ? FilePenLine : action === "Run" ? SquareTerminal : browser ? Globe : Wrench;
-  const bad = outcome === "Denied" || outcome === "Failed";
-  const line = (
-    <>
-      {outcome === "Running" ? <BusyRing /> : outcome === "Denied" ? <Ban size={14} className="shrink-0 text-danger" />
-        : <Icon size={14} className={`shrink-0 ${bad ? "text-danger" : "text-fg-tertiary"}`} />}
-      <span className="flex min-w-0 items-baseline gap-1.5">
-        <span className="shrink-0">{action || "Tool"}</span>
-        {target && <code className="truncate font-mono text-xs text-fg" title={target}>{target}</code>}
-      </span>
-      <span className="ml-auto flex shrink-0 items-center gap-2 pl-3">
-        {bad && <span className="text-xs text-danger">{outcome}</span>}
-        {outcome === "No result" && <span className="text-xs">{outcome}</span>}
-        {tool.durationMs !== undefined && <span className="font-mono text-[11px] text-fg-tertiary tabular-nums">{toolDuration(tool.durationMs)}</span>}
-      </span>
-    </>
-  );
-  const row = "flex min-h-7 min-w-0 items-center gap-2 rounded-row px-1 -mx-1 text-[13px] text-fg-secondary";
-  if (!tool.reason) return <div className={row}>{line}</div>;
-  return (
-    <details className="group/tool">
-      <summary className={`${row} cursor-default list-none hover:bg-hover [&::-webkit-details-marker]:hidden`}>{line}</summary>
-      <p className="selectable py-1 pr-1 pl-6 text-xs text-fg-secondary">{tool.reason}</p>
-    </details>
-  );
-}
+export { ToolRow } from "./ToolRows.tsx";
 
-/** The line a turn's work sits under: "Working for 16s" while it runs; "Worked for 6m 12s ›" once it ends, the button
- *  that opens its folded rows. Its right end is the turn's place: what its checkpoint recorded, and its menu. */
-function WorkLine({ group, agent, open, toggle, thread, column, rowKey: key }: {
-  group: WorkGroup; agent: AgentKind; open: boolean; toggle: () => void; thread: string | null; column: RewindColumn; rowKey: string;
+/** The line a turn's work sits under: "Working for 16s" while it runs; "Worked for 6m 12s, 3 files, +21 −3 ›" once it
+ *  ends, the button that opens its folded rows, with the files its checkpoint recorded under it. Its right end is the
+ *  turn's place and its menu. `carried`: the files whose own rows show them once the turn is open. */
+function WorkLine({ group, agent, open, toggle, thread, column, carried, rowKey: key }: {
+  group: WorkGroup; agent: AgentKind; open: boolean; toggle: () => void; thread: string | null; column: RewindColumn; carried: string[]; rowKey: string;
 }) {
+  const [state] = useStore();
+  const turn = thread && group.turn !== null ? findTurn(state.checkpoints[thread]?.turns, group.turn) : undefined;
   const win = useWindow();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -156,97 +131,97 @@ function WorkLine({ group, agent, open, toggle, thread, column, rowKey: key }: {
       {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} />}
     </li>
   );
+  const files = turnFilesWords(turn);
+  const said = files && turn ? (
+    <span className="flex items-center gap-1.5 whitespace-nowrap">{words}, {files}{(turn.added > 0 || turn.removed > 0) && ","}<LineCounts added={turn.added} removed={turn.removed} /></span>
+  ) : words;
+  const listed: TurnFile[] = !turn ? [] : open ? turn.files.filter((file) => !carried.includes(file.path)) : turn.files;
   return (
-    <li data-key={key} data-find-skip="" data-no-anchor="" className="mt-4 mb-2 flex min-h-8 items-center gap-2 border-b border-hairline pb-1.5 text-[13px] text-fg-secondary first:mt-0">
-      {foldable ? (
-        <button type="button" aria-expanded={open} onClick={toggle}
-          className="-ml-1 flex h-7 items-center gap-1 rounded-row px-1 hover:bg-hover hover:text-fg">
-          {words}<ChevronRight size={14} aria-hidden className={`text-fg-tertiary transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
-        </button>
-      ) : (
-        <span className="flex h-7 items-center gap-2">
-          {group.running && <BusyRing />}<span aria-hidden={group.running || undefined}>{words}</span>
-          {group.running && <span className="sr-only">Working</span>}
-        </span>
-      )}
-      {model && <span className="min-w-0 truncate text-xs text-fg-tertiary" title={model}>{writtenBy({ agent, model }, null)}</span>}
-      {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} />}
+    <li data-key={key} data-find-skip="" data-no-anchor="" className="mt-4 mb-2 text-[13px] text-fg-secondary first:mt-0">
+      <div className="mb-1 flex min-h-8 items-center gap-2 border-b border-hairline pb-1.5">
+        {foldable ? (
+          <button type="button" aria-expanded={open} onClick={toggle}
+            className="-ml-1 flex h-7 shrink-0 items-center gap-1 rounded-row px-1 whitespace-nowrap hover:bg-hover hover:text-fg">
+            {said}<ChevronRight size={14} aria-hidden className={`text-fg-tertiary transition-transform duration-150 ${open ? "rotate-90" : ""}`} />
+          </button>
+        ) : (
+          <span className="flex h-7 items-center gap-2">
+            {group.running && <BusyRing />}<span aria-hidden={group.running || undefined}>{said}</span>
+            {group.running && <span className="sr-only">Working</span>}
+          </span>
+        )}
+        {model && <span className="hidden min-w-0 truncate text-xs text-fg-tertiary @[34rem]:inline" title={model}>{writtenBy({ agent, model }, null)}</span>}
+        {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} filesSaid />}
+      </div>
+      {thread && turn && listed.length > 0 && <TurnFiles thread={thread} turn={turn.number} files={listed} more={open ? 0 : turn.filesChanged - listed.length} />}
     </li>
   );
 }
 
-type Row = ChatItem | { kind: "reads"; id: string; tools: Tool[] } | { kind: "rewind"; id: string; thread: string }
-  | { kind: "work"; id: string; group: WorkGroup; thread: string | null };
+type Row = ChatItem | MergedEdits | { kind: "reads"; id: string; tools: Tool[] } | { kind: "rewind"; id: string; thread: string }
+  | { kind: "work"; id: string; group: WorkGroup; thread: string | null; carried: string[] } | { kind: "voice"; id: string; name: string | undefined };
 type RowProps = { row: Row; active: boolean; lane: boolean; agent: AgentKind; enter: string; day: string; folded: boolean;
-  open: boolean; toggle: (key: string) => void };
+  open: boolean; toggle: (key: string) => void; thread: string | null; change?: RowChange; waiting?: boolean };
 
-/** A row changes only with its own item (a group of reads: with its reads), so a new event redraws one row, not all. */
+const sameTools = (a: readonly Tool[], b: readonly Tool[]) => a.length === b.length && a.every((tool, index) => tool === b[index]);
+const sameChange = (a?: RowChange, b?: RowChange) => a === b || (!!a && !!b && a.turn === b.turn && a.file.path === b.file.path &&
+  a.file.added === b.file.added && a.file.removed === b.file.removed);
+
+/** A row changes only with its own item (a group of reads or edits: with its calls), so a new event redraws one row, not all. */
 function sameRow(a: RowProps, b: RowProps): boolean {
   if (a.lane !== b.lane || a.agent !== b.agent || a.enter !== b.enter || a.day !== b.day || a.folded !== b.folded || a.open !== b.open) return false;
   if (a.row.kind === "work" && b.row.kind === "work") {
     const [x, y] = [a.row.group, b.row.group];
     return a.toggle === b.toggle && x.running === y.running && x.started === y.started && x.ended === y.ended && x.answered === y.answered && x.steps === y.steps &&
-      x.turn === y.turn && x.folds.length === y.folds.length && a.row.thread === b.row.thread;
+      x.turn === y.turn && x.folds.length === y.folds.length && a.row.thread === b.row.thread && a.row.carried.join("\n") === b.row.carried.join("\n");
   }
-  if (a.row.kind === "reads" && b.row.kind === "reads") {
-    if (a.active !== b.active || a.row.tools.length !== b.row.tools.length) return false;
-    return a.row.tools.every((tool, index) => tool === (b.row as typeof a.row).tools[index]);
+  if (a.row.kind === "reads" && b.row.kind === "reads") return a.active === b.active && sameTools(a.row.tools, b.row.tools);
+  if (a.row.kind === "tool" && b.row.kind === "tool") {
+    return a.active === b.active && !a.waiting === !b.waiting && a.thread === b.thread && sameChange(a.change, b.change) && sameTools(rowTools(a.row), rowTools(b.row));
   }
-  return a.row === b.row && (a.row.kind !== "tool" || a.active === b.active);
+  if (a.row.kind === "voice" && b.row.kind === "voice") return a.row.name === b.row.name;
+  return a.row === b.row;
 }
 
-/** Who spoke and when, for screen readers and find's skip list; the bubble's title says it to the pointer. */
-function Said({ who, at }: { who: string; at?: number }) {
-  return <span className="sr-only" data-find-skip="">{who}{at !== undefined && <>, <MessageTime at={at} /></>}: </span>;
-}
-
-const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, folded, open, toggle }: RowProps) {
+const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, folded, open, toggle, thread, change, waiting }: RowProps) {
   const key = item.kind + item.id;
   // A folded turn's tool rows draw nothing: the list counts such a row as 0 px, and find opens the turn to show one.
   if (folded) return null;
   switch (item.kind) {
     case "you": {
-      // Words a coordinator or another agent of the request sent this lane: its voice above them, and its words as Markdown (they're a model's).
+      // Words a coordinator or another agent of the request sent this lane: its name over them, and its words as Markdown (they're a model's).
       const label = agentLabel(item.from);
       if (label) return (
-        <li data-key={key} className={"message flex justify-end" + enter}>
-          <div className="flex max-w-[80%] flex-col items-end">
-            <p className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-secondary" data-find-skip=""><AgentMark size={12} />{label}</p>
-            <div className={`${OBJECT} selectable px-3.5 py-2`} title={item.at === undefined ? label : `${label} · ${clockTime(item.at, Date.now())}`}>
-              <Said who={label} at={item.at} /><Markdown className="md-talk" text={item.text} />
-            </div>
-          </div>
+        <li data-key={key} className={"message" + enter}>
+          <Voice name={label} at={item.at} />
+          <Markdown className="selectable md-talk" text={item.text} />
         </li>
       );
-      const who = item.from === "app" ? "From Vix Code" : "You";
       return (
-        <li data-key={key} className={"message flex justify-end" + enter}>
-          <div className="flex max-w-[80%] flex-col items-end">
-            {item.from === "app" && <p className="mb-1.5 text-xs text-fg-secondary" data-find-skip="">{who}</p>}
-            {/* What went with the words, over them: pictures as thumbnails, other files by name. The item's id begins
-                with its thread's (model/thread.ts `itemID`), where Rust keeps the sent copies. */}
-            {item.attachments && <SentAttachments items={item.attachments} thread={item.id.slice(0, 36)} />}
-            <div className={`${OBJECT} selectable px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap`}
-              title={item.at === undefined ? who : `${who} · ${clockTime(item.at, Date.now())}`}>
-              <Said who={who} at={item.at} /><OwnWords text={item.text} />
-            </div>
-          </div>
+        <li data-key={key} className={"message" + enter} title={item.at === undefined ? undefined : clockTime(item.at, Date.now())}>
+          <Voice you={item.from !== "app"} at={item.at} />
+          {/* What went with the words, over them: pictures as thumbnails, other files by name. The item's id begins
+              with its thread's (model/thread.ts `itemID`), where Rust keeps the sent copies. */}
+          {item.attachments && <SentAttachments items={item.attachments} thread={item.id.slice(0, 36)} />}
+          <div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap"><OwnWords text={item.text} /></div>
         </li>
       );
     }
+    case "voice":
+      return <li data-key={key} data-find-skip="" data-no-anchor="" className="message said-by"><Voice name={item.name} /></li>;
     case "agent":
       return (
         // `data-quote`: its thread (the item's id begins with it, model/thread.ts `itemID`), for Quote in message.
         <li data-key={key} data-quote={item.id.slice(0, 36)} className={"message group/said relative" + enter} title={item.at === undefined ? undefined : clockTime(item.at, Date.now())}>
-          <Said who={agentVoice(agent)} at={item.at} />
+          {item.at !== undefined && <span className="sr-only" data-find-skip=""><MessageTime at={item.at} />: </span>}
           <Markdown className="selectable md-talk" text={item.text} />
           <KeepInNotes thread={item.id.slice(0, 36)} item={item.id} text={item.text} />
         </li>
       );
     case "tool":
-      return <li data-key={key} className={enter || undefined}><ToolRow active={active} tool={item} /></li>;
+      return <li data-key={key} className={enter || undefined}><ToolRow active={active} waiting={waiting} tool={item} thread={thread} change={change} open={open} toggle={() => toggle(key)} /></li>;
     case "reads":
-      return <li data-key={key} className={enter || undefined}>{item.tools.map((tool) => <ToolRow key={tool.id} active={active} tool={tool} />)}</li>;
+      return <li data-key={key} className={enter || undefined}><LookRow active={active} tools={item.tools} open={open} toggle={() => toggle(key)} /></li>;
     case "question":
       return (
         <li data-key={key} className={"flex min-h-7 items-center gap-2 text-[13px] text-fg-secondary" + enter}>
@@ -261,13 +236,17 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
       // Its end is said on its turn's work line (WorkLine); the row stays, drawing nothing, so the list keeps its place.
       return null;
     case "work":
-      return <WorkLine group={item.group} agent={agent} open={open} toggle={() => toggle(key)} thread={item.thread} column={lane ? "lane" : "thread"} rowKey={key} />;
+      return <WorkLine group={item.group} agent={agent} open={open} toggle={() => toggle(key)} thread={item.thread} column={lane ? "lane" : "thread"} carried={item.carried} rowKey={key} />;
     case "rewind":
       return <RewindPanel thread={item.thread} rowKey={key} />;
   }
 }, sameRow);
 
-export function Events({ items, active, lane = false, agent = DEFAULT_AGENT }: { items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind }) {
+/** `voice`: the name the agent's words stand under (an agent of several, by its work); absent, Vix Code. `continued`: words
+ *  of the same voice stand right above, so its first line needs no name. */
+export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false }: {
+  items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind; voice?: string; continued?: boolean;
+}) {
   // Rewind to here's confirmation or result, once: in the column it was asked from, under the turn's own divider.
   const [state] = useStore();
   const checkpointed = items.find((item) => item.kind === "turn");
@@ -275,7 +254,8 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT }: {
   const spot = checkpointed?.kind === "turn" ? rewindSpot(state.checkpoints[checkpointed.thread], lane ? "lane" : "thread", dividers) : null;
   const panel: Row | null = checkpointed?.kind === "turn" ? { kind: "rewind", id: "", thread: checkpointed.thread } : null;
   const thread = checkpointed?.kind === "turn" ? checkpointed.thread : null;
-  // The work lines the person opened (a turn that ended folds its tool rows; its line opens them again).
+  // The rows the person turned: a work line (a turn that ended folds its tool rows; its line opens them again), a group
+  // of reads, an edit's change.
   const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   const toggle = useCallback((key: string) => setOpened((now) => {
     const next = new Set(now);
@@ -292,7 +272,18 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT }: {
     if (group.running || opened.has(group.key)) continue;
     for (const fold of group.folds) folding.set(fold, group.key);
   }
-  // Find goes to a match inside a folded turn: open that turn, so the row it asked the list to draw draws something.
+  // What each ended turn recorded for the files its rows edited.
+  const changes = new Map<string, RowChange>();
+  const carried = new Map<string, string[]>();
+  const byKey = new Map(groups.length && thread ? shown.flatMap((row) => row.kind === "tool" ? [[rowKey(row), row.summary] as const] : []) : []);
+  for (const group of groups) {
+    const turn = thread && group.turn !== null ? findTurn(state.checkpoints[thread]?.turns, group.turn) : undefined;
+    const own = rowChanges(group.folds.flatMap((key) => byKey.has(key) ? [{ key, summary: byKey.get(key)! }] : []), turn);
+    for (const [key, change] of own) changes.set(key, change);
+    if (own.size) carried.set(group.key, [...own.values()].map((change) => change.file.path));
+  }
+  // Find goes to a match inside a folded turn: open that turn, so the row it asked the list to draw draws something. A
+  // match in a group of reads opens the group.
   const stream = useContext(StreamArea);
   const latest = useRef({ groups, opened });
   latest.current = { groups, opened };
@@ -303,31 +294,42 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT }: {
       const key = (event as CustomEvent<string>).detail;
       const group = typeof key === "string" ? groupFolding(latest.current.groups, key) : undefined;
       if (group && !group.running && !latest.current.opened.has(group.key)) toggle(group.key);
+      if (typeof key === "string" && key.startsWith("reads") && !latest.current.opened.has(key)) toggle(key);
     };
     area.addEventListener(FIND_REVEAL, reveal);
     return () => area.removeEventListener(FIND_REVEAL, reveal);
   }, [stream, toggle]);
   const rows: RowProps[] = [];
-  const base = { active, lane, agent, day, folded: false, open: false, toggle };
+  const asked = askedAbout(items);
+  const base = { active, lane, agent, day, folded: false, open: false, toggle, thread };
   let next = 0;
   // A row that arrives while the thread is open moves in once; what was there when it opened stays still, and so do
   // earlier rows read back from disk above it (EarlierItems.tsx): only rows after the last one shown at open move.
   const fresh = shown.map((item) => arrived(item.kind + item.id));
   const lastShownAtOpen = fresh.lastIndexOf(false);
+  // The agent's name, once over everything it says and does between two messages of someone else.
+  let speaking = continued;
   shown.forEach((item, index) => {
+    if (item.kind === "you") speaking = false;
+    else if (!speaking && item.kind !== "turn") {
+      speaking = true;
+      rows.push({ ...base, row: { kind: "voice", id: item.kind + item.id, name: voice }, enter: "" });
+    }
     const enter = fresh[index] && index > lastShownAtOpen ? " animate-vx-enter" : "";
     while (next < groups.length && groups[next]!.at === index) {
       const group = groups[next++]!;
       // Its key is the group's own ("work" and its first row's key), so it keeps its place as the turn grows.
-      rows.push({ ...base, row: { kind: "work", id: group.key.slice("work".length), group, thread }, enter: "", open: opened.has(group.key) });
+      rows.push({ ...base, row: { kind: "work", id: group.key.slice("work".length), group, thread, carried: carried.get(group.key) ?? [] }, enter: "", open: opened.has(group.key) });
     }
-    rows.push({ ...base, row: item, enter, folded: folding.has(item.kind + item.id) });
+    const key = rowKey(item);
+    rows.push({ ...base, row: item, enter, folded: folding.has(key), open: opened.has(key), change: changes.get(key) });
     if (item.kind === "turn" && spot === item.number && panel) rows.push({ ...base, row: panel, enter: "" });
   });
   if (spot === "end" && panel) rows.push({ ...base, row: panel, enter: "" });
   const draw = (index: number) => {
     const props = rows[index]!;
-    return <EventRow key={props.row.kind + props.row.id} {...props} />;
+    const waiting = props.row.kind === "tool" && rowTools(props.row).some((tool) => asked.has(tool.summary));
+    return <EventRow key={props.row.kind + props.row.id} {...props} waiting={waiting} />;
   };
   // Always through the window, which draws a short list whole: the tree keeps its shape at any length.
   const keep = rows.flatMap((props, index) => props.row.kind === "rewind" ? [index] : []);

@@ -5,7 +5,6 @@ import { useEffect, useRef, useState } from "react";
 
 import { hostedAgentName, hostedFinished, hostedCounts, hostedCountWords, hostingIdleReason, publishHoldupInfo, type GitHubRecoveryAction, type HostedRun, type PublishPreflight, type HostRequest, type PublishHoldup } from "../model/host.ts";
 import { GUIDANCE_WORDS, guidanceOutcome, guidanceWaiting, hostedGuidance } from "../model/hostGuidance.ts";
-import { ProductMark } from "./AgentMarks.tsx";
 import { resultActions, finalMessageLabel, type Decision, type HostedReview } from "../model/hostReview.ts";
 import { CLOUD_CHANGE_WORDS } from "../model/cloudReview.ts";
 import { DiffPanel } from "./DiffPanel.tsx";
@@ -464,11 +463,10 @@ function HostedDetail({ run }: { run: HostedRun }) {
       </section>
       <section className="flex h-full flex-col wrap-anywhere" aria-label="Hosted agent">
         <header className="mx-6 border-b border-hairline py-4">
-          {/* As a lane's pane: the mark and name with Stop and the menu at its right, the state opening the line
+          {/* As a lane's pane: the name with Stop and the menu at its right, the state opening the line
               under it, then where it runs and its model in mono. */}
           <div className="flex min-h-7 min-w-0 items-center gap-2">
             <h2 className="mr-auto flex min-w-0 items-center gap-2 text-[15px] leading-[22px] font-medium">
-              {run.backend && <ProductMark kind={run.backend} size={15} />}
               <span className="truncate">{hostedAgentName(run)}</span>
             </h2>
             {run.status && ["needs-you", "running", "waiting"].includes(run.status.tone) && (
@@ -495,7 +493,7 @@ function HostedDetail({ run }: { run: HostedRun }) {
               <Markdown className="selectable mt-2 md-talk" text={detail.handBack.note || "The agent asked for help."} />}
           </div>}
           {detail?.finalMessage && detail.handBack?.open && <FinalMessage detail={detail} text={detail.finalMessage} />}
-          {detail && detail.items.length > 0 && <ol className="list-none leading-5 wrap-anywhere">
+          {detail && detail.items.length > 0 && <ol className="list-none pl-7 leading-5 wrap-anywhere">
             <Events items={detail.items} lane active={run.status?.tone === "running"} agent={run.backend ?? undefined} />
           </ol>}
           {!runId && <p className="text-xs text-fg-secondary">The team’s run details aren’t available yet.</p>}

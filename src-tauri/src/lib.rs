@@ -18,6 +18,7 @@ mod bot_chat;
 mod bots;
 mod browser;
 mod browser_policy;
+mod browser_tabs;
 mod checkpoints;
 mod claude_providers;
 mod cloud_change;
@@ -346,6 +347,7 @@ pub fn run() {
             app.manage(Arc::new(browser::Browsers::new(
                 app.path().app_data_dir()?.join("Browser").join(environment).join("profiles.json"),
             )));
+            app.manage(Arc::new(browser_tabs::Inside::default()));
             app.manage(AppState {
                 http,
                 backend,
@@ -741,6 +743,11 @@ pub fn run() {
             browser::browser_forget_profile,
             browser::browser_stop_agent,
             browser::browser_allow_agent,
+            browser_tabs::browser_page_open,
+            browser_tabs::browser_page_place,
+            browser_tabs::browser_page_picture,
+            browser_tabs::browser_page_pop_out,
+            browser_tabs::browser_page_close,
             voice::voice_support,
             voice::voice_languages,
             voice::voice_start,

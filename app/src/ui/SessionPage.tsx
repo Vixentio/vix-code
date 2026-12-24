@@ -1,4 +1,4 @@
-import { Button, OBJECT } from "@vixentio/ui";
+import { Button } from "@vixentio/ui";
 import { FileX, FolderPlus, SquarePen, SquareTerminal } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -10,8 +10,10 @@ import { ProductMark } from "./AgentMarks.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { isFailure } from "../ipc.ts";
 import { Markdown, OwnWords } from "./Markdown.tsx";
+import { TalkLoading } from "./PageLoading.tsx";
 import { clockTime } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
+import { Voice } from "./Voice.tsx";
 
 // A Claude Code or Codex session from outside Vix Code, read-only: what the person and the agent said, from the index
 // (session_index.rs), opened at the message a search found. Continue here goes on in a copy of it, in its own agent and
@@ -47,7 +49,7 @@ export function SessionPage({ agent, session, at }: { agent: AgentKind; session:
       <EmptyState icon={FileX} title="This session can’t be shown" action={<Button size="sm" onClick={() => store.show({ kind: "search" })}>Search sessions</Button>}>{problem}</EmptyState>
     </section>
   );
-  if (!page) return <p role="status" className="px-8 pt-8 text-xs text-fg-secondary">Reading the session…</p>;
+  if (!page) return <TalkLoading label="Reading the session…" className="mx-auto w-full max-w-[760px] px-5 pt-20 sm:px-8" />;
 
   const facts = page.session;
   const shownFirst = page.items[0]?.n ?? page.first;
@@ -98,22 +100,19 @@ export function SessionPage({ agent, session, at }: { agent: AgentKind; session:
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-5 sm:px-8">
-        <div className="mx-auto w-full max-w-[760px] pt-5 pb-24">
+        <div className="mx-auto w-full max-w-[700px] pt-5 pb-24 pl-7">
           {shownFirst > page.first && <p className="mb-4 text-center"><Button size="sm" variant="plain" disabled={busy !== null} onClick={() => void more("earlier")}>{busy === "earlier" ? "Reading…" : "Earlier messages"}</Button></p>}
           {shownFirst === page.first && page.first > 0 && <p className="mb-4 text-center text-xs text-fg-tertiary">A long session: only its newest messages are kept in the index.</p>}
           <ol className="flex flex-col gap-4">
-            {page.items.map((item) => (
+            {page.items.map((item, index) => (
               <li key={item.n} ref={item.n === at ? target : undefined} aria-current={item.n === at || undefined}
-                className={`${item.you ? "flex justify-end" : ""} ${item.n === at ? "rounded-card outline-1 outline-offset-6 outline-control" : ""}`}>
-                {item.you ? (
-                  <div className={`${OBJECT} selectable max-w-[80%] px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere`} title={item.at === undefined ? "You" : `You · ${clockTime(item.at, now)}`}>
-                    <span className="sr-only">You: </span><OwnWords text={item.text} />{item.cut && <Cut />}
-                  </div>
-                ) : (
-                  <div title={item.at === undefined ? undefined : clockTime(item.at, now)}>
-                    <span className="sr-only">{agentVoice(agent)}: </span><Markdown className="selectable md-talk wrap-anywhere" text={item.text} />{item.cut && <Cut />}
-                  </div>
-                )}
+                className={item.n === at ? "rounded-card outline-1 outline-offset-6 outline-control" : ""}>
+                {/* A name once per stretch of one voice's words. */}
+                {(index === 0 || page.items[index - 1]!.you !== item.you) && <Voice you={item.you} name={item.you ? "You" : agentVoice(agent)} />}
+                <div title={item.at === undefined ? undefined : clockTime(item.at, now)}>
+                  {item.you ? <div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere"><OwnWords text={item.text} /></div>
+                    : <Markdown className="selectable md-talk wrap-anywhere" text={item.text} />}{item.cut && <Cut />}
+                </div>
               </li>
             ))}
           </ol>

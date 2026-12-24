@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  agentReadiness, botsCardShown, CHECKLIST_KEY, BOTS_CARD_KEY, HOSTING_TEAM_KEY, checklist, checklistPreference,
+  agentReadiness, CHECKLIST_KEY, HOSTING_TEAM_KEY, checklist, checklistPreference,
   checklistShown, hideChecklist, onboardingFacts, pickHostingTeam, rememberChecklistDone, rememberedHostingTeam,
-  rememberHostingTeam, showChecklist, skipBotsCard, type AgentReadiness, type GitHubReadiness, type OnboardingFacts,
+  rememberHostingTeam, showChecklist, type AgentReadiness, type GitHubReadiness, type OnboardingFacts,
 } from "../src/model/onboarding.ts";
 import type { AgentInfo } from "../src/model/agents.ts";
 import type { AgentProfiles } from "../src/model/laneOptions.ts";
@@ -136,12 +136,11 @@ test("the list shows until it is hidden or done, and done is remembered so it ne
 });
 
 test("showing an unfinished list clears Hide and keeps normal completion", () => {
-  const prefs = storage({ [CHECKLIST_KEY]: "hidden", [BOTS_CARD_KEY]: "skipped" });
+  const prefs = storage({ [CHECKLIST_KEY]: "hidden" });
   const open = checklist(facts({ projects: 1 }));
   showChecklist(prefs, open);
   assert.equal(checklistPreference(prefs), null);
   assert.equal(checklistShown(open, checklistPreference(prefs)), true);
-  assert.equal(botsCardShown(prefs), false);
   const finished = checklist(facts({ projects: 1, requests: 1, reviewed: true, bots: null }));
   assert.equal(checklistShown(finished, checklistPreference(prefs)), false);
 });
@@ -166,17 +165,6 @@ test("an unreadable or unknown preference shows the list, and storage that refus
   assert.doesNotThrow(() => hideChecklist(refusing));
   assert.doesNotThrow(() => showChecklist(refusing, checklist(facts())));
   assert.doesNotThrow(() => rememberChecklistDone(refusing));
-  assert.doesNotThrow(() => skipBotsCard(refusing));
-  assert.equal(botsCardShown(refusing), true);
-});
-
-test("the empty Bots card shows until Skip, which is remembered as Hide is", () => {
-  const prefs = storage();
-  assert.equal(botsCardShown(prefs), true);
-  skipBotsCard(prefs);
-  assert.equal(prefs.values.get(BOTS_CARD_KEY), "skipped");
-  assert.equal(botsCardShown(prefs), false);
-  assert.equal(botsCardShown(undefined), true);
 });
 
 const agentInfo = (kind: string, name: string, more: Partial<AgentInfo> = {}): AgentInfo => ({

@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, ICON_TRIGGER_SM } from "@vixentio/ui";
 import { X } from "lucide-react";
 import { useId, useState } from "react";
@@ -29,8 +30,8 @@ export function FigmaFiles({ files, disabled = false, onChange }: { files: reado
           {files.map((file) => (
             <li key={file.key} className="flex h-7 items-center gap-2 text-xs text-fg">
               <span className="min-w-0 flex-1 truncate" title={file.name}>{file.name}</span>
-              <button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${file.name}`} title="Remove" disabled={disabled}
-                onClick={() => { setProblem(null); onChange(files.filter((f) => f.key !== file.key)); }}><X size={12} aria-hidden /></button>
+              <Tooltip content="Remove"><button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${file.name}`} disabled={disabled}
+                onClick={() => { setProblem(null); onChange(files.filter((f) => f.key !== file.key)); }}><X size={12} aria-hidden /></button></Tooltip>
             </li>
           ))}
         </ul>

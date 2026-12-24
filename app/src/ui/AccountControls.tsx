@@ -311,7 +311,7 @@ function AppCardItem({ card, use, context, expanded, full, onToggle, onClose }: 
               <span className="truncate text-[13px] font-medium leading-5 text-fg">{name}</span>
               {/* Under Connected accounts a dot is enough; its word is there for screen readers. */}
               {face.status && !busy && (card.state === "active"
-                ? <><span aria-hidden className="flex shrink-0"><StatusDot tone={face.status.tone} shape={false} /></span><span className="sr-only">{face.status.word}</span></>
+                ? <><span aria-hidden className="flex shrink-0"><StatusDot tone={face.status.tone} /></span><span className="sr-only">{face.status.word}</span></>
                 : <StatusDot tone={face.status.tone} word={face.status.word} className="shrink-0 text-xs" />)}
             </span>
             <span id={lineId} title={face.line} className={`truncate text-xs leading-4 ${warns ? "text-warning" : "text-fg-secondary"}`}>{face.line}</span>

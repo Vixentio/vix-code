@@ -4,8 +4,8 @@
 import { useWindow } from "@vixentio/ui/window";
 import { StatusDot } from "@vixentio/ui";
 import {
-  AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, ChartColumn, Download, ExternalLink, Folder, Plus, Server, ListTree, MousePointerClick, RotateCw, Check, Inbox, Play, Users, CheckCheck, CircleStop, Columns2, Command, FileDiff, FolderPlus, GitPullRequest, Keyboard,
-  GitFork, History, Laptop, LayoutGrid, LogOut, MessagesSquare, PanelLeft, Pause, RotateCcw, ScrollText, Search, Settings, Square, SquarePen, SquareTerminal, TextSearch, Trash2, Undo2, X,
+  AppWindow, ArrowDown, ArrowLeft, ArrowRight, ArrowUp, Bot, ChartColumn, Download, ExternalLink, Folder, Globe, Plus, Server, ListTree, MousePointerClick, RotateCw, Check, Inbox, Play, Users, CheckCheck, CircleStop, Command, FileDiff, FolderPlus, GitPullRequest, Keyboard,
+  GitFork, History, Laptop, LogOut, MessagesSquare, PanelLeft, Pause, RotateCcw, ScrollText, Search, Settings, Square, SquarePen, SquareTerminal, TextSearch, Trash2, Undo2, X,
   ListChecks, Maximize2, Brain, CalendarClock, ZoomIn, ZoomOut, type LucideIcon,
   Megaphone,
   NotebookPen,
@@ -25,8 +25,6 @@ import { searchWords } from "../../model/chatSearch.ts";
 
 const ICONS: Record<CommandId, LucideIcon> = {
   "new-request": SquarePen,
-  "toggle-grid": LayoutGrid,
-  "show-split": Columns2,
   "next-lane": ArrowDown,
   "previous-lane": ArrowUp,
   "stop-lane": Square,
@@ -53,6 +51,7 @@ const ICONS: Record<CommandId, LucideIcon> = {
   "raw-view": ScrollText,
   terminal: SquareTerminal,
   "new-terminal": SquareTerminal,
+  "new-browser-tab": Globe,
   "machine-terminal": Server,
   "close-terminal": SquareTerminal,
   "next-tab": SquareTerminal,
@@ -181,7 +180,7 @@ export function Palette({ context, onClose, initialQuery = "" }: { context: Comm
     } else {
       return;
     }
-    // Keep these keys from the app's own shortcuts (Escape leaves Grid, for one).
+    // Keep these keys from the app's own shortcuts (Escape closes the agent on the right, for one).
     event.stopPropagation();
   }
 
@@ -229,7 +228,7 @@ export function Palette({ context, onClose, initialQuery = "" }: { context: Comm
                   : item.kind === "project" ? Folder : item.kind === "settings" ? Settings
                   : item.target.kind === "newBot" || item.target.kind === "newBotFrom" || item.target.kind === "newRoutine" ? Plus
                   : item.target.kind === "bots" ? Bot : item.target.kind === "usage" ? ChartColumn : item.target.kind === "searchSessions" ? TextSearch
-                  // The places the rail and sidebar open, with their own icons there.
+                  // The places the sidebar opens, with their own icons there.
                   : item.target.kind === "savedCommands" ? Bookmark : item.target.kind === "savedCommand" ? Play : item.target.kind === "tasks" ? ListChecks : item.target.kind === "automations" ? CalendarClock
                   : item.target.kind === "memory" ? Brain : item.target.kind === "settings" ? Settings : null;
                 const local = item.face && "bot" in item.face ? context.state.localBots?.list.find((bot) => bot.id === (item.face as { bot: string }).bot) : null;

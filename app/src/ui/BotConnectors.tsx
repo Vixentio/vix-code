@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { BrandMark, Button, connectorBrand, ICON_TRIGGER_SM, sourceBrand, StatusDot, SwitchTrack, type BrandKind } from "@vixentio/ui";
 import {
   Calendar, FileText, GitBranch, GitPullRequest, HardDrive, Link2, ListChecks, ListTodo, Mail, MessagesSquare, Plug, Plus, RefreshCw, Rocket, type LucideIcon,
@@ -84,9 +85,9 @@ function Heading({ title, children }: { title: string; children?: ReactNode }) {
 
 function CheckAgain({ busy, run }: { busy: boolean; run: () => void }) {
   return (
-    <button type="button" className={ICON_TRIGGER_SM} aria-label={CONNECTOR_WORDS.again} title={CONNECTOR_WORDS.again} disabled={busy} onClick={run}>
+    <Tooltip><button type="button" className={ICON_TRIGGER_SM} aria-label={CONNECTOR_WORDS.again} disabled={busy} onClick={run}>
       <RefreshCw size={12} aria-hidden className={busy ? "animate-spin motion-reduce:animate-none" : ""} />
-    </button>
+    </button></Tooltip>
   );
 }
 

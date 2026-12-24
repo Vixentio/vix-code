@@ -1,15 +1,12 @@
-import { BusyRing, Button, Card, CardState, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
-import { Clock, GitFork, Globe, GripVertical, Play, Users } from "lucide-react";
+import { BusyRing, Button, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
+import { Clock, GitFork, GripVertical, Play, Users } from "lucide-react";
 import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import type { CloudAnswer, CloudQuestion } from "../model/cloudWatch.ts";
-import { REVIEW_ON_WEB } from "../model/cloudWords.ts";
-import { CloudFilesHeld } from "./CloudFiles.tsx";
 import { cloudReviewState, heldGuidance } from "../model/cloudReview.ts";
 import { agentLabel, agentText } from "../model/laneMessages.ts";
 import { pullTitle } from "../model/mergeRequest.ts";
-import { finishedWithoutChanges, type Thread } from "../model/thread.ts";
-import { needsYouItems, teamVisibility, type Lane, type NeedsYouItem, type Request } from "../model/request.ts";
+import { finishedWithoutChanges } from "../model/thread.ts";
+import { needsYouItems, teamVisibility, type Lane, type Request } from "../model/request.ts";
 import { MODES, type ModeID } from "../model/words.ts";
 import { resumable } from "../model/restore.ts";
 import { firstLine, HOLD_WORDS, QUEUE_REFUSAL_WORDS, QUEUED_TEXT_LIMIT, type LaneQueue } from "../model/queue.ts";
@@ -19,30 +16,32 @@ import { GoalLine } from "./GoalLinks.tsx";
 import { IssueReply } from "./IssueReply.tsx";
 import { LessonLine, LessonOffer } from "./Lessons.tsx";
 import { AcrossPlanView } from "./AcrossPlan.tsx";
-import { RequestPlan, useActionKeys } from "./RequestPlan.tsx";
+import { RequestPlan } from "./RequestPlan.tsx";
+import { RequestTalk } from "./RequestTalk.tsx";
 import { CoordinatorPlan } from "./CoordinatorPlan.tsx";
 import { oneAgent } from "../model/coordinator.ts";
 import { laneID } from "../model/team.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { Suggestions, Typing } from "./Team.tsx";
 import { TeamComposer, TeamNotes } from "./TeamNotes.tsx";
 import { WaitingBase } from "./BaseSync.tsx";
-import { useArrivals } from "./motion.ts";
 import { CloudRunEnvironmentRow } from "./CloudEnvironment.tsx";
-import { TrustCard } from "./Environment.tsx";
 import { ComposerWhere } from "./Composer.tsx";
 import { PickedElements } from "./PickedElement.tsx";
 import { pickedMessage, picksMessageLimit } from "../model/pickedElement.ts";
-import { AgentMark, ProductMark } from "./AgentMarks.tsx";
 import { EarlierItems } from "./EarlierItems.tsx";
-import { Events, MessageTime, Stream } from "./Events.tsx";
+import { Asks } from "./Asks.tsx";
+import { ChangeLine } from "./ChangeLine.tsx";
+import { Events, Stream } from "./Events.tsx";
+import { RequestComposer } from "./RequestComposer.tsx";
+import { TALK, Voice } from "./Voice.tsx";
 import { LaneFindBar, REQUEST_ROW } from "./FindBar.tsx";
 import { conversationItems } from "../model/findInLane.ts";
-import { InlineMarkdown, Markdown } from "./Markdown.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { GONE, laneBranch, laneFacts } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 import { useTeamOf, useTeamPrompts } from "./useTeamPrompts.ts";
 import { slashConfig } from "./SlashPrompts.tsx";
-import { newAgentsBlocked } from "../model/engineHealth.ts";
 import { followUpsHere, laneFeature } from "../model/engineFeatures.ts";
 import { reviewable, takesFollowUp } from "../model/publication.ts";
 import { attachOff, textOff } from "../model/attachments.ts";
@@ -62,42 +61,28 @@ import { useAgents } from "./AgentPicker.tsx";
 import { canConfigure, DEFAULT_CHOICE } from "../model/laneOptions.ts";
 import { DEFAULT_AGENT } from "../model/agents.ts";
 
-export const CLOUD_ANSWER_LABELS: Record<CloudAnswer, string> = {
-  allow_once: "Allow once",
-  allow_always: "Always allow",
-  deny: "Deny",
-  approve: "Approve",
-  decline: "Decline",
-  accept: "Accept",
-  revert: "Revert",
-  refine: "Refine",
-  publish: "Publish",
-};
-
-
 function isModeID(value: string | null | undefined): value is ModeID {
   return MODES.some((m) => m.id === value);
 }
 
-/** A request's conversation pane: its strip (`header`, the window's top row), the request's words, the plan, its
- * questions, and with one agent that agent's whole conversation (the only copy: the right pane shows its work).
- * `composer`: the followed lane's composer is here (one agent, or Grid); with a plan in Split each worker pane has its
- * own instead. */
-export function ThreadView({ request, followed, header, composer = true }: { request: Request; followed?: Lane; header?: ReactNode; composer?: boolean }) {
-  const [{ team, environments, requests }, store] = useStore();
+/** A request's conversation: its strip (`header`, the window's top row), the person's words, Vix Code's, what the agents
+ * did (with one agent, everything it says and does), and once they finished their work as one change. The agents themselves
+ * are on the right (RequestPanel). What waits on the person stands right above the message box. */
+export function ThreadView({ request, followed, header, review }: { request: Request; followed?: Lane; header?: ReactNode;
+  /** Opens Review, where there's something to review. */
+  review?: (() => void) | null }) {
+  const [{ team, requests }, store] = useStore();
   const forkSource = request.forkedFrom ? Object.values(requests).find((r) => r.lanes.some((l) => l.threadId === request.forkedFrom!.thread)) : undefined;
+  const single = oneAgent(request);
   const thread = followed?.thread;
   const facts = thread && laneFacts(thread);
   const cloud = thread?.cloud;
   const { pullRequest, pushed } = request.publication ?? {};
   const publishing = request.publication?.status === "publishing";
-  const cloudPublished = !!thread && cloudReviewState(thread).kind === "published";
-  const prompts = environments.prompts.filter(p => p.request === request.id);
+  const running = (single ? [thread] : request.lanes.map((lane) => lane.thread)).filter((each) => !!each);
+  const cloudPublished = running.length > 0 && running.every((each) => cloudReviewState(each).kind === "published");
   const visibility = teamVisibility(request);
   const pending = needsYouItems(request);
-  const arrived = useArrivals();
-  const firstQuestion = pending.find((item) => item.kind === "permission");
-  const primaryPending = !!firstQuestion || pending.some(item => item.kind === "lanePlanApproval" || item.kind === "baseConflict");
   // Lane reads include the immediate result of each decision. The work read fills the gaps
   // for guidance without a running lane, including primary-run suggestions on a plan.
   const live = team ? request.lanes.flatMap(lane => {
@@ -110,6 +95,8 @@ export function ThreadView({ request, followed, header, composer = true }: { req
     instructions: team.steering.instructions.filter(item => item.status === "received" &&
       !live.some(lane => lane.agent === item.agent)),
   };
+  const closed = (cloudPublished && !pullRequest) || !!pullRequest || !!pushed || publishing;
+  const writes = !closed && (running.length > 0);
   return (
     <section className="@container flex h-full flex-col" aria-label="Thread">
       {header}
@@ -118,25 +105,22 @@ export function ThreadView({ request, followed, header, composer = true }: { req
       <div className="relative flex min-h-0 flex-1 flex-col" data-find-scope="">
       {/* The one copy of a single agent's conversation: find reads the rows Events draws below (the lane's rows after
           the request's own words), with the request's words as its first row. */}
-      {oneAgent(request) && thread && <LaneFindBar items={conversationItems(thread)} lane request={request.instruction} />}
+      {single && thread && <LaneFindBar items={conversationItems(thread)} lane request={request.instruction} />}
       <Stream follow={request.phase === "active"}>
-        {/* A wide column (the agent's work hidden, a big window) keeps a reading width, centred. */}
-        <ol className="mx-auto w-full max-w-[820px] py-5 leading-5 wrap-anywhere" aria-live="polite" aria-relevant="additions">
-          <li className="message flex flex-col items-end" data-key={REQUEST_ROW}>
-            <div className="mb-1.5 flex items-center gap-2 text-xs text-fg-secondary empty:hidden" data-find-skip="">
-              <span className={request.cloud?.movedFromMac ? "" : "sr-only"}>{request.cloud?.movedFromMac ? "Team request" : "You"}</span>
-              <span className="sr-only"><MessageTime at={request.createdAt} /></span>
+        <ol className={`${TALK} pt-[26px] pb-5`} aria-live="polite" aria-relevant="additions">
+          <li className="message" data-key={REQUEST_ROW}>
+            <Voice you={!request.cloud?.movedFromMac} name={request.cloud?.movedFromMac ? "Team request" : undefined} at={request.createdAt}>
               {visibility && visibility.tone !== "refused" && (
-                <span className="flex items-center gap-1 text-xs text-fg-tertiary" title={`${request.localTeam?.teamTitle} · ${request.localTeam?.name}`}>
-                  <Users aria-hidden size={12} />{visibility.text}
+                <span className="flex min-w-0 items-center gap-1 text-fg-tertiary" title={`${request.localTeam?.teamTitle} · ${request.localTeam?.name}`}>
+                  <Users aria-hidden size={12} className="shrink-0" /><span className="truncate">{visibility.text}</span>
                 </span>
               )}
-            </div>
+            </Voice>
             {request.forkedFrom && (
-              <p className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-secondary" data-find-skip="">
+              <p className="mb-1 flex items-center gap-1.5 text-xs text-fg-secondary" data-find-skip="">
                 <GitFork aria-hidden size={12} />
                 {forkSource ? (
-                  <button className="truncate text-left hover:text-fg hover:underline" onClick={() => store.follow(forkSource.id, request.forkedFrom!.thread)}>
+                  <button className="truncate text-left hover:text-fg hover:underline" onClick={() => rightPanel.goTo(store, forkSource.id, request.forkedFrom!.thread)}>
                     {forkLine(request.forkedFrom)}
                   </button>
                 ) : <span className="truncate">{forkLine(request.forkedFrom)}</span>}
@@ -146,8 +130,7 @@ export function ThreadView({ request, followed, header, composer = true }: { req
             <LessonLine request={request} />
             {/* What the person attached, over their words; each lane got its own copies (the first lane's are shown). */}
             {request.attachments && <SentAttachments items={request.attachments} thread={request.lanes[0]?.threadId ?? request.id} />}
-            <p className={`${OBJECT} selectable max-w-[80%] px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap`}
-              title={request.cloud?.movedFromMac ? "Team request" : "You"}>{request.instruction}</p>
+            <p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap">{request.instruction}</p>
             {visibility?.tone === "refused" && <p role="status" data-find-skip="" className="mt-1.5 text-xs text-fg-secondary">{visibility.text}</p>}
           </li>
           {request.cloud && (
@@ -159,17 +142,22 @@ export function ThreadView({ request, followed, header, composer = true }: { req
             />
           )}
           {request.coordinator ? <CoordinatorPlan request={request} /> : request.acrossPlan ? <AcrossPlanView request={request} plan={request.acrossPlan} /> : <RequestPlan request={request} />}
+          {/* Several agents: what was said and what happened, whoever it concerns. A coordinator's own words have it among them. */}
+          {!single && !request.coordinator && request.lanes.length > 0 && <>
+            {request.race && !request.race.winner && <li className="message"><Voice at={request.createdAt} /><p>{request.lanes.length} agents do the same work, each in its own copy. Compare them when they finish, and keep one.</p></li>}
+            <RequestTalk request={request} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
+          </>}
           {request.handoffs.map(({ from, to, summary }) => (
             <li key={from + ":" + to} className="mt-2 text-xs text-fg-secondary">
               <details>
-                <summary className="rounded-row py-1 hover:bg-hover">{from} → {to} · handoff</summary>
+                <summary className="rounded-row py-1 hover:bg-hover">{from} handed over to {to}</summary>
                 <Markdown className="selectable" text={summary || "No summary provided."} />
               </details>
             </li>
           ))}
-          {oneAgent(request) && thread && facts && <>
+          {single && thread && facts && <>
             <EarlierItems thread={thread.id} />
-            <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} />
+            <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} continued={!!request.proposal} />
           </>}
           {live.map(lane => (
             <Suggestions key={lane.id} thread={lane.id} request={lane.id === thread?.id ? undefined : request}
@@ -179,133 +167,40 @@ export function ThreadView({ request, followed, header, composer = true }: { req
           ))}
           {otherSuggestions && <Suggestions steering={otherSuggestions} request={request} />}
           <TeamNotes work={request.cloud?.work ?? request.id} />
-          {pending.map((item) => {
-            if (item.kind === "cloudFiles") return <CloudFilesHeld key={item.id} />;
-            if (!item.threadId) return null;
-            const lane = request.lanes.find((candidate) => candidate.threadId === item.threadId);
-            if (item.kind === "baseConflict") {
-              return (
-                <Card as="li" key={item.id} className="mt-5">
-                  <CardState context={item.laneName} />
-                  <p className="mt-2.5 text-[15px] leading-[22px] font-medium">{item.summary}. This lane hasn’t started.</p>
-                  <ul className="selectable mt-1.5 max-h-36 overflow-auto font-mono text-xs text-fg-secondary">
-                    {item.files.map((file, index) => <li key={index}>{file}</li>)}
-                  </ul>
-                  <p className="mt-2 text-fg-secondary">Starting from the last commit keeps the summaries and leaves out the earlier changes.</p>
-                  <div className="mt-3 flex flex-wrap gap-2">
-                    <Button variant={!firstQuestion && item === pending[0] ? "primary" : "quiet"}
-                      onClick={() => void store.resolveBaseConflict(request.id, item.threadId, "committed")}>
-                      Start from the committed state
-                    </Button>
-                    <Button variant="quiet" onClick={() => void store.resolveBaseConflict(request.id, item.threadId, "cancel")}>
-                      Cancel lane
-                    </Button>
-                  </div>
-                </Card>
-              );
-            }
-            if (!lane?.thread) return null;
-            switch (item.kind) {
-              case "permission": {
-                const cloudQuestion = lane.thread.cloud?.questions.find((q) => q.id === item.questionId) ?? null;
-                return (
-                  <QuestionCard
-                    key={item.id}
-                    question={item}
-                    cloudQuestion={cloudQuestion}
-                    shortcuts={item === firstQuestion}
-                    stopping={lane.thread.stopping}
-                    entering={arrived(item.id)}
-                  />
-                );
-              }
-              case "lanePlanApproval":
-                return <PlanCard key={item.id} thread={lane.thread} name={lane.name} primary={!firstQuestion && item === pending[0]} />;
-              case "reviewOnWeb":
-                return (
-                  <Card as="li" key={item.id} className="mt-5" aria-label="Review on the web">
-                    <CardState context={item.laneName} />
-                    <p className="mt-2 title-section">{REVIEW_ON_WEB.asked}.</p>
-                    <p className="mt-1.5 text-fg-secondary">{REVIEW_ON_WEB.detail}</p>
-                    {lane.thread.cloud && (
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Button variant={!firstQuestion && item === pending[0] ? "primary" : "quiet"}
-                          onClick={() => void store.openOnWeb(lane.thread!.cloud!.work)}>
-                          <Globe size={14} />Open on the web
-                        </Button>
-                      </div>
-                    )}
-                  </Card>
-                );
-              case "failed":
-                // One quiet line, as a stopped lane's: the failed glyph and word, then why (its code is the tooltip).
-                return (
-                  <li key={item.id} role="alert" className="message flex min-w-0 items-baseline gap-2 text-[13px]">
-                    <StateGlyph kind="failed" className="translate-y-px self-center" />
-                    <span className="min-w-0" title={item.code ?? undefined}>
-                      <span className="text-danger">Failed</span>
-                      <span className="text-fg-secondary">
-                        {request.lanes.length > 1 && <> · {lane.name}</>} · {item.summary}
-                      </span>
-                    </span>
-                  </li>
-                );
-              case "review":
-                // With a plan above, each agent's row already says its state and opens it: no second line per agent.
-                if (request.lanes.length > 1) return null;
-                return (
-                  <li key={item.id} className="message text-xs text-fg-secondary">
-                    <button className="text-left hover:text-fg" onClick={() => {
-                      store.follow(request.id, item.threadId);
-                      if (lane.thread?.cloud) void store.review(request.id);
-                    }}>
-                      {lane.name} · {item.files === 0 ? "Finished without changing a file." :
-                        lane.thread.cloud
-                          ? `Needs review · ${item.files} ${item.files === 1 ? "file" : "files"}`
-                          : `Needs review · ${item.files} ${item.files === 1 ? "file" : "files"} (+${item.added} −${item.removed})`}
-                    </button>
-                  </li>
-                );
-            }
-          })}
-          {request.lanes.map(({ thread, gone, name }) => !gone && thread && finishedWithoutChanges(thread) && (
-            <li key={thread.id} className="message text-xs text-fg-secondary">
-              <button className="text-left hover:text-fg" onClick={() => store.follow(request.id, thread.id)}>
-                {name} · Finished without changing a file.
-              </button>
+          {/* One agent's failure is said here; several agents' are among the news (RequestTalk). */}
+          {single && pending.map((item) => item.kind === "failed" && (
+            <li key={item.id} role="alert" className="message flex min-w-0 items-baseline gap-2">
+              <StateGlyph kind="failed" className="translate-y-px self-center" />
+              <span className="min-w-0" title={item.code ?? undefined}><span className="text-danger">Failed</span><span className="text-fg-secondary">: {item.summary}</span></span>
             </li>
           ))}
+          {single && thread && !followed.gone && finishedWithoutChanges(thread) && <li className="message text-xs text-fg-secondary">Finished without changing a file.</li>}
+          {!closed && review && <ChangeLine request={request} onReview={review} />}
           {request.issue && !pullRequest && !pushed && !reviewable(request) && <li className="message mt-2 empty:hidden"><IssueReply request={request} /></li>}
-          {prompts.map((prompt, index) => (
-            <TrustCard key={prompt.thread ?? request.id} prompt={prompt} request={request} primary={!primaryPending && index === 0} />
-          ))}
         </ol>
       </Stream>
       <LessonOffer id={request.id} />
-      {cloudPublished && !pullRequest ? (
-        <div className="mx-6 flex flex-wrap items-center justify-between gap-2 border-t border-hairline py-5">
-          <StatusDot tone="done" word="Published" />
-          <Button onClick={() => void store.review(request.id)}>
-            {thread.cloud?.pullRequest ? `Pull request #${thread.cloud.pullRequest.number}` : "Review"}
-          </Button>
-        </div>
-      ) : pullRequest || pushed || publishing ? (
-        <div className="mx-6 flex flex-wrap items-center justify-between gap-2 border-t border-hairline py-5">
-          {pullRequest || pushed ? <StatusDot tone="done" word={pushed ? "Pushed" : "Published"} /> : <StatusDot tone="running" word="Publishing…" />}
-          <Button onClick={() => void store.review(request.id)}>
-            {pullRequest ? pullTitle(pullRequest) : pushed ? "Open review" : "Review"}
-          </Button>
-        </div>
-      ) : composer && followed && thread && <LaneComposer request={request} followed={followed} />}
+      <div className="mx-auto w-full max-w-[700px] shrink-0 px-7 pb-[18px]">
+        {closed ? <>
+          <Asks request={request} attached={false} />
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
+            {publishing && !pullRequest && !pushed ? <StatusDot tone="running" word="Publishing…" /> : <StatusDot tone="done" word={pushed ? "Pushed" : "Published"} />}
+            <Button onClick={() => void store.review(request.id)}>
+              {pullRequest ? pullTitle(pullRequest) : pushed ? "Open review" : cloud?.pullRequest ? `Pull request #${cloud.pullRequest.number}` : "Review"}
+            </Button>
+          </div>
+        </> : !writes ? <Asks request={request} attached={false} />
+          : single ? <LaneComposer request={request} followed={followed!} above={<Asks request={request} attached />} />
+          : <><Asks request={request} attached /><RequestComposer request={request} /></>}
+      </div>
       </div>
     </section>
   );
 }
 
-/** The followed lane's composer, with what goes with it: a cloud error, a gone or stopped lane's line, a picked
- * element and the queued follow-ups. In Split a plan's worker panes mount one each; two on screen need different
- * accessible names, so `label` renames the one that isn't the followed lane's ("Message to Refund API"). */
-export function LaneComposer({ request, followed, label }: { request: Request; followed: Lane; label?: string }) {
+/** One agent's message box, with what goes with it: a cloud error, a gone or stopped lane's line, a picked element and
+ * the queued follow-ups. `above`: what stands right on the box (a question that waits). */
+export function LaneComposer({ request, followed, above }: { request: Request; followed: Lane; above?: ReactNode }) {
   const [{ team, environments, drafts, engine, previewWindows, resumeAt }, store] = useStore();
   // Which agents the engine has, and what each takes: the lane's model and options control reads them.
   const agents = useAgents();
@@ -356,10 +251,9 @@ export function LaneComposer({ request, followed, label }: { request: Request; f
           : (facts.status.word ?? "Cloud"))
     : followed.gone ? GONE.word
       : canResume || (followUp && canSend && thread.task?.status === "complete") ? `Follow up with ${followed.name ?? "the agent"}…`
-      : (canSend ? `Steer ${followed.name ?? "agent"}…` : (facts.status.word ?? ""));
+      : (canSend ? oneAgent(request) ? "Reply, or ask for a change" : `Steer ${followed.name ?? "agent"}…` : (facts.status.word ?? ""));
   return (
     <div ref={box} className="shrink-0">
-    <div className="mx-auto w-full max-w-[868px] shrink-0 px-5 pb-5">
       {thread.cloudError && (
         <p role="alert" className="mb-2 text-xs text-danger">{thread.cloudError}</p>
       )}
@@ -409,10 +303,10 @@ export function LaneComposer({ request, followed, label }: { request: Request; f
           limit={picksMessageLimit(picks)} composer={() => box.current?.querySelector("textarea")} />
       )}
       <Typing lane={followed} />
+      {above}
       <TeamComposer
         key={thread.id}
         work={request.cloud?.work ?? request.id}
-        fieldLabel={label}
         onTyping={(typing) => store.typing(request.cloud?.work ?? request.id, typing, laneID(followed))}
         draft={{ text: drafts[request.id]?.[thread.id] ?? "", edit: (text) => store.editDraft(request.id, thread.id, text) }}
         runOn={{ host: cloud ? "cloud" : "local" }}
@@ -427,11 +321,9 @@ export function LaneComposer({ request, followed, label }: { request: Request; f
         placeholder={placeholder}
         agentControls={facts && (
           <>
-            {/* In a narrow pane the mark alone names the agent (the title and screen readers keep the name), so the
-                model, effort and send button keep their room. */}
+            {/* In a narrow pane the model stands for the agent (screen readers keep the name). */}
             <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 whitespace-nowrap text-fg" title={`This lane runs on ${facts.agent}`}>
-              {facts.agentKind && <span className="flex scale-90"><ProductMark kind={facts.agentKind} /></span>}
-              <span className={facts.agentKind ? "@max-[28rem]:sr-only" : undefined}>{facts.agent}</span>
+              <span className="@max-[28rem]:sr-only">{facts.agent}</span>
             </span>
             {configurable && (
               <LaneChoiceControls kind={laneKind} thread={thread.id} choice={thread.choice ?? DEFAULT_CHOICE} agents={agents}
@@ -475,146 +367,6 @@ export function LaneComposer({ request, followed, label }: { request: Request; f
       )}
       {followed.queued && <QueuedMessages thread={thread.id} name={followed.name} queue={followed.queued} working={!!facts.active} />}
     </div>
-    </div>
-  );
-}
-
-type Question = Extract<NeedsYouItem, { kind: "permission" }>;
-
-export function QuestionCard({
-  question, cloudQuestion, shortcuts, stopping, entering = false,
-}: {
-  /** It arrived while the thread was open: it moves in once. */
-  entering?: boolean;
-  question: Question;
-  cloudQuestion: CloudQuestion | null;
-  shortcuts: boolean;
-  stopping: boolean;
-}) {
-  const [, store] = useStore();
-  const [busy, setBusy] = useState(false);
-  const [refining, setRefining] = useState(false);
-  const [note, setNote] = useState("");
-  const disabled = busy || stopping;
-
-  const answerLocal = (value: "allowOnce" | "deny" | "alwaysAllow") => {
-    setBusy(true);
-    void store.answer(question.questionId, value).finally(() => setBusy(false));
-  };
-
-  const answerCloud = (value: CloudAnswer, text?: string) => {
-    setBusy(true);
-    void store.answerCloud(question.threadId, question.questionId, value, text).finally(() => setBusy(false));
-  };
-
-  const actions = useActionKeys(shortcuts && !disabled);
-
-  return (
-    <li className={`${OBJECT} p-4 ${entering ? "mt-5 animate-vx-enter" : "mt-5"}`} aria-label="Permission question"
-      id={shortcuts ? "pending-question" : undefined} tabIndex={-1}>
-      <CardState context={question.laneName} />
-      <p className="selectable mt-2.5 max-h-96 overflow-y-auto text-[15px] leading-[22px] font-medium whitespace-pre-wrap">
-        <InlineMarkdown text={question.summary} />
-      </p>
-      {question.reason && <p className="selectable mt-1.5 text-fg-secondary"><InlineMarkdown text={question.reason} /></p>}
-      {cloudQuestion ? (
-        <>
-          <div className="mt-3 flex flex-wrap gap-2" ref={actions}>
-            {cloudQuestion.answers.map((choice, index) => {
-              const isPrimary = index === 0;
-              const isNegative = choice === "deny" || choice === "decline" || choice === "revert";
-              if (choice === "refine") {
-                return (
-                  <Button key={choice} disabled={disabled}
-                    onClick={() => setRefining((open) => !open)}>
-                    {CLOUD_ANSWER_LABELS[choice]}
-                  </Button>
-                );
-              }
-              return (
-                <Button
-                  key={choice}
-                  variant={isPrimary && shortcuts ? "primary" : "quiet"}
-                  data-key={isPrimary ? "a" : isNegative ? "d" : undefined}
-                  disabled={disabled}
-                  onClick={() => answerCloud(choice)}
-                >
-                  {CLOUD_ANSWER_LABELS[choice]}
-                  {shortcuts && isPrimary && <> <kbd>A</kbd></>}
-                  {shortcuts && isNegative && <> <kbd>D</kbd></>}
-                </Button>
-              );
-            })}
-          </div>
-          {refining && (
-            <div className="mt-3 flex gap-2">
-              <input
-                type="text"
-                value={note}
-                maxLength={4000}
-                placeholder="Describe what to change…"
-                aria-label="Refinement note"
-                onChange={(e) => setNote(e.target.value)}
-                className="min-w-0 flex-1 rounded-control border border-hairline bg-surface-content px-2.5 py-1.5 text-xs text-fg outline-none focus:border-control"
-              />
-              <Button variant="primary" disabled={disabled || !note.trim()} onClick={() => answerCloud("refine", note)}>
-                Send
-              </Button>
-            </div>
-          )}
-        </>
-      ) : (
-        <div className="mt-3 flex flex-wrap gap-2" ref={actions}>
-          <Button variant={shortcuts ? "primary" : "quiet"} data-key="a" disabled={disabled} onClick={() => answerLocal("allowOnce")}>
-            Allow once {shortcuts && <kbd>A</kbd>}
-          </Button>
-          <Button data-key="d" disabled={disabled} onClick={() => answerLocal("deny")}>
-            Deny {shortcuts && <kbd>D</kbd>}
-          </Button>
-          {question.offersAlwaysAllow && <Button disabled={disabled} onClick={() => answerLocal("alwaysAllow")}>Always allow</Button>}
-        </div>
-      )}
-    </li>
-  );
-}
-
-function PlanCard({ thread, name, primary }: { thread: Thread; name: string; primary: boolean }) {
-  const [state, store] = useStore();
-  const [busy, setBusy] = useState(false);
-  const plan = thread.task?.plan;
-  // A lane on this computer can't go on while the engine's child reaper isn't running.
-  const engineBlocked = thread.cloud ? null : newAgentsBlocked(state.engine);
-
-  return (
-    <li className={`${OBJECT} mt-5 p-4`} aria-label="Plan">
-      <p className="flex items-center gap-1.5 text-xs text-fg-secondary"><AgentMark />Claude · plans and follows
-        <span className="sr-only"><MessageTime at={thread.task?.at} /></span></p>
-      <h2 className="mt-2 title-section">{name} · Plan</h2>
-      {!plan && <p>Waiting for plan details…</p>}
-      {plan && plan.goals.length > 0 && (
-        <ul className="mt-1.5 list-disc pl-5 text-fg">
-          {plan.goals.map((goal, index) => <li key={index}><InlineMarkdown text={goal} /></li>)}
-        </ul>
-      )}
-      {plan && plan.changes.length > 0 && (
-        <ol className="mt-2 flex flex-col gap-1.5">
-          {plan.changes.map((change, index) => (
-            <li key={index} className="text-fg-secondary">
-              <span className="text-fg"><InlineMarkdown text={change.description} /></span>
-              {change.files.length > 0 && <span className="ml-1 font-mono text-xs text-fg-tertiary">{change.files.join(", ")}</span>}
-            </li>
-          ))}
-        </ol>
-      )}
-      {engineBlocked && <p role="status" className="mt-3 text-xs text-fg-secondary">{engineBlocked}</p>}
-      <div className="mt-3 flex justify-end gap-2">
-        <Button variant="quiet" disabled={busy || thread.stopping} onClick={() => void store.stop(thread.id)}>Cancel</Button>
-        <Button variant={primary ? "primary" : "quiet"} disabled={!plan || busy || thread.stopping || !!engineBlocked} title={engineBlocked ?? undefined} onClick={() => {
-          setBusy(true);
-          void store.approvePlan(thread.id).finally(() => setBusy(false));
-        }}>Approve plan</Button>
-      </div>
-    </li>
   );
 }
 
@@ -700,7 +452,7 @@ function QueuedMessages({ thread, name, queue, working }: { thread: string; name
               </>
             ) : (
               <>
-                {item.from && <span className="flex shrink-0 items-center gap-1 text-fg-tertiary"><AgentMark size={11} />{agentLabel(item.from)} ·</span>}
+                {item.from && <span className="flex shrink-0 items-center gap-1 text-fg-tertiary">{agentLabel(item.from)}:</span>}
                 <span className="min-w-0 flex-1 truncate text-fg" title={item.text}>{firstLine(agentText(item.text, item.from))}</span>
                 {queue.held ? (
                   <Button size="sm" variant={index === 0 ? "quiet" : "plain"} onClick={() => store.queue.sendNow(thread, item.id)}>Send now</Button>

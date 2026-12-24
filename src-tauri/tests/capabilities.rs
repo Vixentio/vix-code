@@ -598,6 +598,11 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "browser::browser_forget_profile",
         "browser::browser_stop_agent",
         "browser::browser_allow_agent",
+        "browser_tabs::browser_page_open",
+        "browser_tabs::browser_page_place",
+        "browser_tabs::browser_page_picture",
+        "browser_tabs::browser_page_pop_out",
+        "browser_tabs::browser_page_close",
         "voice::voice_support",
         "voice::voice_languages",
         "voice::voice_start",
@@ -1400,6 +1405,47 @@ fn browser_commands_take_only_the_lane_and_plain_words_from_the_main_window() {
     for word in ["WebviewUrl::App", ".eval(", "capabilities"] {
         assert!(!code.contains(word), "{word}");
     }
+}
+
+/// A browser tab's page is drawn over the main window but never becomes a web view of it: the capability file names the
+/// window `main`, so Tauri's own `reparent` or a child web view would give the page what the window has. Only AppKit moves
+/// it. The commands take the tab's id, the address the person typed and the area, which Rust keeps inside the window.
+#[test]
+fn a_browser_tabs_page_stays_out_of_the_main_window_for_tauri() {
+    let source = concat!(env!("CARGO_MANIFEST_DIR"), "/src");
+    let text = std::fs::read_to_string(format!("{source}/browser_tabs.rs")).unwrap();
+    let code = text.split("#[cfg(test)]").next().unwrap();
+    let commands: Vec<String> = code
+        .split("#[tauri::command]")
+        .skip(1)
+        .map(|command| command.split_once("async fn ").unwrap().1.split(" -> ").next().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        commands,
+        [
+            "browser_page_open(app: AppHandle, thread: Uuid, address: String)",
+            "browser_page_place(app: AppHandle, thread: Uuid, area: Option<Area>)",
+            "browser_page_picture(app: AppHandle, thread: Uuid)",
+            "browser_page_pop_out(app: AppHandle, thread: Uuid)",
+            "browser_page_close(app: AppHandle, thread: Uuid)",
+        ]
+    );
+    let spoken: String = code.lines().filter(|line| !line.trim_start().starts_with("//")).collect();
+    for word in [
+        "reparent",
+        "add_child",
+        "WebviewBuilder",
+        "WebviewUrl",
+        "eval(",
+        "capabilities",
+        "AppState",
+    ] {
+        assert!(!spoken.contains(word), "{word}");
+    }
+    assert!(spoken.contains("typed_address(&address, "));
+    // Every page is the lane browser's own, with its rules: nothing else builds one.
+    let browser = std::fs::read_to_string(format!("{source}/browser.rs")).unwrap();
+    assert_eq!(browser.matches("WebviewWindowBuilder::new(").count(), 1);
 }
 
 /// A person's picture is fetched by Rust from one host, without the person's sign-in, and the window names neither an

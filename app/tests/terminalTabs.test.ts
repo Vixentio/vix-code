@@ -2,12 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { EMPTY_HISTORY, placeExists, placeKey, recordVisit, type Place, type ViewHistory } from "../src/model/history.ts";
-import { afterClosing, besideView, copyTabTitle, shortCopyName, shownFolder, stepTab, terminalProject, type TerminalPage } from "../src/model/terminalTabs.ts";
+import { afterClosing, besideView, copyTabTitle, shortCopyName, shownFolder, stepTab, stripTabs, terminalProject, type TerminalPage } from "../src/model/terminalTabs.ts";
 import { addressesAt, findInRows, patternOf, type Row } from "../src/terminal/find.ts";
 import { searchPattern } from "../src/terminal/findPattern.ts";
 
 const page = (id: string, project = "web"): TerminalPage => ({ id, project, title: id });
 const terminal = (id: string): Place => ({ kind: "terminal", id });
+const web = (id: string): Place => ({ kind: "browser", id });
 const thread = (id: string): Place => ({ kind: "thread", id });
 const NEW: Place = { kind: "new" };
 const places = { requests: { a: {}, b: {} }, terminalPages: [page("t1"), page("t2")] };
@@ -28,23 +29,38 @@ test("terminal tabs stand beside the page that was on screen before them", () =>
   assert.deepEqual(besideView(terminal("t1"), EMPTY_HISTORY, places, NEW), NEW);
 });
 
-test("next and previous tab walk the page and the terminals, round again", () => {
-  const pages = [page("t1"), page("t2")];
-  const step = (view: Place, delta: 1 | -1) => stepTab(view, thread("a"), pages, delta, terminal);
-  assert.deepEqual(step(thread("a"), 1), terminal("t1"));
-  assert.deepEqual(step(terminal("t1"), 1), terminal("t2"));
-  assert.deepEqual(step(terminal("t2"), 1), thread("a"));
-  assert.deepEqual(step(thread("a"), -1), terminal("t2"));
-  assert.equal(stepTab(thread("a"), thread("a"), [], 1, terminal), null, "one tab: nowhere to go");
+test("a browser tab is a tab of the strip like a terminal: a place of its own, after the terminals, gone once it's closed", () => {
+  const open = { ...places, browser: { pages: ["b1", "b2"] } };
+  assert.notEqual(placeKey(web("b1")), placeKey(web("b2")));
+  assert.notEqual(placeKey(web("t1")), placeKey(terminal("t1")));
+  assert.equal(placeExists(web("b1"), open), true);
+  assert.equal(placeExists(web("b1"), places), false);
+  assert.deepEqual(stripTabs(open), [terminal("t1"), terminal("t2"), web("b1"), web("b2")]);
+  assert.deepEqual(stripTabs({}), []);
+  let history: ViewHistory = EMPTY_HISTORY;
+  const visits = [thread("a"), terminal("t1"), web("b1")];
+  for (let index = 1; index < visits.length; index += 1) history = recordVisit(history, visits[index - 1]!, visits[index]!, open);
+  assert.deepEqual(besideView(web("b1"), history, open, NEW), thread("a"), "a terminal isn't a page to stand beside");
 });
 
-test("closing the terminal on screen goes to the next one, else the one before, else the page beside", () => {
-  const all = [page("t1"), page("t2"), page("t3")];
-  const without = (...ids: string[]) => all.filter((item) => !ids.includes(item.id));
-  assert.deepEqual(afterClosing("t2", all, without("t2"), NEW, terminal), terminal("t3"));
-  assert.deepEqual(afterClosing("t3", all, without("t3"), NEW, terminal), terminal("t2"));
-  assert.deepEqual(afterClosing("t2", all, without("t2", "t3"), NEW, terminal), terminal("t1"));
-  assert.deepEqual(afterClosing("t1", all, [], thread("a"), terminal), thread("a"));
+test("next and previous tab walk the page and the tabs, round again", () => {
+  const tabs = [terminal("t1"), terminal("t2"), web("b1")];
+  const step = (view: Place, delta: 1 | -1) => stepTab(view, thread("a"), tabs, delta);
+  assert.deepEqual(step(thread("a"), 1), terminal("t1"));
+  assert.deepEqual(step(terminal("t1"), 1), terminal("t2"));
+  assert.deepEqual(step(terminal("t2"), 1), web("b1"));
+  assert.deepEqual(step(web("b1"), 1), thread("a"));
+  assert.deepEqual(step(thread("a"), -1), web("b1"));
+  assert.equal(stepTab(thread("a"), thread("a"), [], 1), null, "one tab: nowhere to go");
+});
+
+test("closing the tab on screen goes to the next one, else the one before, else the page beside", () => {
+  const all = [terminal("t1"), terminal("t2"), web("b1")];
+  const without = (...ids: string[]) => all.filter((item) => !ids.includes(item.id!));
+  assert.deepEqual(afterClosing(terminal("t2"), all, without("t2"), NEW), web("b1"));
+  assert.deepEqual(afterClosing(web("b1"), all, without("b1"), NEW), terminal("t2"));
+  assert.deepEqual(afterClosing(terminal("t2"), all, without("t2", "b1"), NEW), terminal("t1"));
+  assert.deepEqual(afterClosing(terminal("t1"), all, [], thread("a")), thread("a"));
 });
 
 test("a new terminal opens in the project that's in front of the person", () => {

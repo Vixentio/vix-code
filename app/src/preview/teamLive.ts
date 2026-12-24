@@ -4,7 +4,7 @@
 // does and where; `workSnapshot` and `workSetResponsibility` keep the request's owners.
 //   &live=1          Team work: Jun's run editing on his Mac, a restricted one checking in the cloud, the export request
 //                    waiting on its agent; the chart request's next step is yours (Jun gave it), the reports one's
-//                    outcome is yours. Add &page=needsyou (Needs you) or &page=activity (the bell), or &open=running to
+//                    outcome is yours. Add &page=needsyou (Needs you), or &open=running to
 //                    open the chart request (who does what under its words).
 //   &live=refused    the same, on a server without the team topic: its join refused, polling carries on.
 //   &attach=composer on an opened request: a pasted screenshot in the guidance box, then Attach picks a notes file,

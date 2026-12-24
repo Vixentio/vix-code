@@ -13,7 +13,9 @@ import { canWin, checksWords, laneChecks, pickWords } from "../model/race.ts";
 import { laneAgent, type Lane, type Request } from "../model/request.ts";
 import { tokenMeter } from "../model/usage.ts";
 import { taskStatusWord } from "../model/words.ts";
-import { ProductMark } from "./AgentMarks.tsx";
+import { DiffBlock } from "./Code.tsx";
+import { FilePath, LineCounts } from "./FilePath.tsx";
+import { codeLang } from "./codeColour.ts";
 import type { ChangeReader, WalkthroughTarget } from "../model/walkthrough.ts";
 import { usage } from "./usageRead.ts";
 import { useWalkthrough, Walkthrough } from "./Walkthrough.tsx";
@@ -95,8 +97,8 @@ export function RaceCompare({ request, leading, actions }: { request: Request; l
           <div className="mt-6">
             <div className="mb-2 flex min-w-0 items-center gap-2">
               <span className="text-xs text-fg-tertiary">File</span>
-              <Select label="File to compare" size="sm" mono width="min-w-72" value={shown ?? ""} onChange={setPath}
-                options={paths.map((each) => ({ value: each, label: each }))} />
+              <Select label="File to compare" size="sm" width="min-w-72" value={shown ?? ""} onChange={setPath}
+                options={paths.map((each) => ({ value: each, label: <FilePath path={each} />, text: each }))} />
               <span className="text-xs text-fg-tertiary">{paths.length === 1 ? "1 file changed in all" : `${paths.length} files changed in all`}</span>
             </div>
             <div className={`grid gap-3 ${columns}`}>
@@ -150,7 +152,6 @@ function LaneSummary({ lane, files, tokens, reported, choose }: { lane: Lane; fi
   return (
     <article role="listitem" aria-label={lane.name} className="flex min-w-0 flex-col rounded-panel border border-hairline bg-surface-raised p-4">
       <header className="flex min-w-0 items-center gap-2">
-        <ProductMark kind={laneAgent(lane)} size={15} />
         <h3 className="min-w-0 flex-1 truncate font-medium text-fg">{lane.name}</h3>
         <StatusDot tone={status.tone} word={status.word} wordClassName="text-xs" />
       </header>
@@ -168,9 +169,8 @@ function LaneSummary({ lane, files, tokens, reported, choose }: { lane: Lane; fi
         <ul aria-label={`Files ${lane.name} changed`} className="mt-3 max-h-36 overflow-y-auto border-t border-hairline pt-2">
           {list.slice(0, 40).map((file) => (
             <li key={file.path} className="flex min-w-0 items-center gap-2 py-0.5 text-xs">
-              <code className="min-w-0 flex-1 truncate font-mono text-fg-secondary" title={file.path}>{file.path}</code>
-              {file.added !== null && <span className="shrink-0 tabular-nums text-success">+{file.added}</span>}
-              {file.removed !== null && <span className="shrink-0 tabular-nums text-danger">−{file.removed}</span>}
+              <FilePath path={file.path} className="flex-1" />
+              <LineCounts added={file.added} removed={file.removed} />
             </li>
           ))}
         </ul>
@@ -197,29 +197,15 @@ function LaneDiff({ lane, path, files }: { lane: Lane; path: string | null; file
     return () => { active = false; };
   }, [lane.threadId, path, changed, lane.gone]);
   const shown = diff?.path === path ? diff : null;
+  const title = <span className="min-w-0 truncate font-medium text-fg">{lane.name}</span>;
+  const label = `${lane.name}: ${path ?? ""}`;
+  if (changed && shown?.hunks) {
+    return <DiffBlock hunks={shown.hunks} lang={codeLang(path)} title={title} label={label} wrap bodyClassName="selectable max-h-[420px]" />;
+  }
   return (
-    <div aria-label={`${lane.name}: ${path ?? ""}`} className="min-w-0 overflow-hidden rounded-panel border border-hairline bg-surface-content">
-      <div className="flex items-center gap-2 border-b border-hairline px-3 py-1.5 text-xs text-fg-secondary">
-        <ProductMark kind={laneAgent(lane)} size={12} />{lane.name}
-      </div>
-      <div className="max-h-[420px] overflow-auto py-1 font-mono text-xs leading-[20px]">
-        {!changed ? <p className="px-3 py-2 font-sans text-fg-tertiary">Not changed by {lane.name}.</p>
-          : !shown ? <p className="px-3 py-2 font-sans text-fg-tertiary">Reading…</p>
-            : shown.reason ? <p className="px-3 py-2 font-sans text-fg-tertiary">{shown.reason}</p>
-              : shown.hunks!.map((hunk, index) => (
-                <div key={index}>
-                  <p className="bg-hover px-3 text-fg-tertiary">{hunk.header}</p>
-                  {hunk.lines.map((line, at) => (
-                    <div key={at} className={`flex ${line.kind === "context" ? "text-fg-secondary" : "text-fg"}`}>
-                      <span aria-hidden className={`w-5 shrink-0 select-none text-center ${line.kind === "added" ? "text-success" : "text-danger"}`}>
-                        {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
-                      </span>
-                      <span className="min-w-0 whitespace-pre-wrap wrap-anywhere pr-2">{line.text}</span>
-                    </div>
-                  ))}
-                </div>
-              ))}
-      </div>
+    <div role="group" aria-label={label} className="min-w-0 overflow-hidden rounded-card border border-hairline bg-surface-content text-xs">
+      <div className="flex h-8 items-center gap-2 border-b border-hairline px-3">{title}</div>
+      <p className="px-3 py-2 text-fg-tertiary">{!changed ? `Not changed by ${lane.name}.` : shown ? shown.reason : "Reading…"}</p>
     </div>
   );
 }

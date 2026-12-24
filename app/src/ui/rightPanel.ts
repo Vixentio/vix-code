@@ -1,47 +1,75 @@
-// Whether a single agent's right panel (its Changes, Activity, Terminal and Raw) is shown beside its conversation. One
-// switch for the window, remembered between launches; the panel's own control hides it and the conversation's strip
-// shows it again. Asking for one of its views (⌘\, the palette, Terminal) shows it. Pure: no React.
+// What stands on the right of a request's conversation. With several agents that is their list (tasks, agents, changes),
+// there from the start until the person hides it, and only when asked for in a window too narrow for both. An agent opens
+// in the list's place (a row, a view asked for with ⌘\, the palette or Terminal) and goes away by Esc or its own button:
+// one agent at a time, the one the person follows. A request with one agent has no list. It's this window's own: nothing is
+// kept between launches. Pure: no React.
 
 import { laneView } from "../terminal/laneView.ts";
 
-export const PANEL_KEY = "vix.panel.hidden";
 const listeners = new Set<() => void>();
+/** The agents whose request shows its panel: at most one of a request's. */
+const open = new Set<string>();
+export type PanelList = "tasks" | "agents" | "changes";
+/** The list each request last showed; absent, its tasks. */
+const lists = new Map<string, PanelList>();
+/** Requests whose list the person hid, and those they asked for it in a narrow window. */
+const hidden = new Set<string>();
+const asked = new Set<string>();
+let version = 0;
 
-/** The rule: shown by default; hidden only by the person's own hide. */
-export function panelHiddenFrom(stored: string | null): boolean {
-  return stored === "1";
+function tell() {
+  version += 1;
+  for (const listener of listeners) listener();
 }
 
-function stored(): boolean {
-  try {
-    return panelHiddenFrom(globalThis.localStorage?.getItem(PANEL_KEY) ?? null);
-  } catch {
-    // Storage may be unavailable in the webview: the default, shown.
-    return false;
-  }
-}
-
-let hidden = stored();
+type Agents = readonly { threadId: string }[];
 
 export const rightPanel = {
   subscribe(listener: () => void) {
     listeners.add(listener);
     return () => { listeners.delete(listener); };
   },
-  hidden: () => hidden,
-  set(next: boolean) {
-    if (next === hidden) return;
-    hidden = next;
-    try {
-      globalThis.localStorage?.setItem(PANEL_KEY, next ? "1" : "0");
-    } catch {
-      // Hiding still works without persistence.
-    }
-    for (const listener of listeners) listener();
+  version: () => version,
+  /** Whether this request (its agents) shows its panel. */
+  isOpen: (agents: Agents): boolean => agents.some((agent) => open.has(agent.threadId)),
+  open(agent: string) {
+    if (open.has(agent)) return;
+    open.add(agent);
+    tell();
   },
-  toggle() {
-    rightPanel.set(!hidden);
+  close(agents: Agents) {
+    let changed = false;
+    for (const agent of agents) changed = open.delete(agent.threadId) || changed;
+    if (changed) tell();
+  },
+  list: (request: string): PanelList => lists.get(request) ?? "tasks",
+  /** Whether the list stands beside the conversation, or in its place where there's no room for both (`narrow`). */
+  isListed: (request: string, narrow = false): boolean => (narrow ? asked.has(request) : !hidden.has(request)),
+  show(request: string, list?: PanelList) {
+    if (list) lists.set(request, list);
+    hidden.delete(request);
+    asked.add(request);
+    tell();
+  },
+  hide(request: string) {
+    hidden.add(request);
+    asked.delete(request);
+    tell();
+  },
+  /** A window with room again forgets what was asked for while it had none. */
+  roomy() {
+    asked.clear();
+  },
+  /** A row chosen: its agent is the one followed, on the right. */
+  openAgent(store: { follow(request: string, agent: string): void }, request: string, agent: string) {
+    store.follow(request, agent);
+    rightPanel.open(agent);
+  },
+  /** An agent opened from somewhere else in the app: on the right when it's one of several, else its request is it. */
+  goTo(store: { follow(request: string, agent: string): void; get(): { requests: Record<string, { lanes: readonly unknown[] }> } }, request: string, agent: string) {
+    store.follow(request, agent);
+    if ((store.get().requests[request]?.lanes.length ?? 0) > 1) rightPanel.open(agent);
   },
 };
 
-laneView.onAsk(() => rightPanel.set(false));
+laneView.onAsk((agent) => rightPanel.open(agent));

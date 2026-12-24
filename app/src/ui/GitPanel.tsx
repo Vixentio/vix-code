@@ -1,16 +1,22 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, ICON_TRIGGER, Select } from "@vixentio/ui";
 import { ArrowDown, ArrowUp, ChevronDown, ChevronRight, GitBranch, Plus, RefreshCw } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { gitPanel, isFailure, threads } from "../ipc.ts";
 import { problem } from "../fileStore.ts";
 import { rememberOffer, showOffer, suggest } from "../gitStore.ts";
+import { parseUnifiedDiff } from "../model/diff.ts";
 import { laneFeature, syncsBaseHere } from "../model/engineFeatures.ts";
 import { commitFixProblem } from "../model/commitFix.ts";
 import type { GitAction, GitStatus } from "../model/files.ts";
 import { isBranchName } from "../model/publishBase.ts";
 import type { Thread } from "../model/thread.ts";
 import { LaneBase } from "./BaseSync.tsx";
-import { CodeBlock, Markdown } from "./Markdown.tsx";
+import { CodeBlock, DiffBlock } from "./Code.tsx";
+import { codeLang } from "./codeColour.ts";
+import { FilePath } from "./FilePath.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { usePullPage } from "./usePullPage.ts";
 import { useStore } from "./useStore.ts";
 
@@ -106,12 +112,16 @@ export function GitPanel({ thread, gone, active }: { thread: Thread; gone: boole
   const canFix = tried.length > 0 && laneFeature(state.engine, "restorePatch") && state.projects.some((each) => each.id === project);
   const fixProblem = commitFixProblem(tried, status?.protected ?? []);
   const entries = Object.entries(status?.changes ?? {});
+  // Every file at once leaves the private ones out: each of those is included only by its own box.
+  const plain = entries.flatMap(([path]) => status?.protected.includes(path) ? [] : [path]);
+  const included = plain.filter(path => paths.includes(path)).length;
+  const hunks = useMemo(() => shown?.diff ? parseUnifiedDiff(shown.diff) : [], [shown?.diff]);
   return <div className="min-h-0 flex-1 overflow-auto text-xs text-fg-secondary">
     <div className={section}>
       <div className="flex items-center gap-2">
         <h3 className="font-medium text-fg">Project folder</h3>
         <span className="min-w-0 flex-1 truncate">{thread.projectName}</span>
-        <button className={ICON_TRIGGER} disabled={locked} aria-label="Refresh Git status" onClick={() => void refresh()}><RefreshCw size={14} /></button>
+        <Tooltip><button className={ICON_TRIGGER} disabled={locked} aria-label="Refresh Git status" onClick={() => void refresh()}><RefreshCw size={14} /></button></Tooltip>
       </div>
       {status && <>
         <div className="flex items-center gap-2">
@@ -146,22 +156,29 @@ export function GitPanel({ thread, gone, active }: { thread: Thread; gone: boole
     </div>
     {status && <>
       <div className={section}>
-        <h3 className="font-medium text-fg">{entries.length ? `Changes · ${entries.length}` : "No changes"}</h3>
+        <div className="flex items-center gap-2">
+          {plain.length > 1 && <Checkbox aria-label={plain.length < entries.length ? "Include every file that isn’t private" : "Include every file"} disabled={locked}
+            checked={included === plain.length} indeterminate={included > 0 && included < plain.length}
+            onChange={() => { offer(""); choose(included === plain.length ? paths.filter(path => !plain.includes(path)) : [...new Set([...paths, ...plain])]); }} />}
+          <h3 className="font-medium text-fg">{entries.length ? `Changes · ${entries.length}` : "No changes"}</h3>
+        </div>
         {entries.slice(0, limit).map(([path, code]) => {
           const open = path === shown?.path;
           const Icon = open ? ChevronDown : ChevronRight;
           return <div key={path}>
             <div className="flex items-center gap-2 rounded-row hover:bg-hover">
-              <input type="checkbox" className="accent-accent" aria-label={`Include ${path}`} disabled={locked}
+              <Checkbox aria-label={`Include ${path}`} disabled={locked}
                 checked={paths.includes(path)} onChange={() => { offer(""); choose(paths.includes(path) ? paths.filter(p => p !== path) : [...paths, path]); }} />
               <button className="flex h-6 min-w-0 flex-1 items-center gap-1 text-left" title={path} disabled={locked}
                 onClick={() => open ? display(undefined) : run("Reading diff…", async () => display({ path, diff: await diff(path, true) }))}>
-                <Icon size={13} /><code className="min-w-0 flex-1 truncate text-fg">{path}</code>
+                <Icon size={13} className="shrink-0" /><FilePath path={path} className="flex-1" />
                 <span className="font-mono text-[11px]">{status.protected.includes(path) ? "Private" : code === "??" ? "New" : code.trim()}</span>
               </button>
             </div>
-            {open && <div className="md selectable max-h-72 overflow-auto [&_pre]:whitespace-pre-wrap! [&_pre]:wrap-anywhere!">{shown.diff
-              ? <CodeBlock value={shown.diff} lang="diff" highlight /> : "No net change from the last commit."}</div>}
+            {open && (hunks.length
+              ? <DiffBlock hunks={hunks} lang={codeLang(path)} label={path} wrap className="my-1" bodyClassName="selectable max-h-72" />
+              : <div className="selectable max-h-72 overflow-auto">{shown.diff
+                ? <CodeBlock value={shown.diff} lang="diff" highlight wrap /> : "No net change from the last commit."}</div>)}
           </div>;
         })}
         {entries.length > limit && <Button size="sm" variant="quiet" onClick={() => more(limit + 100)}>Show more</Button>}
@@ -180,7 +197,7 @@ export function GitPanel({ thread, gone, active }: { thread: Thread; gone: boole
         {paths.length > 200 && <p>Choose up to 200 files.</p>}
         {output.length > 0 && <div role="alert" className="space-y-1">
           <p className="text-warning">{error}</p>
-          <div className="md selectable max-h-72 overflow-auto [&_pre]:whitespace-pre-wrap! [&_pre]:wrap-anywhere!"><CodeBlock value={output.join("\n")} lang={null} highlight={false} /></div>
+          <div className="selectable max-h-72 overflow-auto"><CodeBlock value={output.join("\n")} lang={null} highlight={false} wrap /></div>
           {canFix && (fixProblem ? <p>{fixProblem}</p> : <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
             <Button size="sm" disabled={locked} title="Opens New request with these words and your changes. The agent starts when you send it."
               onClick={() => store.fixCommit(project, tried, output)}>Ask an agent to fix it</Button>

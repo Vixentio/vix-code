@@ -41,6 +41,23 @@ export function conflictWords(request: Request, { threads: [earlier, later], fil
   return `${laneLabel(request, earlier)} and ${laneLabel(request, later)} changed the same lines in ${files.length === 1 ? "1 file" : `${files.length} files`}.`;
 }
 
+/** The conflicts as files by agents, in the request's order: a cell is null for an agent not known to have changed the
+ *  file. Only the agents and files a conflict names. */
+export function conflictTable(request: Request, conflicts: readonly LaneConflict[]): {
+  agents: string[]; rows: { file: string; cells: ("same lines" | "changed" | null)[] }[];
+} {
+  const lanes = request.lanes.filter((lane) => conflicts.some((conflict) => conflict.threads.includes(lane.threadId)));
+  const files = [...new Set(conflicts.flatMap((conflict) => conflict.files))].sort();
+  return {
+    agents: lanes.map((lane) => lane.threadId),
+    rows: files.map((file) => ({
+      file,
+      cells: lanes.map((lane) => conflicts.some((conflict) => conflict.threads.includes(lane.threadId) && conflict.files.includes(file)) ? "same lines"
+        : lane.thread?.written.includes(file) ? "changed" : null),
+    })),
+  };
+}
+
 export function joinWords(request: Request, join: LaneJoin): string {
   const from = laneLabel(request, join.from), into = laneLabel(request, join.into);
   if (join.unfinished === "join") return `Bringing ${from}’s change into ${into}’s copy was interrupted. Finish it before you publish.`;

@@ -23,7 +23,7 @@
         "hiddenTitle": true,
         "backgroundThrottling": "disabled",
         "dragDropEnabled": false,
-        "trafficLightPosition": { "x": 14, "y": 13 }
+        "trafficLightPosition": { "x": 14, "y": 25 }
       }
     ],
     "security": {

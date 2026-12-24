@@ -8,6 +8,7 @@ import { replyProblem } from "../model/issueReply.ts";
 import { mayMerge, type MergePage } from "../model/mergeRequest.ts";
 import { mergeHeadState, mergeTalkOf, peopleOf, talkCount } from "../model/pullTalk.ts";
 import { useDialogFocus } from "./dialogFocus.ts";
+import { PullLoading } from "./PageLoading.tsx";
 import { ByLine, ChecksRow, Description, PullFace, PullShell, StatusRow, useSend } from "./PullParts.tsx";
 import { Conversation, PeopleSection, TalkBox } from "./PullTalk.tsx";
 import { SettingsGroup } from "./SettingsRows.tsx";
@@ -46,11 +47,11 @@ export function MergeRequestPage({ url }: { url: string }) {
   if (!page) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex shrink-0 items-center gap-3 border-b border-hairline px-6 pt-3 pb-4">
+        <header className={`flex shrink-0 items-center gap-3 px-6 pt-3 pb-4 ${error ? "border-b border-hairline" : ""}`}>
           <h2 className="title-page min-w-0 flex-1">Merge request</h2><div className="-mr-2 flex shrink-0 items-center">{tools}</div>
         </header>
         {notice}
-        {!error && <p role="status" className="px-6 py-6 text-fg-secondary">Reading the merge request…</p>}
+        {!error && <PullLoading label="Reading the merge request…" />}
       </div>
     );
   }

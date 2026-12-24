@@ -1,0 +1,148 @@
+import { Button, ICON_TRIGGER, PaneTabs, StateGlyph } from "@vixentio/ui";
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { FileDiff, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { useRef, useSyncExternalStore, type ReactNode } from "react";
+
+import { agentName } from "../model/agents.ts";
+import { laneAgent, type Lane, type Request } from "../model/request.ts";
+import { changesByAgent, taskGroups, taskTitle } from "../model/requestTasks.ts";
+import { THIS_HOST } from "../model/words.ts";
+import { laneView } from "../terminal/laneView.ts";
+import { agentRow } from "./agentRow.ts";
+import { EmptyState } from "./EmptyState.tsx";
+import { rightPanel, type PanelList } from "./rightPanel.ts";
+import { HOST, laneHost } from "./selectors.ts";
+import { LaneFaces } from "./Team.tsx";
+import { useStore } from "./useStore.ts";
+
+/** Beside the conversation of a request several agents work on: its tasks, its agents and what they changed, each a list
+ *  that updates in place. A row opens that agent in the panel's own place, and Back returns here. */
+export function RequestPanel({ request, onReview, onHide, leading }: {
+  request: Request;
+  /** Review (or Compare, or the pull request), where there's something to review. */
+  onReview?: { label: string; run: () => void };
+  onHide: () => void;
+  /** The window's own controls, when this panel is the first of the top row. */
+  leading?: ReactNode;
+}) {
+  const [{ agents: known }] = useStore();
+  useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
+  const shown = rightPanel.list(request.id);
+  const groups = taskGroups(request);
+  const changes = changesByAgent(request);
+  const count = request.lanes.length;
+  return (
+    <section className="@container flex h-full min-h-0 flex-col" aria-label="The request’s tasks and agents">
+      {/* A very narrow panel (large text): the names stay whole and their counts go. */}
+      <PaneTabs<PanelList> label="Tasks and agents" value={shown} onChange={(list) => rightPanel.show(request.id, list)} drag leading={leading} className="[&>div:has([role=tablist])]:pl-2.5 @max-[17rem]:[&_[data-count]]:hidden @max-[17rem]:[&_[role=tab]]:px-1.5"
+        tabs={[{ value: "tasks", label: "Tasks", count }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
+        trailing={<Tooltip><button type="button" data-panel-hide="" className={ICON_TRIGGER} aria-label="Hide tasks and agents" onClick={onHide}><PanelRightClose size={15} aria-hidden /></button></Tooltip>} />
+      <div role="tabpanel" aria-label={shown === "tasks" ? "Tasks" : shown === "agents" ? "Agents" : "Changes"} className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : groups.map(({ id, label, lanes }) => (
+          <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
+            <GroupHead id={`${request.id}-${id}`} label={label} count={lanes.length} />
+            <ol>
+              {lanes.map((lane) => (
+                <Row key={lane.id} request={request} lane={lane} task={shown === "tasks" ? taskTitle(request, lane) : null}
+                  aside={shown === "agents" ? `${agentName(laneAgent(lane), known)}, ${place(request, lane)}` : null} />
+              ))}
+            </ol>
+          </section>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+const place = (request: Request, lane: Lane) => {
+  const host = laneHost(request, lane);
+  return host === HOST ? THIS_HOST.inSentence : host;
+};
+
+function GroupHead({ id, label, count }: { id: string; label: string; count: number }) {
+  return <h2 id={id} className="flex gap-1.5 px-2 pb-1 text-xs"><span className="font-semibold">{label}</span><span className="text-fg-tertiary tabular-nums">{count}</span></h2>;
+}
+
+function Lines({ added, removed }: { added: number; removed: number }) {
+  if (!added && !removed) return null;
+  return (
+    <span className="flex shrink-0 gap-1.5 text-xs tabular-nums">
+      {added > 0 && <span className="text-success"><span className="sr-only">Lines added </span>+{added}</span>}
+      {removed > 0 && <span className="text-danger"><span className="sr-only">Lines removed </span>−{removed}</span>}
+    </span>
+  );
+}
+
+/** One agent, as its task (what it was asked, then who does it) or as itself (its program and where it runs). Under
+ *  either, what it does now. */
+function Row({ request, lane, task, aside }: { request: Request; lane: Lane; task: string | null; aside: string | null }) {
+  const [state, store] = useStore();
+  const paused = state.laneControls[lane.threadId]?.pause === "held";
+  const { name, state: status, doing, code, added, removed } = agentRow(request, lane, paused);
+  // Its words fade in once when its state changes; one that was so when it was first drawn stays still.
+  const first = useRef(status.word);
+  const changed = first.current !== status.word;
+  return (
+    <li>
+      <button type="button" data-agent-row={lane.threadId} title={task && lane.brief !== task ? lane.brief : undefined} onClick={() => rightPanel.openAgent(store, request.id, lane.threadId)}
+        className="grid w-full grid-cols-[14px_minmax(0,1fr)_auto] gap-x-2.5 rounded-row p-2 text-left hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--vx-focus)] focus-visible:outline-none">
+        <StateGlyph kind={paused ? "paused" : status.tone} className="mt-[3px]" />
+        <span className="flex min-w-0 items-center gap-2">
+          <strong className={`font-semibold ${task ? "line-clamp-2" : "truncate"}`}>{task ?? name}</strong>
+          {request.cloud && !task && <LaneFaces lane={lane} />}
+        </span>
+        {aside ? <span className="max-w-44 truncate text-xs leading-5 text-fg-tertiary">{aside}</span> : <span className="leading-5"><Lines added={added} removed={removed} /></span>}
+        <span key={status.word} className={`col-span-2 col-start-2 flex min-w-0 gap-2 text-xs text-fg-secondary ${changed ? "animate-vx-fade" : ""}`}>
+          {task && task !== name && <span className="max-w-[45%] shrink-0 truncate text-fg-tertiary">{name}</span>}
+          <span className="min-w-0 truncate"><span className="sr-only">{status.word}. </span>{doing}{code && <> <code className="font-mono text-[11px]">{code}</code></>}</span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/** What each agent changed, a file a row; a file opens in its agent's Changes. */
+function Changes({ request, changes, onReview }: { request: Request; changes: ReturnType<typeof changesByAgent>["agents"]; onReview?: { label: string; run: () => void } }) {
+  const [, store] = useStore();
+  const open = (lane: Lane, file?: string) => {
+    laneView.setTab(lane.threadId, lane.thread?.cloud ? "Activity" : "Diff");
+    if (file) laneView.openFile(lane.threadId, file);
+    rightPanel.openAgent(store, request.id, lane.threadId);
+  };
+  return <>
+    {onReview && <div className="px-4 pt-3"><Button className="w-full dark:border dark:border-edge" onClick={onReview.run}><FileDiff size={14} aria-hidden />{onReview.label}</Button></div>}
+    {!changes.length && <EmptyState size="column" icon={FileDiff} title="No changed files yet" className="px-6 pt-12 pb-6">Each file the agents change is listed here.</EmptyState>}
+    {changes.map(({ lane, files, added, removed }) => (
+      <section key={lane.id} aria-label={lane.name} className="px-2.5 pt-4">
+        <h2 className="flex items-center gap-2 px-2 pb-1 text-xs">
+          <button type="button" className="min-w-0 truncate font-semibold hover:underline" onClick={() => open(lane)}>{lane.name}</button>
+          <span className="ml-auto"><Lines added={added} removed={removed} /></span>
+        </h2>
+        <ul>
+          {files.map((file) => {
+            const slash = file.lastIndexOf("/");
+            return (
+              <li key={file}>
+                <button type="button" title={file} onClick={() => open(lane, file)}
+                  className="flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-2 text-left hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--vx-focus)] focus-visible:outline-none">
+                  <span className="max-w-[70%] shrink-0 truncate">{file.slice(slash + 1)}</span>
+                  {slash > 0 && <span className="min-w-0 truncate text-xs text-fg-tertiary">{file.slice(0, slash)}</span>}
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </section>
+    ))}
+  </>;
+}
+
+/** Brings the panel back, at the conversation's top right, where it hides to. */
+export function TasksToggle({ request, onShow }: { request: Request; onShow: () => void }) {
+  return (
+    <button type="button" aria-expanded={false} data-panel-show="" onClick={onShow} title="Show tasks and agents"
+      className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] text-fg-secondary hover:bg-hover hover:text-fg">
+      <PanelRightOpen size={15} aria-hidden />Tasks <span className="text-fg-tertiary tabular-nums">{request.lanes.length}</span>
+    </button>
+  );
+}

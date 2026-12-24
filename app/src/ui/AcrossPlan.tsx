@@ -8,8 +8,7 @@ import { agentName, DEFAULT_AGENT } from "../model/agents.ts";
 import { newAgentsBlocked } from "../model/engineHealth.ts";
 import { matchedTeam, summariseRequest, type Request } from "../model/request.ts";
 import { MODES } from "../model/words.ts";
-import { AgentMark } from "./AgentMarks.tsx";
-import { MessageTime } from "./Events.tsx";
+import { Voice } from "./Voice.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
 import { PlanCost, PlanHeading, useActionKeys } from "./RequestPlan.tsx";
@@ -50,8 +49,7 @@ export function AcrossPlanView({ request, plan }: { request: Request; plan: Acro
   );
   return (
     <li className="message">
-      <p className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-secondary"><AgentMark />Claude · plans
-        {request.proposalAt !== undefined && <span className="sr-only"><MessageTime at={request.proposalAt} /></span>}</p>
+      <Voice at={request.proposalAt} />
       {phase === "planning" ? (
         <div className="flex flex-wrap items-center gap-3">
           <p role="status" className="text-fg-secondary">

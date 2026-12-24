@@ -5,6 +5,7 @@ import { frontWindow } from "@vixentio/ui/window";
 
 import type { CloneProgress, CloneSource, Opened } from "./model/newProject.ts";
 import type { MailDraft, MailPlace } from "./model/botChat.ts";
+import type { PageArea } from "./model/browser.ts";
 import { parseOffer, type Offer } from "./model/continueHere.ts";
 import type { ChangeCounts, StartPoint } from "./model/startPoint.ts";
 import type { LineRun } from "./model/lineAuthors.ts";
@@ -454,6 +455,16 @@ export const browser = {
   allowAgent: (thread: string) => call<unknown>("browser_allow_agent", { thread }),
   onState: (handler: (lane: unknown) => void): Promise<UnlistenFn> =>
     listen<{ lane?: unknown }>("browser://state", (event) => handler(event.payload?.lane)),
+  // A browser tab of the strip (src-tauri/src/browser_tabs.rs): its page is a lane's of its own, with the tab's id, drawn
+  // by the system over the tab's area. `area`: where that is, in shares of the window's page; null puts the page aside.
+  pageOpen: (thread: string, address: string) => call<unknown>("browser_page_open", { thread, address }),
+  pagePlace: (thread: string, area: PageArea | null) => call<void>("browser_page_place", { thread, area }),
+  /** What the page shows now, as a data: address, for the window to draw while something of its own is over the area. */
+  pagePicture: (thread: string) => call<string | null>("browser_page_picture", { thread }),
+  pagePopOut: (thread: string) => call<void>("browser_page_pop_out", { thread }),
+  pageClose: (thread: string) => call<void>("browser_page_close", { thread }),
+  /** A page's own link opened another tab: `thread`, after `from`. */
+  onTab: (handler: (tab: unknown) => void): Promise<UnlistenFn> => listen<unknown>("browser://tab", (event) => handler(event.payload)),
 };
 
 /** A finished cloud result's kept change, taken to this computer by Rust (src-tauri/src/cloud_change.rs) and kept there for

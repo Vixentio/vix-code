@@ -185,17 +185,17 @@ export function ComposerWhere({ folder, branch }: { folder?: string | null; bran
 }
 
 /** The composer's box, shared by every place one writes to an agent or a bot. */
-export const COMPOSER_BOX = "rounded-2xl border border-edge bg-surface-raised transition-colors duration-150 focus-within:border-control";
+export const COMPOSER_BOX = "rounded-card border border-edge bg-surface-raised shadow-object transition-colors duration-150 focus-within:border-control";
 
-/** The round send: solid when there is something to send (`ready`), quiet otherwise; `secondary` when another
+/** The send button: solid when there is something to send (`ready`), quiet otherwise; `secondary` when another
  *  primary action on screen waits first. */
 export function sendClass(ready: boolean, secondary = false) {
   const tone = ready && !secondary ? "bg-fg text-surface-content hover:opacity-90" : ready ? "bg-fill text-fg hover:bg-fill-hover" : "bg-fill text-fg-tertiary";
-  return `grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-150 ${tone}`;
+  return `grid size-7 shrink-0 place-items-center rounded-control transition-colors duration-150 ${tone}`;
 }
 
 /** One control in the composer's row (the mode, the project, the agent, the model): the same height, shape and type. */
-export const COMPOSER_CONTROL = "relative flex h-8 shrink-0 items-center gap-1.5 rounded-full px-2.5 whitespace-nowrap text-[12.5px] transition-colors duration-150 hover:bg-hover";
+export const COMPOSER_CONTROL = "relative flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 whitespace-nowrap text-[12.5px] transition-colors duration-150 hover:bg-hover";
 
 /** The permission mode as a quiet control in the composer's row, as the row's other controls are; only Never ask
  *  takes a colour (the warning one), because it is the one that lets everything through. */
@@ -350,7 +350,7 @@ export function Composer({
         }} />
       )}
       {/* One object, the reference's proportions: the words, then a row with the mode at the left and the agent, its
-          model and a round send at the right. Where it runs is the muted line under it; key hints live in titles. */}
+          model and send at the right. Where it runs is the muted line under it; key hints live in titles. */}
       <div className={`${COMPOSER_BOX} ${dropping ? "border-accent!" : ""}`}
         onDragEnter={(event) => { if (hasFiles(event)) { event.preventDefault(); setDropping(true); } }}
         onDragOver={(event) => { if (hasFiles(event)) { event.preventDefault(); event.dataTransfer.dropEffect = attach?.off ? "none" : "copy"; } }}
@@ -369,7 +369,7 @@ export function Composer({
           aria-activedescendant={activeOption}
           onSelect={(event) => { slash.caret(event.currentTarget.selectionStart); mention.caret(event.currentTarget.selectionStart); }}
           placeholder={placeholder} maxLength={limit} value={text} disabled={disabled && !isRequest}
-          className={`selectable block w-full resize-none bg-transparent px-4 pt-3.5 pb-1 text-[14px] leading-[22px] outline-none placeholder:text-fg-tertiary ${head ? "max-h-[min(40vh,360px)] min-h-32" : `max-h-[min(25vh,180px)] ${isRequest ? "min-h-24" : "min-h-16"}`}`}
+          className={`selectable block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[22px] outline-none placeholder:text-fg-tertiary ${head ? "max-h-[min(40vh,360px)] min-h-32" : `max-h-[min(25vh,180px)] ${isRequest ? "min-h-24" : "min-h-16"}`}`}
           onChange={(event) => {
             onTyping?.(!!event.target.value.trim());
             const question = onSide ? sideCommand(event.target.value) : null;
@@ -407,12 +407,12 @@ export function Composer({
         />
         <VoiceLine voice={voice} />
         {/* One row; it wraps only where the person chooses things in it (a new request's project, mode and agent), or
-            in a composer too narrow for one row (a Grid cell). A lane's agent and model stay beside the mode, the model
+            in a composer too narrow for one row. A lane's agent and model stay beside the mode, the model
             truncating; narrower, the agent's mark stands for its name and the gauge for the effort. */}
-        <div className={`flex ${chooseMode || extraControls ? "flex-wrap" : "@max-[18rem]:flex-wrap"} items-center gap-x-1 gap-y-1 px-2 pt-1 pb-2 text-[12.5px] text-fg-secondary`}>
+        <div className={`flex ${chooseMode || extraControls ? "flex-wrap" : "@max-[18rem]:flex-wrap"} items-center gap-x-1 gap-y-1 px-2 pt-1 pb-2 text-[13px] text-fg-secondary`}>
           {more && (
             <Menu label="Add to this request" panelLabel="Add to this request" place="above-left" width="w-64"
-              triggerClassName="grid size-8 shrink-0 place-items-center rounded-full text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg" trigger={<Plus size={16} aria-hidden />}>
+              triggerClassName="grid size-7 shrink-0 place-items-center rounded-control text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg" trigger={<Plus size={16} aria-hidden />}>
               {attach && (
                 <MenuItem title={attach.off ?? "Or paste or drop them"} onClick={() => (attach.off ? attachments.refuse(attach.off) : attachments.pick())}>
                   <Paperclip size={14} aria-hidden className="shrink-0 text-fg-secondary" /><span className={`min-w-0 flex-1 truncate ${attach.off ? "text-fg-tertiary" : ""}`}>Attach files…</span>
@@ -430,7 +430,7 @@ export function Composer({
             <button type="button" aria-label="Attach files" aria-disabled={!!attach.off || undefined}
               title={attach.off ?? (attach.pictures ? `Attach up to ${attach.pictures} pictures (or paste or drop them)` : "Attach images or files (or paste or drop them)")}
               onClick={() => (attach.off ? attachments.refuse(attach.off) : attachments.pick())}
-              className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-150 ${attach.off ? "text-fg-tertiary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`}>
+              className={`grid size-7 shrink-0 place-items-center rounded-control transition-colors duration-150 ${attach.off ? "text-fg-tertiary" : "text-fg-secondary hover:bg-hover hover:text-fg"}`}>
               <Paperclip size={15} aria-hidden />
             </button>
           )}
@@ -438,7 +438,7 @@ export function Composer({
             <button type="button" aria-label="Earlier messages" aria-expanded={searching} disabled={disabled && !isRequest}
               title={`Earlier messages in this project (${shortcutText("promptHistory")}, or ↑ in an empty box)`}
               onMouseDown={(event) => event.preventDefault()} onClick={() => setSearching(!searching)}
-              className="grid size-8 shrink-0 place-items-center rounded-full text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg disabled:text-fg-tertiary @max-[26rem]:hidden">
+              className="grid size-7 shrink-0 place-items-center rounded-control text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg disabled:text-fg-tertiary @max-[26rem]:hidden">
               <PromptHistoryIcon size={15} aria-hidden />
             </button>
           )}

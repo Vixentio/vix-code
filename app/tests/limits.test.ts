@@ -211,13 +211,16 @@ test("each sign-in keeps what it said last, until it resets or the agent is sign
 test("the panel and the one beside it are always whole inside the window", () => {
   for (const width of [586, 760, 880, 1024, 1280, 2000]) for (const left of [0, 200, 700, width - 40]) {
     const height = 700;
-    const places = usagePlaces({ left, top: 672 }, { width, height });
+    const places = usagePlaces({ left, top: 672, bottom: 694 }, { width, height });
     for (const panel of [places.main, places.side]) {
       assert.ok(panel.left >= 8 && panel.left + panel.width <= width - 8, `${width} ${left}`);
     }
     assert.ok(places.side.over || places.side.left === places.main.left + places.main.width + 4);
-    assert.ok(places.bottom + places.maxHeight <= height - 8);
+    assert.ok(places.bottom! + places.maxHeight <= height - 8);
   }
-  assert.equal(usagePlaces({ left: 200, top: 672 }, { width: 1280, height: 700 }).main.left, 200);
-  assert.equal(usagePlaces({ left: 200, top: 672 }, { width: 586, height: 700 }).side.over, true);
+  assert.equal(usagePlaces({ left: 200, top: 672, bottom: 694 }, { width: 1280, height: 700 }).main.left, 200);
+  assert.equal(usagePlaces({ left: 200, top: 672, bottom: 694 }, { width: 586, height: 700 }).side.over, true);
+  // Near the top of the window (the Usage page) they open downwards.
+  const under = usagePlaces({ left: 200, top: 80, bottom: 104 }, { width: 1280, height: 700 });
+  assert.deepEqual([under.top, under.bottom, under.maxHeight], [108, null, 584]);
 });

@@ -6,26 +6,18 @@
 use std::collections::{HashMap, HashSet};
 
 use tauri::menu::{
-    AboutMetadata, CheckMenuItemBuilder, IsMenuItem, Menu, MenuBuilder, MenuEvent, MenuItemBuilder, MenuItemKind, SubmenuBuilder,
-    HELP_SUBMENU_ID, WINDOW_SUBMENU_ID,
+    AboutMetadata, IsMenuItem, Menu, MenuBuilder, MenuEvent, MenuItemBuilder, MenuItemKind, SubmenuBuilder, HELP_SUBMENU_ID,
+    WINDOW_SUBMENU_ID,
 };
 use tauri::{AppHandle, Emitter, Runtime};
 
 use crate::failure::Failure;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Kind {
-    Item,
-    /// Shows a check mark for the current choice (Split or Grid).
-    Check,
-}
 
 #[derive(Debug)]
 pub struct Command {
     pub id: &'static str,
     pub label: &'static str,
     pub accelerator: Option<&'static str>,
-    pub kind: Kind,
     /// Before the webview first says otherwise.
     pub enabled: bool,
 }
@@ -35,18 +27,7 @@ const fn item(id: &'static str, label: &'static str, accelerator: Option<&'stati
         id,
         label,
         accelerator,
-        kind: Kind::Item,
         enabled,
-    }
-}
-
-const fn check(id: &'static str, label: &'static str, accelerator: Option<&'static str>) -> Command {
-    Command {
-        id,
-        label,
-        accelerator,
-        kind: Kind::Check,
-        enabled: false,
     }
 }
 
@@ -56,8 +37,6 @@ pub const COMMANDS: &[Command] = &[
     item("open-window", "Open in New Window", Some("CmdOrCtrl+Shift+O"), false),
     item("add-project", "New Project…", None, true),
     item("palette", "Command Palette", Some("CmdOrCtrl+K"), true),
-    check("show-split", "Split", None),
-    check("toggle-grid", "Grid", Some("CmdOrCtrl+G")),
     item("toggle-sidebar", "Toggle Sidebar", Some("Ctrl+Cmd+S"), true),
     item("zoom-in", "Zoom In", Some("CmdOrCtrl+Equal"), true),
     item("zoom-out", "Zoom Out", Some("CmdOrCtrl+Minus"), true),
@@ -65,6 +44,7 @@ pub const COMMANDS: &[Command] = &[
     item("raw-view", "Raw View", Some("CmdOrCtrl+Backslash"), false),
     item("terminal", "Terminal", Some("Ctrl+Backquote"), false),
     item("new-terminal", "New Terminal", Some("Ctrl+Shift+Backquote"), true),
+    item("new-browser-tab", "New Browser Tab", Some("CmdOrCtrl+Shift+B"), false),
     item("rewind-last-turn", "Rewind Last Turn…", None, false),
     item("undo-rewind", "Undo Rewind", None, false),
     item("stop-lane", "Stop Lane", None, false),
@@ -113,27 +93,18 @@ fn known_ids(ids: &[String]) -> Result<HashSet<&'static str>, Failure> {
 pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let mut items = std::collections::HashMap::new();
     for command in COMMANDS {
-        let built: Box<dyn IsMenuItem<R>> = match command.kind {
-            Kind::Item => {
-                let mut builder = MenuItemBuilder::with_id(command.id, command.label).enabled(command.enabled);
-                if let Some(accelerator) = command.accelerator {
-                    builder = builder.accelerator(accelerator);
-                }
-                Box::new(builder.build(app)?)
-            }
-            Kind::Check => {
-                let mut builder = CheckMenuItemBuilder::with_id(command.id, command.label)
-                    .enabled(command.enabled)
-                    .checked(false);
-                if let Some(accelerator) = command.accelerator {
-                    builder = builder.accelerator(accelerator);
-                }
-                Box::new(builder.build(app)?)
-            }
-        };
-        items.insert(command.id, built);
+        let mut builder = MenuItemBuilder::with_id(command.id, command.label).enabled(command.enabled);
+        if let Some(accelerator) = command.accelerator {
+            builder = builder.accelerator(accelerator);
+        }
+        items.insert(command.id, builder.build(app)?);
     }
-    let get = |id: &str| items.get(id).map(|item| item.as_ref()).expect("every menu command is built");
+    let get = |id: &str| {
+        items
+            .get(id)
+            .map(|item| item as &dyn IsMenuItem<R>)
+            .expect("every menu command is built")
+    };
 
     let about = AboutMetadata {
         name: Some("Vix Code".into()),
@@ -160,6 +131,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
     let file = SubmenuBuilder::new(app, "File")
         .item(get("new-request"))
         .item(get("new-terminal"))
+        .item(get("new-browser-tab"))
         .item(get("open-window"))
         .separator()
         .item(get("add-project"))
@@ -175,9 +147,6 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .build()?;
     let view = SubmenuBuilder::new(app, "View")
         .item(get("palette"))
-        .separator()
-        .item(get("show-split"))
-        .item(get("toggle-grid"))
         .separator()
         .item(get("toggle-sidebar"))
         .separator()
@@ -239,20 +208,16 @@ pub fn on_event<R: Runtime>(app: &AppHandle<R>, event: MenuEvent) {
     }
 }
 
-fn apply<R: Runtime>(items: Vec<MenuItemKind<R>>, enabled: &HashSet<&str>, checked: &HashSet<&str>) {
+fn apply<R: Runtime>(items: Vec<MenuItemKind<R>>, enabled: &HashSet<&str>) {
     for item in items {
         match item {
             MenuItemKind::Submenu(submenu) => {
                 if let Ok(children) = submenu.items() {
-                    apply(children, enabled, checked);
+                    apply(children, enabled);
                 }
             }
             MenuItemKind::MenuItem(item) if command(item.id().as_ref()).is_some() => {
                 let _ = item.set_enabled(enabled.contains(item.id().as_ref()));
-            }
-            MenuItemKind::Check(item) if command(item.id().as_ref()).is_some() => {
-                let _ = item.set_enabled(enabled.contains(item.id().as_ref()));
-                let _ = item.set_checked(checked.contains(item.id().as_ref()));
             }
             _ => {}
         }
@@ -261,14 +226,12 @@ fn apply<R: Runtime>(items: Vec<MenuItemKind<R>>, enabled: &HashSet<&str>, check
 
 /// The webview's answer to "what can run now": every menu command not named in `enabled` is disabled.
 #[tauri::command]
-pub fn menu_state(app: AppHandle, enabled: Vec<String>, checked: Vec<String>) -> Result<(), Failure> {
+pub fn menu_state(app: AppHandle, enabled: Vec<String>) -> Result<(), Failure> {
     let enabled = known_ids(&enabled)?;
-    let checked = known_ids(&checked)?;
     if let Some(menu) = app.menu() {
         apply(
             menu.items().map_err(|_| Failure::new("internal", "The menu couldn't be read."))?,
             &enabled,
-            &checked,
         );
     }
     Ok(())
@@ -323,11 +286,6 @@ fn apply_accelerators<R: Runtime>(items: Vec<MenuItemKind<R>>, bindings: &HashMa
                     let _ = item.set_accelerator(acc.as_deref());
                 }
             }
-            MenuItemKind::Check(item) => {
-                if let Some(acc) = bindings.get(item.id().as_ref()) {
-                    let _ = item.set_accelerator(acc.as_deref());
-                }
-            }
             _ => {}
         }
     }
@@ -377,8 +335,8 @@ mod tests {
     #[test]
     fn state_ids_are_checked_and_unknown_words_ignored() {
         let ids = |list: &[&str]| list.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        let known = known_ids(&ids(&["stop-all", "sign-out", "next-lane", "toggle-grid"])).unwrap();
-        assert_eq!(known, HashSet::from(["stop-all", "toggle-grid"]));
+        let known = known_ids(&ids(&["stop-all", "sign-out", "next-lane", "raw-view"])).unwrap();
+        assert_eq!(known, HashSet::from(["stop-all", "raw-view"]));
         assert!(known_ids(&ids(&["Stop-All"])).is_err());
         assert!(known_ids(&ids(&["stop all"])).is_err());
         assert!(known_ids(&ids(&[""])).is_err());
@@ -425,8 +383,6 @@ mod tests {
             "terminal",
             "rewind-last-turn",
             "undo-rewind",
-            "show-split",
-            "toggle-grid",
             "restart-engine",
         ] {
             assert!(!command(id).unwrap().enabled, "{id}");

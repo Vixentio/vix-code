@@ -17,12 +17,11 @@ interface LaneView {
   /** The changed file open in Changes (its diff), or null for the list. */
   file?: string | null;
   edit?: string | null;
-  /** How often one of its views was asked for, the same tab again included: a worker pane showing its conversation
-   *  shows the output when this moves (AgentPane.tsx › WorkerPane). */
-  asks?: number;
-  /** What was there before Terminal was asked for, for the same key to go back to: the tab, the asks (a worker's
-   *  conversation shows again once they're as they were) and whether the right panel was away. */
-  back?: { tab: OutputTab; asks: number; hidden: boolean };
+  /** Another of its views was asked for, so its conversation steps aside in the panel; false once it's asked for again. */
+  away?: boolean;
+  /** What was there before Terminal was asked for, for the same key to go back to: the tab, whether its conversation
+   *  showed instead, and whether the right panel was closed. */
+  back?: { tab: OutputTab; away: boolean; hidden: boolean };
 }
 
 const views = new Map<string, LaneView>();
@@ -30,7 +29,7 @@ const views = new Map<string, LaneView>();
 let big: string | null = null;
 const listeners = new Set<() => void>();
 /** Told when someone asks to see one of a lane's views (a tab, ⌘\, the palette, Terminal). */
-const askers = new Set<() => void>();
+const askers = new Set<(lane: string) => void>();
 let version = 0;
 
 function change(lane: string, update: Partial<LaneView>) {
@@ -41,8 +40,8 @@ function change(lane: string, update: Partial<LaneView>) {
 
 /** A view asked for: drawn if it changed, and the askers told either way (the panel shows even for the tab it had). */
 function asked(lane: string, update: Partial<LaneView>, changed = true) {
-  change(lane, { ...(changed ? update : {}), asks: (views.get(lane)?.asks ?? 0) + 1 });
-  for (const asker of askers) asker();
+  change(lane, { ...(changed ? update : {}), away: true });
+  for (const asker of askers) asker(lane);
 }
 
 export const laneView = {
@@ -51,13 +50,17 @@ export const laneView = {
     return () => { listeners.delete(listener); };
   },
   version: () => version,
-  /** The right panel listens here, so asking for a view while it is hidden shows it. */
-  onAsk(asker: () => void) {
+  /** The right panel listens here, so asking for a view while it is closed opens it. */
+  onAsk(asker: (lane: string) => void) {
     askers.add(asker);
     return () => { askers.delete(asker); };
   },
   tab: (lane: string, fallback: OutputTab): OutputTab => views.get(lane)?.tab ?? fallback,
-  asks: (lane: string): number => views.get(lane)?.asks ?? 0,
+  /** Whether a panel that can show the agent's conversation shows it (until one of the other views is asked for). */
+  talking: (lane: string): boolean => !views.get(lane)?.away,
+  talk(lane: string) {
+    change(lane, { away: false });
+  },
   setTab(lane: string, tab: OutputTab) {
     asked(lane, { tab }, views.get(lane)?.tab !== tab);
   },
@@ -69,14 +72,14 @@ export const laneView = {
   },
   /** Terminal: show it and ask it to open. `from` is what to go back to, when the terminal wasn't on screen. */
   takeTheWheel(lane: string, from?: { fallback: OutputTab; hidden: boolean }) {
-    const back = from && { tab: laneView.tab(lane, from.fallback), asks: laneView.asks(lane), hidden: from.hidden };
+    const back = from && { tab: laneView.tab(lane, from.fallback), away: !laneView.talking(lane), hidden: from.hidden };
     asked(lane, { tab: "Terminal", wheel: true, ...(back ? { back } : {}) });
   },
   /** Terminal again: back to what was there before it. True when that is a panel put away. */
   leaveTerminal(lane: string, fallback: OutputTab): boolean {
     if (big === lane) big = null;
     const back = views.get(lane)?.back;
-    change(lane, { tab: back?.tab ?? fallback, asks: back?.asks ?? laneView.asks(lane), back: undefined });
+    change(lane, { tab: back?.tab ?? fallback, away: back?.away ?? !laneView.talking(lane), back: undefined });
     return back?.hidden ?? false;
   },
   /** True once after Terminal was asked for. */

@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button } from "@vixentio/ui";
 import { useState } from "react";
 
@@ -25,10 +26,7 @@ export function PagePreview({ thread, path }: { thread: string; path: string }) 
   return (
     <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-hairline px-3 py-1.5 text-xs">
       <Button size="sm" disabled={busy} onClick={() => void open()}>Preview page</Button>
-      <label className="flex cursor-pointer items-center gap-2 text-fg-secondary hover:text-fg">
-        <input type="checkbox" className="accent-fg" checked={scripts} disabled={busy} onChange={(event) => setScripts(event.target.checked)} />
-        Run its scripts
-      </label>
+      <Checkbox className="text-fg-secondary hover:text-fg" checked={scripts} disabled={busy} onChange={(event) => setScripts(event.target.checked)} label="Run its scripts" />
       {error ? <p role="alert" className="min-w-0 text-warning">{error}</p> : <p className="min-w-0 text-fg-tertiary">In its own window, without the network.</p>}
       {team && <Button size="sm" className="ml-auto" onClick={() => void store.teamPages.start(request.id, thread, path)}>Share this page with the team…</Button>}
     </div>

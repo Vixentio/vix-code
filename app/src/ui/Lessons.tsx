@@ -118,7 +118,7 @@ export function LessonsBlock({ project }: { project: string }) {
 export function LessonLine({ request }: { request: Request }) {
   if (!request.lessons) return null;
   return (
-    <details className="mb-1.5 max-w-[80%] text-right text-xs" data-find-skip="">
+    <details className="mb-1.5 text-xs" data-find-skip="">
       <summary className="cursor-default rounded-row py-0.5 text-fg-tertiary hover:text-fg">Started with {count(request.lessons.split("\n").length - 1)}</summary>
       <pre className="selectable mt-1 max-h-64 overflow-auto rounded-control border border-hairline px-3 py-2 text-left font-mono text-[11px] leading-4 whitespace-pre-wrap wrap-anywhere">{request.lessons}</pre>
     </details>

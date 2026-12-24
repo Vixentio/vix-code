@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, Select, SHEET_ACTIONS, SHEET_TEXT, useWindow } from "@vixentio/ui";
 import { Check, ChevronDown, Copy, HardDrive, Users } from "lucide-react";
 import { useEffect, useMemo, useState } from "react";
@@ -145,13 +146,9 @@ export function ShareSheet({ id }: { id: string }) {
             <legend className="mb-1 text-xs text-fg-secondary">Notes that go along. The others stay on {THIS_HOST.inSentence}.</legend>
             <ul className="max-h-[30vh] overflow-auto rounded-control border border-hairline py-1">{goal.notes.map((note) => (
               <li key={note.id}>
-                <label className="flex min-w-0 items-start gap-2.5 px-2.5 py-1.5 hover:bg-hover">
-                  <input type="checkbox" className="mt-0.5 size-3.5 shrink-0 accent-fg" checked={chosen.has(note.id)} onChange={() => toggle(note.id)} />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-[13px] text-fg">{note.title}</span>
-                    <span className="block truncate text-xs text-fg-tertiary">{noteKindLabel(note.kind)}{note.from ? ", an agent’s words" : ""}</span>
-                  </span>
-                </label>
+                <Checkbox className="px-2.5 py-1.5 text-[13px] text-fg hover:bg-hover" checked={chosen.has(note.id)} onChange={() => toggle(note.id)}
+                  label={<span className="block truncate">{note.title}</span>}
+                  description={<>{noteKindLabel(note.kind)}{note.from ? ", an agent’s words" : ""}</>} />
               </li>
             ))}</ul>
           </fieldset>

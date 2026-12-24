@@ -6,6 +6,7 @@ import { runningCount, runningLanes, type RunningItem, type RunningLane } from "
 import { THIS_HOST } from "../model/words.ts";
 import { copies } from "../model/disk.ts";
 import { useDialogFocus } from "./dialogFocus.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 
@@ -60,7 +61,7 @@ function RunningList({ lanes, onClose }: { lanes: RunningLane[]; onClose: () => 
       {lanes.length === 0 && <p className="px-3 pb-3 text-fg-secondary">No dev servers or commands run in your agents’ copies.</p>}
       {lanes.map(({ request, lane, items }) => (
         <section key={lane.threadId} aria-label={requestTitle(request)} className="border-t border-hairline px-3 py-2 first-of-type:border-t-0">
-          <button type="button" onClick={() => { store.openLane(request.id, lane.id); onClose(); }} title="Go to this lane"
+          <button type="button" onClick={() => { rightPanel.goTo(store, request.id, lane.threadId); onClose(); }} title="Go to this agent"
             className="-mx-1 flex max-w-full items-baseline gap-1.5 rounded-control px-1 text-xs text-fg-secondary hover:text-fg">
             <span className="truncate">{requestTitle(request)}</span>
             {request.lanes.length > 1 && <span className="shrink-0 text-fg-tertiary">{lane.name}</span>}

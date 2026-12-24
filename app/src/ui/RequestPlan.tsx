@@ -1,6 +1,5 @@
 import { useWindow } from "@vixentio/ui/window";
-import { LaneFaces } from "./Team.tsx";
-import { Button, OBJECT, PICKER_SM, Segmented, Select, StatusDot, type Tone } from "@vixentio/ui";
+import { Button, OBJECT, PICKER_SM, Segmented, Select, StateGlyph, StatusDot, type Tone } from "@vixentio/ui";
 import { ArrowUpRight, ChevronDown, Cloud, Laptop } from "lucide-react";
 import { useEffect, useRef, useState, type ReactNode } from "react";
 
@@ -9,21 +8,16 @@ import {
   planCapSummary, regionLabel, runOnState,
   type CloudAccess, type PlanAgentCloudSettings, type PlanBackend, type TeamProject,
 } from "../model/cloud.ts";
-import { agentKindOf, agentState, modelsForAgent } from "../model/agents.ts";
-import { laneAgent, laneAgentChoice, type Lane, type Request } from "../model/request.ts";
+import { agentState, modelsForAgent } from "../model/agents.ts";
+import { laneAgentChoice, type Request } from "../model/request.ts";
 import { dollarWords } from "../model/usage.ts";
-import { plainLine } from "../model/markdown.ts";
 import { AgentPicker, ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { MODES, THIS_HOST } from "../model/words.ts";
-import { requestLayout } from "../store.ts";
 import { Composer } from "./Composer.tsx";
-import { Elapsed } from "./Elapsed.tsx";
-import { InlineMarkdown, Markdown } from "./Markdown.tsx";
-import { AgentMark, ProductMark } from "./AgentMarks.tsx";
-import { canUseGrid, ViewSwitch } from "./grid/index.ts";
+import { Markdown } from "./Markdown.tsx";
+import { Voice } from "./Voice.tsx";
 import { useAppeared } from "./motion.ts";
-import { MessageTime } from "./Events.tsx";
-import { agentNameFor, CLOUD_HOST, HOST, laneClock, laneHost, laneRow, laneSpend, planColumns } from "./selectors.ts";
+import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 import { newAgentsBlocked } from "../model/engineHealth.ts";
 
@@ -64,16 +58,10 @@ export function useActionKeys(enabled: boolean) {
 export function RequestPlan({ request }: { request: Request }) {
   const [state, store] = useStore();
   const { proposal, phase, id } = request;
-  const canGrid = canUseGrid(request.lanes.length);
-  // What happened, plainly: a plan may have started without the person approving it, and some agents wait on others.
-  const startedLanes = request.lanes.filter((lane) => lane.started).length;
-  const started = phase !== "active" || request.cloud || !startedLanes ? "" : startedLanes < request.lanes.length ? `Started ${startedLanes} of ` : "Started ";
-  const layout = requestLayout(state, id);
   const actions = useActionKeys(phase === "awaitingApproval");
   useAgents(phase === "awaitingApproval");
-  // The plan moves in once when it arrives, and its agents' rows once when they start; not when the request opens.
+  // The plan moves in once when it arrives, not when the request opens.
   const planArrived = useAppeared(!!proposal);
-  const lanesArrived = useAppeared(phase === "active");
 
   const [hostChoice, setHostChoice] = useState<"local" | "cloud" | null>(null);
   const [teamKey, setTeamKey] = useState<string | null>(null);
@@ -165,11 +153,7 @@ export function RequestPlan({ request }: { request: Request }) {
   const capResult = isCloudApproval && accessForSelected?.modelAccess !== "own_key"
     ? planCapSummary(plannedAgents, agentSettings, accessForSelected)
     : { summary: null, problem: null };
-  const agentCountLabel = phase === "active"
-    ? request.lanes.length
-    : isCloudApproval && addsIntegration
-      ? plannedAgents.length + 1
-      : plannedAgents.length;
+  const agentCountLabel = isCloudApproval && addsIntegration ? plannedAgents.length + 1 : plannedAgents.length;
   const hasCustomCaps = Object.values(agentSettings).some((entry) => Boolean(entry.cap?.trim()));
   const unusableRow = isLocalApproval && plannedAgents.some((agent) => !agentState(laneAgentChoice(request, agent.slug).agent, state.agents, request.mode).usable);
   const approveDisabled = host === "cloud"
@@ -197,9 +181,7 @@ export function RequestPlan({ request }: { request: Request }) {
 
   return (
     <li className="message">
-      {/* The planner's voice after the person's: a quiet line in ink with its mark (the time for screen readers). */}
-      <p className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-secondary"><AgentMark />Claude · plans and follows
-        {proposal && <span className="sr-only"><MessageTime at={request.proposalAt} /></span>}</p>
+      <Voice at={request.proposalAt} />
       <div className={planArrived ? "animate-vx-enter" : undefined}>
       {!proposal ? (
         <div>
@@ -224,7 +206,7 @@ export function RequestPlan({ request }: { request: Request }) {
                 onClick={() => void store.clarify(id, choice.label)}>{choice.label}</Button>
             ))}
             {!proposal.choices.length && <div className="w-full">
-              <Composer placeholder="Answer Claude…" disabled={false} onSend={(text) => void store.clarify(id, text)} />
+              <Composer placeholder="Your answer" disabled={false} onSend={(text) => void store.clarify(id, text)} />
             </div>}
             <Button variant="plain" onClick={() => store.cancelRequest(id)}>Cancel</Button>
           </div>
@@ -234,28 +216,7 @@ export function RequestPlan({ request }: { request: Request }) {
           {proposal.status === "one_agent" && proposal.title && <h2 className="font-medium">{proposal.title}</h2>}
           <Markdown className="selectable md-talk" text={proposal.summary || (proposal.status === "one_agent" ? "One agent can handle this request." : "")} />
           {proposal.status === "planned" && <>
-            {/* One line at every width: the title and the count never break inside a word; in a narrow pane the cap
-                gives way first, then the place. */}
-            <PlanHeading title="Plan" count={`${started}${agentCountLabel} ${agentCountLabel === 1 ? "agent" : "agents"}`}>
-              <PlanCost request={request} />
-              {phase === "active" && request.cloud && (
-                <>
-                  <span aria-hidden className="shrink-0">·</span>
-                  <span className="inline-flex shrink-0 items-center gap-1"><Cloud size={12} />{CLOUD_HOST}</span>
-                  {typeof request.cloud.planCapMilli === "number" && request.cloud.planCapMilli > 0 && (
-                    <span className="min-w-0 truncate">· Up to <span className="font-mono text-[11px] tabular-nums">{formatVix(request.cloud.planCapMilli)}</span></span>
-                  )}
-                </>
-              )}
-              {canGrid && (
-                <ViewSwitch
-                  className="ml-auto"
-                  view={layout}
-                  available={canGrid}
-                  onChange={(next) => store.setLayout(id, next)}
-                />
-              )}
-            </PlanHeading>
+            {phase === "awaitingApproval" && <PlanHeading title="Plan" count={`${agentCountLabel} ${agentCountLabel === 1 ? "agent" : "agents"}`}><PlanCost request={request} /></PlanHeading>}
             {phase === "awaitingApproval" ? (
               // The proposal waiting for Approve is one object: its agents as rows, then where it runs and the buttons.
               <div className={`${OBJECT} mt-1 px-4 pb-3`}>
@@ -270,8 +231,7 @@ export function RequestPlan({ request }: { request: Request }) {
                     const localState = agentState(local.agent, state.agents, request.mode);
                     return (
                       <li key={agent.slug} className="flex items-start gap-2 py-3">
-                        <span className="pt-0.5">{isLocalApproval ? <ProductMark kind={local.agent} />
-                          : isCloudApproval ? <ProductMark kind={agentKindOf(backend) ?? ""} /> : <AgentMark />}</span>
+                        <span className="pt-[3px]"><StateGlyph kind="waiting" /></span>
                         <div className="selectable min-w-0 flex-1">
                           <div className="flex gap-2">
                             <strong className="font-medium">{agent.name}</strong>
@@ -331,7 +291,7 @@ export function RequestPlan({ request }: { request: Request }) {
                   })}
                   {addsIntegration && (
                     <li className="flex items-start gap-2 py-3 text-fg-secondary">
-                      <span className="pt-0.5"><AgentMark /></span>
+                      <span className="pt-[3px]"><StateGlyph kind="waiting" /></span>
                       <div className="selectable min-w-0 flex-1">
                         <div className="flex gap-2">
                           <strong className="font-medium text-fg">Integrate</strong>
@@ -431,9 +391,8 @@ export function RequestPlan({ request }: { request: Request }) {
                 )}
               </div>
             ) : (
-              <PlanRows columns={planColumns(request)} entering={lanesArrived} cards>
-                {request.lanes.map((lane) => <LiveLane key={lane.id} request={request} lane={lane} columns={planColumns(request)} brief />)}
-              </PlanRows>
+              // Started: its agents are beside the conversation, and what they do is said in it (RequestTalk).
+              <PlanFacts request={request} />
             )}
           </>}
         </>
@@ -479,11 +438,23 @@ export function PlanRows({ columns, entering = false, cards = false, children }:
   );
 }
 
+/** Small words under a started plan's agents: what the plan may cost in the cloud, and what planning it cost. */
+function PlanFacts({ request }: { request: Request }) {
+  const cap = request.cloud?.planCapMilli;
+  if (!cap && !request.planCosts?.length) return null;
+  return (
+    <p className="mt-2 flex min-w-0 items-center gap-2 text-xs text-fg-tertiary">
+      {!!cap && <span className="shrink-0">Up to {formatVix(cap)} in the cloud</span>}
+      <PlanCost request={request} />
+    </p>
+  );
+}
+
 /** What planning on this computer cost, after a plan's count; nothing when no run said. */
 export function PlanCost({ request }: { request: Request }) {
   if (!request.planCosts?.length) return null;
   const cost = dollarWords(request.planCosts.reduce((total, each) => total + each.costUSD, 0));
-  return <><span aria-hidden className="shrink-0">·</span>
+  return <>
     <span className="min-w-0 truncate"><span className="font-mono text-[11px] tabular-nums">{cost}</span> to plan, as Claude Code reported it</span></>;
 }
 
@@ -529,7 +500,7 @@ export function PlanRow({ mark, name, nameAfter, brief, step, host, status, stat
     <span className={card ? "hidden" : "hidden min-w-0 items-center gap-1.5 pl-3 @[480px]:flex"}>
       {host && !card && <>{host.icon}<span className="truncate">{host.text}</span></>}
     </span>
-    {status ? <StatusDot {...status} shape className="whitespace-nowrap @[480px]:pl-3" wordClassName={card && !loud ? "sr-only" : statusWordClassName} /> : <span />}
+    {status ? <StatusDot {...status} className="whitespace-nowrap @[480px]:pl-3" wordClassName={card && !loud ? "sr-only" : statusWordClassName} /> : <span />}
     {columns.clock && <span className="hidden pl-3 text-right tabular-nums @[480px]:block">{clock}</span>}
     {columns.spend && <span className="hidden truncate pl-3 text-right text-fg @[480px]:block">{spend}</span>}
   </>;
@@ -539,41 +510,5 @@ export function PlanRow({ mark, name, nameAfter, brief, step, host, status, stat
         <button className={`${row} hover:bg-hover aria-pressed:bg-selection`} aria-pressed={pressed} onClick={onClick} title={title}>{cells}</button>
       ) : <div className={row} title={title}>{cells}</div>}
     </li>
-  );
-}
-
-/** A lane's row: its agent's mark, its name and faces over its current step, its host, state, clock and spend. */
-export function LiveLane({ request, lane, columns, brief = false }: { request: Request; lane: Lane; columns: Columns;
-  /** Say what the plan gave it to do: the person may not have read the plan before it started. */
-  brief?: boolean }) {
-  const [, store] = useStore();
-  const { facts, status, steps, step, code } = laneRow(request, lane);
-  const clock = facts && laneClock(facts, !!lane.gone);
-  const host = laneHost(request, lane);
-  const spend = laneSpend(request, lane);
-  return (
-    <PlanRow
-      mark={<ProductMark kind={laneAgent(lane)} size={16} />}
-      name={lane.name}
-      nameAfter={request.cloud && <LaneFaces lane={lane} />}
-      brief={brief ? lane.brief : undefined}
-      step={<span className={code ? "block truncate font-mono" : "block truncate"}>{code ? step : <InlineMarkdown compact text={step} />}</span>}
-      host={{ icon: host === CLOUD_HOST ? <Cloud size={14} /> : <Laptop size={14} />, text: host }}
-      status={status}
-      // While agents work in a pane from 480 to 600 px, the clock and the ring say "working" and the agent's words keep
-      // the room; below 480 px the clock isn't drawn, so the word comes back. A state that needs the person always keeps
-      // its word.
-      statusWordClassName={columns.clock && status.tone === "running" ? "@[480px]:sr-only @[600px]:not-sr-only" : ""}
-      clock={clock && <span className="font-mono text-[11px] text-fg-secondary"><Elapsed facts={clock} /></span>}
-      // "Local" says who pays (the person's own sign-in), not an amount: it stays quiet beside the host column instead of
-      // being the brightest word in the row.
-      // An amount is a number: mono 11 px in the secondary ink, as ages and models are, never the row's brightest words.
-      spend={spend === "Local" ? <span className="text-fg-tertiary">{spend}</span> : <span className="font-mono text-[11px] text-fg-secondary tabular-nums">{spend}</span>}
-      columns={columns}
-      title={[lane.name, code ? step : plainLine(step), facts ? `${steps} ${steps === 1 ? "step" : "steps"}` : "", ...lane.areas].filter(Boolean).join(" · ")}
-      pressed={lane.threadId === request.followed}
-      onClick={() => store.follow(request.id, lane.threadId)}
-      card
-    />
   );
 }

@@ -1,20 +1,17 @@
 import { useWindow } from "@vixentio/ui/window";
 import { Button, StatusDot } from "@vixentio/ui";
-import { Ban, Eye, Gauge, Hourglass, MessageSquare, Square, type LucideIcon } from "lucide-react";
+import { Ban, ChevronRight, Eye, Gauge, Hourglass, MessageSquare, Square, type LucideIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import {
   budgetLine, coordinatorState, endWords, entryWords, type Coordinator, type CoordinatorEntry,
 } from "../model/coordinator.ts";
 import type { Request } from "../model/request.ts";
-import { requestLayout } from "../store.ts";
-import { AgentMark, ProductMark } from "./AgentMarks.tsx";
 import { MessageTime } from "./Events.tsx";
-import { canUseGrid, ViewSwitch } from "./grid/index.ts";
 import { Markdown } from "./Markdown.tsx";
-import { useAppeared } from "./motion.ts";
-import { LiveLane, PlanHeading, PlanRows } from "./RequestPlan.tsx";
-import { planColumns } from "./selectors.ts";
+import { RequestTalk } from "./RequestTalk.tsx";
+import { rightPanel } from "./rightPanel.ts";
+import { Voice } from "./Voice.tsx";
 import { useStore } from "./useStore.ts";
 
 /** The minutes it has used move on while it runs; a minute is the budget's unit, so a few seconds' lag is fine. */
@@ -33,7 +30,7 @@ const ICONS: Partial<Record<string, LucideIcon>> = {
   read_lane: Eye, wait: Hourglass, stop_lane: Square, message_lane: MessageSquare, start_lane: Ban,
 };
 
-/** A row of what it did: a quiet line with its mark (the agent's for a lane it started), red when it didn't happen. */
+/** A row of what it did: a quiet line with its mark, red when it didn't happen. */
 function Row({ entry, request }: { entry: Exclude<CoordinatorEntry, { kind: "message" }>; request: Request }) {
   const [, store] = useStore();
   const words = entryWords(entry, request.lanes);
@@ -45,16 +42,15 @@ function Row({ entry, request }: { entry: Exclude<CoordinatorEntry, { kind: "mes
   const lane = "lane" in entry && entry.lane ? request.lanes.find((each) => each.threadId === entry.lane) : undefined;
   const line = (
     <>
-      {entry.kind === "lane" ? <ProductMark kind={entry.agent} size={14} />
-        : Icon && <Icon size={14} aria-hidden className={`shrink-0 ${failed ? "text-danger" : refused ? "text-warning" : "text-fg-tertiary"}`} />}
+      {Icon && <Icon size={14} aria-hidden className={`shrink-0 ${failed ? "text-danger" : refused ? "text-warning" : "text-fg-tertiary"}`} />}
       <span className={`min-w-0 truncate ${failed ? "text-danger" : ""}`} title={words}>{words}</span>
       <span className="sr-only"><MessageTime at={entry.at} /></span>
     </>
   );
   const row = "flex min-h-7 min-w-0 items-center gap-2 rounded-row px-1 -mx-1 text-[13px] text-fg-secondary";
-  // A row about one of its lanes opens that lane beside these words.
+  // A row about one of its lanes opens that agent on the right.
   return lane ? (
-    <button type="button" className={`${row} w-[calc(100%+0.5rem)] text-left hover:bg-hover hover:text-fg`} onClick={() => store.follow(request.id, lane.threadId)}>{line}</button>
+    <button type="button" className={`${row} w-[calc(100%+0.5rem)] text-left hover:bg-hover hover:text-fg`} onClick={() => rightPanel.openAgent(store, request.id, lane.threadId)}>{line}</button>
   ) : <div className={row}>{line}</div>;
 }
 
@@ -91,58 +87,61 @@ function Footer({ request, coordinator }: { request: Request; coordinator: Coord
       <StatusDot {...state} className="shrink-0" />
       <span className="min-w-0 tabular-nums" aria-label={`Budget: ${budgetLine(coordinator, now)}`}>{budgetLine(coordinator, now)}</span>
       <span className="ml-auto flex shrink-0 items-center gap-1.5">
-        <Button size="sm" variant="quiet" disabled={busy} title="Stop the coordinator; its lanes keep working"
+        <Button size="sm" variant="quiet" disabled={busy} title="Stop the coordinator; its agents keep working"
           onClick={() => void store.stopCoordinator(request.id, "keep")}>
           {coordinator.stopping === "keep" ? "Stopping…" : "Stop"}
         </Button>
-        <Button size="sm" variant="plain" disabled={busy} title="Stop the coordinator and every lane it started; their changes are kept"
+        <Button size="sm" variant="plain" disabled={busy} title="Stop the coordinator and every agent it started; their changes are kept"
           onClick={() => void store.stopCoordinator(request.id, "stop")}>
-          {coordinator.stopping === "stop" ? "Stopping…" : "Stop with lanes"}
+          {coordinator.stopping === "stop" ? "Stopping…" : "Stop with its agents"}
         </Button>
       </span>
     </div>
   );
 }
 
-/** A coordinated request's left side (design § 20.5): the coordinator's words, its plan first, what it did with its tools,
- *  the lanes it runs as rows that open them beside it, its budget and Stop, and how it ended. */
+/** What it did between two of its messages, folded into one quiet line; what didn't happen always shows. */
+function Steps({ entries, request }: { entries: Exclude<CoordinatorEntry, { kind: "message" }>[]; request: Request }) {
+  const loud = entries.filter((entry) => entry.kind === "laneFailed" || entry.kind === "limit" || (entry.kind === "tool" && !entry.ok));
+  // An agent that started is said beside this, with the others (RequestTalk).
+  const quiet = entries.filter((entry) => !loud.includes(entry) && entry.kind !== "lane");
+  return <>
+    {quiet.length > 0 && (
+      <details className="group/steps">
+        <summary className="flex h-7 w-fit items-center gap-1 text-fg-secondary hover:text-fg">
+          {quiet.length} {quiet.length === 1 ? "step" : "steps"}<ChevronRight size={13} aria-hidden className="text-fg-tertiary transition-transform duration-150 group-open/steps:rotate-90" />
+        </summary>
+        <ol>{quiet.map((entry) => <li key={entry.id}><Row entry={entry} request={request} /></li>)}</ol>
+      </details>
+    )}
+    {loud.length > 0 && <ol>{loud.map((entry) => <li key={entry.id}><Row entry={entry} request={request} /></li>)}</ol>}
+  </>;
+}
+
+/** Its messages, each with the steps after it. */
+function parts(entries: readonly CoordinatorEntry[]) {
+  const all: { key: string; at: number; text: string | null; steps: Exclude<CoordinatorEntry, { kind: "message" }>[] }[] = [];
+  for (const entry of entries) {
+    if (entry.kind === "message") all.push({ key: entry.id, at: entry.at, text: entry.text, steps: [] });
+    else if (all.length) all.at(-1)!.steps.push(entry);
+    else all.push({ key: entry.id, at: entry.at, text: null, steps: [entry] });
+  }
+  return all;
+}
+
+/** A coordinated request's conversation (design § 20.5): the coordinator's words as Vix Code's, what it did folded under
+ *  them, the person's messages and the agents' news among them, then its budget and Stop, and how it ended. */
 export function CoordinatorPlan({ request }: { request: Request }) {
-  const [state, store] = useStore();
   const coordinator = request.coordinator;
-  const lanesArrived = useAppeared(request.lanes.length > 0);
   if (!coordinator) return null;
-  const canGrid = canUseGrid(request.lanes.length);
-  const columns = planColumns(request);
-  const count = request.lanes.length;
-  return (
-    <li className="message">
-      {/* Its voice after the person's: a quiet line in ink with the Claude mark. */}
-      <p className="mb-1.5 flex items-center gap-1.5 text-xs text-fg-secondary"><AgentMark />Claude · coordinates
-        <span className="sr-only"><MessageTime at={coordinator.startedAt} /></span></p>
-      {coordinator.state === "starting" && !coordinator.entries.length && (
-        <p role="status" className="text-fg-secondary">Starting Claude Code…</p>
-      )}
-      {coordinator.state === "running" && !coordinator.entries.length && (
-        <p role="status" className="text-fg-secondary">Reading the request…</p>
-      )}
-      {coordinator.entries.length > 0 && (
-        <ol className="flex flex-col">
-          {coordinator.entries.map((entry) => (
-            <li key={entry.id} className={entry.kind === "message" ? "my-1.5" : ""}>
-              {entry.kind === "message" ? <Markdown className="selectable md-talk" text={entry.text} /> : <Row entry={entry} request={request} />}
-            </li>
-          ))}
-        </ol>
-      )}
-      {count > 0 && <>
-        <PlanHeading title="Lanes" count={`${count} ${count === 1 ? "lane" : "lanes"}`}>
-          {canGrid && <ViewSwitch className="ml-auto" view={requestLayout(state, request.id)} available={canGrid} onChange={(next) => store.setLayout(request.id, next)} />}
-        </PlanHeading>
-        <PlanRows columns={columns} entering={lanesArrived} cards>
-          {request.lanes.map((lane) => <LiveLane key={lane.id} request={request} lane={lane} columns={columns} />)}
-        </PlanRows>
-      </>}
-      <Footer request={request} coordinator={coordinator} />
-    </li>
-  );
+  const waits = coordinator.entries.length ? null : coordinator.state === "starting" ? "Starting Claude Code…" : coordinator.state === "running" ? "Reading the request…" : null;
+  const said = parts(coordinator.entries).filter(({ text, steps }) => text !== null || steps.some((step) => step.kind !== "lane")).map(({ key, at, text, steps }) => ({ id: key, at, node: <>
+    {text !== null && <Markdown className="selectable md-talk" text={text} />}
+    {steps.length > 0 && <Steps entries={steps} request={request} />}
+  </> }));
+  return <>
+    {(waits || !said.length) && <li className="message"><Voice at={coordinator.startedAt} />{waits && <p role="status" className="text-fg-secondary">{waits}</p>}</li>}
+    <RequestTalk request={request} said={said} continued={!!waits || !said.length} />
+    <li className="message"><Footer request={request} coordinator={coordinator} /></li>
+  </>;
 }

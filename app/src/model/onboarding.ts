@@ -185,7 +185,6 @@ export function checklist(facts: OnboardingFacts): Checklist {
 export type Preferences = Pick<Storage, "getItem" | "setItem">;
 
 export const CHECKLIST_KEY = "onboarding.checklist";
-export const BOTS_CARD_KEY = "onboarding.botsCard";
 export const HOSTING_TEAM_KEY = "hosting.team";
 
 export function rememberedHostingTeam(preferences: Preferences | undefined): string {
@@ -238,15 +237,6 @@ export function hideChecklist(preferences: Preferences | undefined): void {
 /** Called once every counted step is done, so the list doesn't come back when a request is removed later. */
 export function rememberChecklistDone(preferences: Preferences | undefined): void {
   write(preferences, CHECKLIST_KEY, "done");
-}
-
-/** The empty Bots section's card, until Skip. */
-export function botsCardShown(preferences: Preferences | undefined): boolean {
-  return read(preferences, BOTS_CARD_KEY) !== "skipped";
-}
-
-export function skipBotsCard(preferences: Preferences | undefined): void {
-  write(preferences, BOTS_CARD_KEY, "skipped");
 }
 
 function read(preferences: Preferences | undefined, key: string): string | null {

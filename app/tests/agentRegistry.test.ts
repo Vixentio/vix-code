@@ -6,7 +6,7 @@ import {
   agentName, agentState, agentVoice, listedAgents, modelsForAgent, parseAgents, rememberAgents, startModel, usableChoice,
 } from "../src/model/agents.ts";
 import { agentRows } from "../src/ui/firstRun.ts";
-import { laneSummary } from "../src/ui/grid/summary.ts";
+import { laneSummary } from "../src/ui/laneSummary.ts";
 import { newThread } from "../src/model/thread.ts";
 
 test("the table's invariants: unique ids and aliases, well-formed ids, words for every entry, the default offered", () => {

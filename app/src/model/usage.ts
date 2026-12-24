@@ -504,7 +504,7 @@ export function cloudCostWords(costMilli: number | null): string {
   return costMilli === null ? `No ${CREDIT_NAME} reported yet` : formatVix(costMilli);
 }
 
-// The status bar: each agent's day
+// Usage: each agent's day
 
 /** What one agent did on this computer today, as the agents themselves reported it. */
 export interface AgentDay {
@@ -520,7 +520,7 @@ export interface AgentDay {
 }
 
 /** Each agent that ran here today with something reported (its time or a cost), the most time first. Lanes that
- *  reported nothing add nothing: the status bar never shows an agent with no figure, and never estimates one. */
+ *  reported nothing add nothing: Usage never shows an agent's day with no figure, and never estimates one. */
 export function agentsToday(requests: Iterable<Request>, usage: Record<string, LaneUsage>, now: number): AgentDay[] {
   const byAgent = new Map<AgentKind, { time: (number | null)[]; cost: (number | null)[]; extras: Record<ExtraCost["kind"], number[]> }>();
   const entry = (agent: AgentKind) => {
@@ -542,7 +542,7 @@ export function agentsToday(requests: Iterable<Request>, usage: Record<string, L
   })).sort((a, b) => (b.activeMs ?? 0) - (a.activeMs ?? 0));
 }
 
-/** The status bar's "Used": nothing until usage was read once, then today up to `now` (never only up to the read), so a
+/** Usage's "Used": nothing until usage was read once, then today up to `now` (never only up to the read), so a
  *  plan, a coordinator or an AI review that ends after the last read counts at once. */
 export function usedToday(requests: Iterable<Request>, usage: Record<string, LaneUsage>, loadedAt: number | null, now: number): AgentDay[] {
   return loadedAt === null ? [] : agentsToday(requests, usage, Math.max(loadedAt, now));
@@ -591,7 +591,7 @@ export function agentsInWindow(lines: readonly RequestLine[]): AgentWindow[] {
   })).sort((a, b) => (b.activeMs ?? 0) - (a.activeMs ?? 0) || b.lanes - a.lanes);
 }
 
-/** "Claude Code · 41 min · $1.20 reported", "Codex · 7 min": an agent's day in the status bar. */
+/** "Claude Code · 41 min · $1.20 reported", "Codex · 7 min": an agent's day on Usage. */
 export function agentDayWords(day: AgentDay): string {
   return [
     agentName(day.agent),

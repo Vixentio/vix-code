@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, Menu, MenuItem, OBJECT, Segmented, Select, StatusDot } from "@vixentio/ui";
 import {
   Check, Copy, ExternalLink, GitPullRequest, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, ShieldAlert,
@@ -466,16 +467,13 @@ function TriggerEditor({
               onChange={(e) => setDraft({ kind: "github_issue", config: { ...draft.config, label: e.target.value } })}
             />
           </label>
-          <label className="flex items-center gap-2 text-xs text-fg">
-            <input
-              type="checkbox"
-              className="size-3.5 accent-fg"
-              disabled={busy}
-              checked={draft.config.mentions}
-              onChange={(e) => setDraft({ kind: "github_issue", config: { ...draft.config, mentions: e.target.checked } })}
-            />
-            Also trigger when a teammate writes @vixentio on an issue
-          </label>
+          <Checkbox
+            className="text-xs text-fg"
+            disabled={busy}
+            checked={draft.config.mentions}
+            onChange={(e) => setDraft({ kind: "github_issue", config: { ...draft.config, mentions: e.target.checked } })}
+            label="Also trigger when a teammate writes @vixentio on an issue"
+          />
         </div>
       )}
 
@@ -495,16 +493,13 @@ function TriggerEditor({
       )}
 
       {draft.kind === "review_comments" && (
-        <label className="flex items-center gap-2 text-xs text-fg">
-          <input
-            type="checkbox"
-            className="size-3.5 accent-fg"
-            disabled={busy}
-            checked={draft.config.includeComments}
-            onChange={(e) => setDraft({ kind: "review_comments", config: { includeComments: e.target.checked } })}
-          />
-          Also trigger on general review comments, not only requested changes
-        </label>
+        <Checkbox
+          className="text-xs text-fg"
+          disabled={busy}
+          checked={draft.config.includeComments}
+          onChange={(e) => setDraft({ kind: "review_comments", config: { includeComments: e.target.checked } })}
+          label="Also trigger on general review comments, not only requested changes"
+        />
       )}
 
       {draft.kind === "webhook" && (

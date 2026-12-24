@@ -179,6 +179,7 @@ void runStartup(async (wait) => {
   await wait("core", () => comfortStore.load());
   await wait("core", () => previewWindows.onClosed((thread) => store.preview.closed(thread)));
   await wait("core", () => browser.onState((lane) => store.browser.changed(lane)));
+  await wait("core", () => browser.onTab((tab) => store.browser.pageOpened(tab)));
   void store.preview.load();
   void store.browser.load();
   if (preview && scenario) await wait("engine", () => preview.seedPreview(store, scenario));

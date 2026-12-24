@@ -5,9 +5,8 @@ import type { Lane, Request } from "../model/request.ts";
 import { workerTask } from "../model/worker.ts";
 
 /**
- * "From the plan · <the agent's brief>" over a worker's pane in a planned request (Split's lane pane and each Grid
- * cell): one quiet line that opens to the whole brief and its areas. The planner's own side keeps "Claude · plans and
- * follows". The brief is the plan's words, shown as plain text. A coordinator's lane is headed by what the coordinator
+ * "From the plan · <the agent's brief>" over an agent of a planned request, on the right: one quiet line that
+ * opens to the whole brief and its areas. The brief is the plan's words, shown as plain text. A coordinator's lane is headed by what the coordinator
  * gave it ("From the coordinator"), as its only lane too.
  */
 export function WorkerHeader({ request, lane, className = "" }: { request: Pick<Request, "lanes"> & Partial<Pick<Request, "race">> | undefined; lane: Lane | undefined; className?: string }) {

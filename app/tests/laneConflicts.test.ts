@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { conflictWords, joinWords, type JoinAnswer, type LaneConflicts } from "../src/model/laneConflicts.ts";
+import { conflictTable, conflictWords, joinWords, type JoinAnswer, type LaneConflicts } from "../src/model/laneConflicts.ts";
 import { checkedPublication, followUpReady, joinOpen, laneJoins, type LaneJoin, type Publication } from "../src/model/publication.ts";
 import { joinSteer } from "../src/model/pullPage.ts";
 import type { Request } from "../src/model/request.ts";
@@ -20,6 +20,18 @@ test("Review names the two agents, their files and what is left", () => {
   assert.match(words({ conflicts: ["a", "b"] }), /2 files have conflict markers\. Publish waits until they’re resolved\.$/);
   assert.match(words({ unfinished: "join" }), /was interrupted\. Finish it before you publish\.$/);
   assert.match(words({ unfinished: "undo" }), /^Taking Refund API’s change out/);
+});
+
+test("the conflict table says, file by file, which agents meet in the same lines and which only changed it", () => {
+  const request = { lanes: [["Refund API", "t1", ["b.ts", "c.ts"]], ["Refund dialog", "t2", ["a.ts"]], ["Docs", "t3", []], ["Tests", "t4", ["b.ts"]]]
+    .map(([name, threadId, written]) => ({ name, threadId, thread: { written } })) } as unknown as Request;
+  assert.deepEqual(conflictTable(request, [{ threads: ["t1", "t2"], files: ["a.ts"], resolvers: ["t2"] }, { threads: ["t2", "t4"], files: ["b.ts"], resolvers: [] }]), {
+    agents: ["t1", "t2", "t4"],
+    rows: [
+      { file: "a.ts", cells: ["same lines", "same lines", null] },
+      { file: "b.ts", cells: ["changed", "same lines", "same lines"] },
+    ],
+  });
 });
 
 test("a marker left, or a change cut short, holds Publish, also of a follow-up", () => {

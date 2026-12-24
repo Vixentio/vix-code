@@ -184,7 +184,7 @@ test("nothing that writes for an agent knows about notes", () => {
     .filter((path) => /\.tsx?$/.test(path) && !path.startsWith("preview/"))
     .filter((path) => /teamNote|TeamNote|requestNotes/.test(readFileSync(new URL(path, root), "utf8")));
   // The page that shows them, and the watch and store it reads. Continue here, guidance, briefs and hand-overs aren't here.
-  assert.deepEqual(knows.sort(), ["model/team.ts", "model/teamNotes.ts", "store.ts", "ui/Team.tsx", "ui/TeamNotes.tsx", "ui/TeamRequest.tsx", "ui/ThreadView.tsx"]);
+  assert.deepEqual(knows.sort(), ["model/team.ts", "model/teamNotes.ts", "store.ts", "ui/RequestComposer.tsx", "ui/Team.tsx", "ui/TeamNotes.tsx", "ui/TeamRequest.tsx", "ui/ThreadView.tsx"]);
   const read = steering({ steering: { work, workRevision: 1, authority: {}, notes: [row(4, "Hi", "2026-12-22T10:00:00Z")], instructions: [] } }, work);
   assert.ok(!JSON.stringify(read).includes("Hi"));
 });

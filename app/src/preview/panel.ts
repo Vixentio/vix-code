@@ -1,6 +1,6 @@
-// Development only: a single agent's right panel, by address. &file=1 opens the followed lane's first changed file in
-// Changes (as a click on its row does); &file=2 the second. &panel=hidden hides the panel; &panel=activity shows its
-// Activity, &panel=changes its Changes (a worker's pane switches to it). Nothing here reaches past the preview.
+// Development only: the followed agent on the right, by address: &panel=open. &file=1 opens the followed lane's first changed file in
+// Changes (as a click on its row does); &file=2 the second. &panel=activity shows its
+// Activity, &panel=changes its Changes. Nothing here reaches past the preview.
 
 import type { Store } from "../store.ts";
 import { laneView } from "../terminal/laneView.ts";
@@ -21,22 +21,16 @@ export async function seedPanel(store: Store) {
   const params = new URLSearchParams(location.search);
   const file = Number(params.get("file") ?? 0);
   const panel = params.get("panel");
-  // The preview starts with the panel shown, whatever an earlier visit left in storage.
-  rightPanel.set(panel === "hidden");
-  if (!file && panel !== "activity" && panel !== "changes") return;
+  if (!file && !panel) return;
   const followed = await until(() => {
     const { view, requests } = store.get();
     return view.kind === "thread" ? requests[view.id]?.followed : null;
   });
   if (!followed) return;
+  rightPanel.open(followed);
   if (panel === "activity") return laneView.setTab(followed, "Activity");
-  if (panel === "changes") {
-    // A worker's pane: its view switch's Changes, as a person chooses it (its menu's item runs its own state too).
-    const item = await until(() => [...document.querySelectorAll<HTMLButtonElement>('details summary[aria-label^="Show in"] + [role=menu] [role=menuitem]')]
-      .find((button) => button.textContent?.trim().startsWith("Changes")));
-    item?.click();
-    return;
-  }
+  if (panel === "changes") return laneView.setTab(followed, "Diff");
+  if (!file) return;
   // Once the agent has written its files, so the list holds them all.
   await later(600);
   const rows = await until(() => {

@@ -231,6 +231,7 @@ pub(crate) fn main_window(app: &AppHandle, places: PathBuf) -> tauri::Result<()>
             if matches!(payload.event(), PageLoadEvent::Started) {
                 let app = window.app_handle();
                 crate::voice::close(app);
+                crate::browser_tabs::close_inside(app);
                 let open = extras(app);
                 if !open.is_empty() {
                     crate::tray::show_main(app);

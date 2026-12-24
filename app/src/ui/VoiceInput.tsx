@@ -2,6 +2,7 @@
 // it's listening (or why it stopped). The recording itself is voiceStore.ts's, one for all windows. Settled words go
 // in through the field's own editing, so they land at its cursor, undo takes them out and typing goes on as always.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useWindow, type AppWindow } from "@vixentio/ui/window";
 import { ChevronDown, Mic, Square } from "lucide-react";
 import { Button, Select } from "@vixentio/ui";
@@ -130,14 +131,14 @@ export function VoiceButton({ voice, disabled }: { voice: VoiceInput; disabled: 
   if (!voice.shown) return null;
   const words = active ? "Stop listening" : "Speak instead of typing";
   return (
-    <button type="button" aria-label={words} aria-disabled={voice.off || undefined} disabled={disabled}
-      title={voice.off ? NEEDS_NEWER_SYSTEM.text : `${words} (${shortcutText("voice")})`}
+    <Tooltip content={voice.off ? NEEDS_NEWER_SYSTEM.text : undefined} shortcut={voice.off ? undefined : shortcutText("voice")} side="top"><button type="button" aria-label={words} aria-disabled={voice.off || undefined} disabled={disabled}
+     
       // The cursor stays in the message, where the words go.
       onMouseDown={(event) => event.preventDefault()} onClick={voice.toggle}
       className={`grid size-8 shrink-0 place-items-center rounded-full transition-colors duration-150 ${active ? "bg-accent-fill text-on-accent hover:bg-accent-fill-hover"
         : `disabled:text-fg-tertiary ${voice.off ? "text-fg-tertiary" : "text-fg-secondary enabled:hover:bg-hover enabled:hover:text-fg"}`}`}>
       {active ? <Square size={11} fill="currentColor" aria-hidden /> : <Mic size={16} aria-hidden />}
-    </button>
+    </button></Tooltip>
   );
 }
 

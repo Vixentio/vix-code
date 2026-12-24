@@ -202,7 +202,7 @@ export function createWindows(base: Store, port: WindowsPort, page: WindowPage, 
     const entry: Entry = { id, page: key, win, view, undraw: null, closed: false,
       store: facade(base, run, {
         get: () => seen(id, entry.view),
-        besideTerminal: () => base.besideTerminal(),
+        besideTabs: () => base.besideTabs(),
         // Back and Forward are the main window's.
         canGoBack: () => false,
         canGoForward: () => false,
@@ -256,7 +256,7 @@ export function createWindows(base: Store, port: WindowsPort, page: WindowPage, 
       const entry = own(id, key, view, win);
       list = [...list, entry];
       // A terminal is a tab: the main window goes to the page beside it. A request or a page keeps its place there.
-      if (view.kind === "terminal" && pageOf(base.get().view) === key) base.show(base.besideTerminal());
+      if (view.kind === "terminal" && pageOf(base.get().view) === key) base.show(base.besideTabs());
       else if (view.kind === "thread") base.inWindow(view, () => base.show(view), () => undefined);
       used(id);
       changed();

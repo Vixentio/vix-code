@@ -28,8 +28,11 @@ The scenarios are listed in the header comment of `app/src/preview/preview.ts`, 
   the tree shows every state's shape; `&finished=1` finishes without changes.
 - `&pages=one|several|split|menu|projects|closing|find|quote|beside|none` on any of them: a project's own terminals, as
   tabs of the strip (`terminal.ts`). `scripts/check-terminal-fit-webkit.swift` measures the terminals in real WebKit.
-- `plan`, `lanes`, `agents`: a plan to approve, an approved plan's lanes and the agent picker. `&view=grid` opens Grid,
-  `&tab=terminal` a scripted terminal (`terminal.ts`), `&tab=raw` the raw view, `&turns=1` three turns with
+- `&web=empty|page|linked|menu|refused` on any of them: a browser tab of the strip, with a drawing where the system would
+  draw the page (`browserTabs.ts`). `xcrun swift scripts/check-browser-tab-webkit.swift` makes the moves the app makes with
+  a page's view in real AppKit and WebKit.
+- `plan`, `lanes`, `agents`: a plan to approve, an approved plan's lanes and the agent picker. `&open=lane` opens an
+  agent on the right, `&tab=terminal` a scripted terminal (`terminal.ts`), `&tab=raw` the raw view, `&turns=1` three turns with
   checkpoints (`turns.ts`: `&rewind=confirm|done`, `&diff=turn`), `&notify=1` the notifications the attention rule
   would send (`notify.ts`), `&conflict=1` blocks the credit note's lane, `&agents=claude` puts every lane on Claude
   Code, and on `agents`, `&stage=plan|lanes` shows a plan's per-row agents or its lanes.
@@ -79,7 +82,7 @@ The scenarios are listed in the header comment of `app/src/preview/preview.ts`, 
   up, and `&earlier=fails` for a read that fails).
 - `markdown`: one long agent message with every Markdown construct (`markdown.ts`).
 - `longstream`: one lane with a long history (`longStream.ts`). `&items=N` sets its length (500 by default, up to
-  20,000), `&live=1` then appends 20 events a second for 30 seconds, and `&view=thread` shows the thread alone.
+  20,000), `&live=1` then appends 20 events a second for 30 seconds.
 - `faces`: the bots' pictures on one sheet (`faces.tsx`): every character at 16, 24, 40 and 96, on each surface, the rings and the picker.
 
 Switches that work on any scenario:
@@ -88,7 +91,7 @@ Switches that work on any scenario:
 - Extra windows open as browser pop-ups (allow them), drawn by the first page as in the app; `&windows=off` shows a
   computer that has none.
 - `&palette=1` opens the command palette (`&q=…` types a query) and `&keys=1` the Keyboard shortcuts sheet.
-- `&find=<words>` opens Find in a lane with a query (on `longstream`, add `&view=thread` for the thread's bar).
+- `&find=<words>` opens Find in a lane with a query.
 - `&queue=1` queues two follow-ups for the followed lane, and `&comment=open|sent` opens or sends a comment on a diff
   line (`steer.ts`).
 - `&attach=composer` pastes a screenshot into the followed lane's composer and picks a file with Attach (the chips),
@@ -361,7 +364,7 @@ Google sign-in is on in every debug build; a release build offers it only when b
 (`KeyboardEvent.key`), its modifiers (`mod` is ⌘ on a Mac and Ctrl elsewhere), the chips people read, and, for the
 ones the menu bar shows, a Tauri `accelerator`. A key pressed just before is `after` (G then I).
 
-- **Scopes.** `app`, `lanes`, `grid`, `needsYou`, `composer` and `diff`, with their names in `SCOPE_LABELS`. Two
+- **Scopes.** `app`, `lanes`, `needsYou`, `composer` and `diff`, with their names in `SCOPE_LABELS`. Two
   shortcuts of one scope never share keys, and neither do the scopes that always listen (`ALWAYS_ON`).
 - **Matching.** `matchesShortcut` and `shortcutFor` take a `KeyboardEvent`'s fields, so they are tested without a DOM.
   Single keys (`isSingleKey`: a letter, `.`, `?` or an arrow, with no ⌘, Ctrl or ⌥) never act while a field, a select,

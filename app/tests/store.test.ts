@@ -4,9 +4,9 @@ import { test } from "node:test";
 import { rememberModels } from "../src/model/agents.ts";
 import { laneStage, laneStateWord, needsYouItems, orderLanes, summariseRequest, teamStart, teamVisibility } from "../src/model/request.ts";
 import { followUpDue, followUpReady, followUpWords } from "../src/model/publication.ts";
-import { createStore, requestLayout, type Ports } from "../src/store.ts";
+import { createStore, type Ports } from "../src/store.ts";
 import { composerStart, laneRow } from "../src/ui/selectors.ts";
-import { laneSummary } from "../src/ui/grid/summary.ts";
+import { laneSummary } from "../src/ui/laneSummary.ts";
 
 const project = { id: "p1", name: "acme", root: "/work/acme" };
 
@@ -485,58 +485,28 @@ test("other upstream errors fail the lane without offering a conflict retry", as
   assert.equal(laneStage(current().lanes[3]!, current().lanes), "blocked");
 });
 
-test("per-request layout requires 2+ lanes, persists per request, follows in Grid and opens into Split", async () => {
+test("following and opening an agent keep the request in front; an unknown one is ignored", async () => {
   const store = createStore(ports());
-  const single = await store.startThread(project, "Single fix", "auto");
-  store.setLayout(single, "grid");
-  assert.equal(requestLayout(store.get(), single), "split");
+  const id = await store.startRequest(project, "Refunds A", "alwaysAsk");
+  await store.approveRequest(id);
+  const lanes = () => store.get().requests[id]!.lanes;
+  const reviewLane = lanes().find((lane) => lane.name === "Review")!;
+  store.follow(id, reviewLane.threadId);
+  assert.equal(store.get().requests[id]?.followed, reviewLane.threadId);
 
-  const multiA = await store.startRequest(project, "Refunds A", "alwaysAsk");
-  // Unapproved request has 0 lanes so Grid is not available yet.
-  store.setLayout(multiA, "grid");
-  assert.equal(requestLayout(store.get(), multiA), "split");
-
-  await store.approveRequest(multiA);
-  const lanesA = () => store.get().requests[multiA]!.lanes;
-  assert.equal(requestLayout(store.get(), multiA), "split");
-
-  store.setLayout(multiA, "grid");
-  assert.equal(requestLayout(store.get(), multiA), "grid");
-
-  // Following another lane while in Grid moves focus without leaving Grid.
-  const reviewLane = lanesA().find((lane) => lane.name === "Review")!;
-  store.follow(multiA, reviewLane.threadId);
-  assert.equal(store.get().requests[multiA]?.followed, reviewLane.threadId);
-  assert.equal(requestLayout(store.get(), multiA), "grid");
-
-  // A second multi-lane request keeps its own layout independently.
-  const multiB = await store.startRequest(project, "Refunds B", "auto");
-  await store.approveRequest(multiB);
-  assert.equal(requestLayout(store.get(), multiB), "split");
-  assert.equal(requestLayout(store.get(), multiA), "grid");
-
-  // Switching to Review from Grid exits Grid into Split; switching back to Grid clears review.
-  store.show({ kind: "thread", id: multiA, review: true });
-  assert.equal(requestLayout(store.get(), multiA), "split");
-  assert.deepEqual(store.get().view, { kind: "thread", id: multiA, review: true });
-  store.setLayout(multiA, "grid");
-  assert.equal(requestLayout(store.get(), multiA), "grid");
-  assert.deepEqual(store.get().view, { kind: "thread", id: multiA });
-
-  // Grid reads the same thread snapshots as the agent pane through laneSummary.
-  const apiLane = lanesA().find((lane) => lane.name === "API")!;
+  // A row reads the same thread snapshots as the agent's own page, through laneSummary.
+  const apiLane = lanes().find((lane) => lane.name === "API")!;
   store.notification("thread.activity", { thread: apiLane.threadId, kind: "tool", id: "tool-1", text: "Edit src/api.ts" });
   const liveThread = store.get().threads[apiLane.threadId]!;
-  assert.equal(liveThread, store.get().requests[multiA]?.lanes.find((l) => l.id === apiLane.id)?.thread);
-  assert.equal(laneSummary(liveThread, apiLane, { allLanes: lanesA(), now: 5_000 }).currentStep, "Edit src/api.ts");
+  assert.equal(liveThread, lanes().find((l) => l.id === apiLane.id)?.thread);
+  assert.equal(laneSummary(liveThread, apiLane, { allLanes: lanes(), now: 5_000 }).currentStep, "Edit src/api.ts");
 
-  // Opening a lane by slug follows it and returns the request to Split; unknown ids are ignored.
-  store.openLane(multiA, "unknown-lane");
-  assert.equal(requestLayout(store.get(), multiA), "grid");
-  store.openLane(multiA, apiLane.id);
-  assert.equal(store.get().requests[multiA]?.followed, apiLane.threadId);
-  assert.equal(requestLayout(store.get(), multiA), "split");
-  assert.deepEqual(store.get().view, { kind: "thread", id: multiA });
+  store.show({ kind: "usage" });
+  store.openLane(id, "unknown-lane");
+  assert.deepEqual(store.get().view, { kind: "usage" });
+  store.openLane(id, apiLane.id);
+  assert.equal(store.get().requests[id]?.followed, apiLane.threadId);
+  assert.deepEqual(store.get().view, { kind: "thread", id });
 });
 
 const hostRequest = "aaaa0000-aaaa-4aaa-8aaa-000000000001";
@@ -884,11 +854,9 @@ test("review waits for all lanes, shows integrated changes and submits only writ
   await store.review(id);
   assert.equal(current().publication, undefined);
   store.notification("thread.task", { thread: "t4", status: "complete", files: 0 });
-  store.setLayout(id, "grid");
   await store.review(id);
   store.follow(id, "t2");
   assert.deepEqual(store.get().view, { kind: "thread", id, review: true });
-  assert.equal(requestLayout(store.get(), id), "split");
   assert.equal(current().publication?.title, "Refunds");
   assert.equal(current().publication?.body, "Split the work across three agents.\n\n- Dialog: Dialog added\n- API: API changed");
   assert.deepEqual(current().publication?.requiredChecks, ["Unit tests"]);
@@ -1532,7 +1500,6 @@ test("a matched team project's request is shared by default and shows its mark a
   store.show({ kind: "new" });
   store.openWork({ id, share: teamShare, title: "Fix the header", state: "in_progress", projectName: "acme-web", teamTitle: "Acme", updatedAt: "" });
   assert.deepEqual(store.get().view, { kind: "thread", id });
-  assert.equal(requestLayout(store.get(), id), "split");
 });
 
 test("a team lane says what it started with, and its memory pass while it runs and what it used", async (t) => {

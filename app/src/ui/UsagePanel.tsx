@@ -1,10 +1,11 @@
-// The panel over the status bar's meters: each agent's own subscription limits (engine `agentLimitsV1`), one row per
+// The panel over the meters: each agent's own subscription limits (engine `agentLimitsV1`), one row per
 // agent with its window nearest the limit, and beside it a second panel with every window the agent reported, a group per
 // sign-in. Every word and share comes from model/limits.ts, as in Settings › AI accounts and the menu bar.
 //
 // The pointer, a click or the arrows on a row open the second panel. The keyboard: Up and Down move, Right goes in, Left
 // comes back, Escape closes. Both are drawn in the browser's top layer, so no pane cuts them off (usagePlaces.ts).
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { FLOAT, ICON_TRIGGER_SM, Segmented } from "@vixentio/ui";
 import { ChevronRight, RefreshCw, UserPlus } from "lucide-react";
 import { useWindow } from "@vixentio/ui/window";
@@ -64,7 +65,8 @@ export function UsagePanel({ id, read, trigger, close }: {
         if (!panel) continue;
         panel.style.left = `${spot.left}px`;
         panel.style.width = `${spot.width}px`;
-        panel.style.bottom = `${places.bottom}px`;
+        panel.style.bottom = places.bottom === null ? "auto" : `${places.bottom}px`;
+        panel.style.top = places.top === null ? "auto" : `${places.top}px`;
         panel.style.maxHeight = `${places.maxHeight}px`;
         if (panel.showPopover && !panel.matches(":popover-open")) panel.showPopover();
       }
@@ -159,9 +161,9 @@ export function UsagePanel({ id, read, trigger, close }: {
 
 function Refresh({ loading, refresh, label }: { loading: boolean; refresh: () => void; label: string }) {
   return (
-    <button type="button" data-step aria-label={label} title={label} aria-busy={loading} onClick={refresh} className={ICON_TRIGGER_SM}>
+    <Tooltip><button type="button" data-step aria-label={label} aria-busy={loading} onClick={refresh} className={ICON_TRIGGER_SM}>
       <RefreshCw aria-hidden size={13} className={loading ? "animate-spin" : ""} />
-    </button>
+    </button></Tooltip>
   );
 }
 

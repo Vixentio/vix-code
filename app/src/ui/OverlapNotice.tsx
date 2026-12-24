@@ -5,6 +5,7 @@ import { useMemo } from "react";
 import { filesWords, laneOverlaps, teamLines, unseen, type OverlapLine } from "../model/overlaps.ts";
 import type { Lane, Request } from "../model/request.ts";
 import { isRunning } from "../model/thread.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 
@@ -50,7 +51,7 @@ function Line({ line, more }: { line: OverlapLine; more: number }) {
         {more > 0 && <span className="shrink-0 text-fg-tertiary">· {more} more</span>}
       </span>
       <Button size="sm" variant="plain" className="shrink-0" aria-label={`Open ${line.title || line.who}`} onClick={() => {
-        if (open.kind === "lane") { store.follow(open.request, open.thread); return; }
+        if (open.kind === "lane") { rightPanel.goTo(store, open.request, open.thread); return; }
         const item = store.get().work.items.find((each) => each.id === open.work);
         if (item) store.openWork(item); else void store.openOnWeb(open.work);
       }}>Open</Button>

@@ -734,7 +734,7 @@ test("a terminal tab: the same keys as any tab, back to the page beside it, and 
   assert.equal(store.canGoForward(), false);
 });
 
-test("Terminal shows a lane's terminal and goes back to what was there: the tab, a worker's conversation, a hidden panel", () => {
+test("Terminal shows a lane's terminal and goes back to what was there: the tab, an agent's conversation, a closed panel", () => {
   laneView.reset();
   laneView.setTab("a", "Activity");
   laneView.takeTheWheel("a", { fallback: "Diff", hidden: false });
@@ -744,12 +744,11 @@ test("Terminal shows a lane's terminal and goes back to what was there: the tab,
   // The panel was away: it goes away again.
   laneView.takeTheWheel("a", { fallback: "Diff", hidden: true });
   assert.equal(laneView.leaveTerminal("a", "Diff"), true);
-  // A worker's pane showed its conversation: that is, nothing was asked for since.
-  const asks = laneView.asks("b");
+  // The panel showed the agent's conversation: that comes back.
   laneView.takeTheWheel("b", { fallback: "Diff", hidden: false });
-  assert.equal(laneView.asks("b"), asks + 1);
+  assert.equal(laneView.talking("b"), false);
   laneView.leaveTerminal("b", "Diff");
-  assert.deepEqual([laneView.tab("b", "Diff"), laneView.asks("b")], ["Diff", asks]);
+  assert.deepEqual([laneView.tab("b", "Diff"), laneView.talking("b")], ["Diff", true]);
   // Shown some other way (its tab, Big terminal): away to the lane's first view.
   laneView.toggleBig("c");
   assert.equal(laneView.leaveTerminal("c", "Diff"), false);

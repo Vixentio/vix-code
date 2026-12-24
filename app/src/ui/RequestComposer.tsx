@@ -1,0 +1,61 @@
+import { Select } from "@vixentio/ui";
+import { ChevronDown } from "lucide-react";
+import { useState } from "react";
+
+import { attachOff, textOff } from "../model/attachments.ts";
+import { followUpsHere } from "../model/engineFeatures.ts";
+import { GUIDANCE_PICTURES } from "../model/guidancePictures.ts";
+import { messageAll } from "../model/messageAll.ts";
+import { resumable } from "../model/restore.ts";
+import type { Lane, Request } from "../model/request.ts";
+import { COMPOSER_CONTROL } from "./Composer.tsx";
+import { TeamComposer } from "./TeamNotes.tsx";
+import { Typing } from "./Team.tsx";
+import { useStore } from "./useStore.ts";
+
+const nameList = new Intl.ListFormat("en", { type: "conjunction" });
+const EVERY = "";
+
+/** A request with several agents has one message box: what's written goes to every agent that takes a message now, or to
+ *  the one picked in it. Each agent's own box, with its model and its queue, is in its panel. */
+export function RequestComposer({ request }: { request: Request }) {
+  const [{ engine, drafts }, store] = useStore();
+  const [to, setTo] = useState(EVERY);
+  // After a send that reached only some, the next one goes to those it missed.
+  const [missed, setMissed] = useState<string[]>([]);
+  const { gets } = messageAll(request, followUpsHere(engine));
+  const picked = gets.find((lane) => lane.threadId === to);
+  const left = gets.filter((lane) => missed.includes(lane.threadId));
+  const target: Lane[] = picked ? [picked] : left.length ? left : gets;
+  const cloud = target.some((lane) => lane.thread?.cloud);
+  const off = target.map((lane) => attachOff({ cloud: false, engine: engine.features?.attachments, resumable: resumable(lane) })).find(Boolean) ?? null;
+  const word = picked?.name ?? (left.length ? nameList.format(left.map((lane) => lane.name)) : "Every agent");
+  return (
+    <>
+      <Typing />
+      {left.length > 0 && <p role="alert" className="mb-2 px-3.5 text-xs text-danger">It didn’t reach {nameList.format(left.map((lane) => lane.name))}. Send again to try {left.length === 1 ? "it" : "them"} once more.</p>}
+      <TeamComposer
+        work={request.cloud?.work ?? request.id}
+        fieldLabel={picked ? `Message to ${picked.name}` : "Message to every agent"}
+        onTyping={(typing) => store.typing(request.cloud?.work ?? request.id, typing)}
+        draft={{ text: drafts[request.id]?.[request.id] ?? "", edit: (text) => store.editDraft(request.id, request.id, text) }}
+        runOn={null}
+        placeholder={gets.length ? "Reply, or ask for a change" : "No agent takes a message now"}
+        disabled={!gets.length}
+        mode={request.cloud ? undefined : request.mode}
+        attach={cloud ? { off: null, pictures: GUIDANCE_PICTURES } : { off, text: textOff(engine.features?.attachmentSecrets) }}
+        agentControls={gets.length > 0 && (
+          <Select label="Who it goes to" title="Who it goes to" value={picked ? to : EVERY} onChange={(next) => { setTo(next); setMissed([]); }} width="w-56"
+            triggerClassName={COMPOSER_CONTROL} trigger={<><span className="max-w-40 truncate">{word}</span><ChevronDown size={12} aria-hidden /></>}
+            options={[{ value: EVERY, label: "Every agent" }, ...gets.map((lane) => ({ value: lane.threadId, label: lane.name }))]} />
+        )}
+        onSend={async (text, attachments) => {
+          const sent = await Promise.all(target.map((lane) => store.steer(lane.threadId, text, attachments)));
+          const failed = target.filter((_, index) => !sent[index]).map((lane) => lane.threadId);
+          setMissed(failed.length < target.length ? failed : []);
+          return !failed.length;
+        }}
+      />
+    </>
+  );
+}

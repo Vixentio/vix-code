@@ -6,7 +6,7 @@ import type { VisibilityTarget } from "../src/model/cloudWatch.ts";
 import { needsYouItems, summariseRequest } from "../src/model/request.ts";
 import { createStore, type Ports } from "../src/store.ts";
 import { laneFacts, laneRow, requestTree } from "../src/ui/selectors.ts";
-import { laneSummary } from "../src/ui/grid/summary.ts";
+import { laneSummary } from "../src/ui/laneSummary.ts";
 
 const SHARE = "11111111-1111-4111-8111-111111111111";
 const PROJECT = "22222222-2222-4222-8222-222222222222";
@@ -353,9 +353,8 @@ test("approving a cloud plan runs workCreate, agentPlanAdd, cloudAgentsQueue wit
   await flush();
   assert.equal(locations.at(-1)?.tab, "diff");
   store.follow(requestId, AGENT_TESTS);
-  store.setLayout(requestId, "grid");
   await flush();
-  assert.deepEqual(locations.at(-1), { user: "u1", share: SHARE, work: req.cloud?.work, lane: AGENT_TESTS, tab: "grid" });
+  assert.deepEqual(locations.at(-1), { user: "u1", share: SHARE, work: req.cloud?.work, lane: AGENT_TESTS, tab: "terminal" });
   store.openLane(requestId, AGENT_API);
   await flush();
   assert.equal(locations.at(-1)?.tab, "terminal");

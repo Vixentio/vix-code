@@ -33,6 +33,8 @@ test("⌃` shows the terminal, as editors have it: ⌃ and never ⌘ (the system
   assert.equal(matchesShortcut({ key: "~", code: "Backquote", ctrlKey: true, shiftKey: true }, "newTerminal"), true);
   // It works from inside a terminal; ⌃W and ⌃F there stay the shell's own, ⌘W and ⌘F are the tab's and find's.
   assert.equal(shortcutFor({ key: "`", ctrlKey: true }, ["palette", "terminal"], true), "terminal");
+  assert.equal(matchesShortcut({ key: "B", metaKey: true, shiftKey: true }, "newBrowserTab"), true);
+  assert.equal(matchesShortcut({ key: "b", metaKey: true }, "newBrowserTab"), false);
   assert.equal(matchesShortcut({ key: "w", metaKey: true }, "closeTerminal"), true);
   assert.equal(matchesShortcut({ key: "w", ctrlKey: true }, "closeTerminal"), false);
   assert.equal(matchesShortcut({ key: "f", ctrlKey: true }, "findInTerminal"), false);
@@ -54,8 +56,7 @@ test("single keys fire only without modifiers and never while typing", () => {
   assert.equal(shortcutFor({ key: "j", defaultPrevented: true }, ids, false), null);
   assert.equal(shortcutFor({ key: "j", isComposing: true }, ids, false), null);
   assert.equal(isSingleKey("answerFirst"), true);
-  assert.equal(isSingleKey("back"), false);
-  assert.equal(isSingleKey("grid"), false);
+  assert.equal(isSingleKey("newRequest"), false);
 });
 
 test("every shortcut reads as one chip, has a label and is listed once", () => {
@@ -89,7 +90,7 @@ test("no two shortcuts of one scope, or of the scopes always listening, share ke
   const keysOf = (scope: ShortcutScope) => shortcutsOf(scope).map((id) => shortcutText(id));
   assert.deepEqual(keysOf("needsYou"), ["J", "K", "A", "D", "R", "O", "E"]);
   assert.ok(["J", "K", ".", "⇧.", "A", "D"].every((key) => keysOf("lanes").includes(key)));
-  assert.ok(["⌘K", "⌘N", "⌘\\", "⌘G", "⌘,", "⌘[", "⌘]", "?", "G I", "G T", "G B", "Esc"].every((key) => keysOf("app").includes(key)));
+  assert.ok(["⌘K", "⌘N", "⌘\\", "⌘,", "⌘[", "⌘]", "?", "G I", "G T", "G B", "Esc"].every((key) => keysOf("app").includes(key)));
 });
 
 test("⌥↩, ?, ⇧. and the arrows need exactly their modifiers", () => {
@@ -164,11 +165,11 @@ test("the typing guard: fields, selects, editable text and the terminal take let
 // The native menu (src-tauri/src/menu.rs) shows the same keys and uses the palette's command ids.
 const menuSource = readFileSync(new URL("../../src-tauri/src/menu.rs", import.meta.url), "utf8");
 const table = menuSource.slice(menuSource.indexOf("pub const COMMANDS"), menuSource.indexOf("];", menuSource.indexOf("pub const COMMANDS")));
-const menu = [...table.matchAll(/(?:item|check)\(\s*"([a-z-]+)",\s*"[^"]+",\s*(None|Some\("([^"]+)"\))/g)]
+const menu = [...table.matchAll(/item\(\s*"([a-z-]+)",\s*"[^"]+",\s*(None|Some\("([^"]+)"\))/g)]
   .map((match) => ({ id: match[1]!, accelerator: match[3] ?? null }));
 const SHORTCUT_OF_COMMAND: Record<string, ShortcutId> = {
-  palette: "palette", "new-request": "newRequest", settings: "settings", "toggle-grid": "grid", "toggle-sidebar": "toggleSidebar",
-  "raw-view": "rawView", terminal: "terminal", "new-terminal": "newTerminal",
+  palette: "palette", "new-request": "newRequest", settings: "settings", "toggle-sidebar": "toggleSidebar",
+  "raw-view": "rawView", terminal: "terminal", "new-terminal": "newTerminal", "new-browser-tab": "newBrowserTab",
   "zoom-in": "zoomIn", "zoom-out": "zoomOut", "zoom-reset": "zoomReset", "open-window": "openWindow",
 };
 

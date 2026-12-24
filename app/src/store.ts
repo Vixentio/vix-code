@@ -52,8 +52,8 @@ import {
 } from "./model/onboarding.ts";
 import { emptyAccounts } from "./model/connectedAccounts.ts";
 import { recentAfter, type RecentEntry } from "./model/recent.ts";
-import { afterClosing, besideView, type TerminalPage } from "./model/terminalTabs.ts";
-import { EMPTY_HISTORY, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
+import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/terminalTabs.ts";
+import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
@@ -139,7 +139,6 @@ import type { ModeID } from "./model/words.ts";
 import type { ProjectGroup } from "./model/projectGroups.ts";
 import { contextLine, passLine } from "./model/teamContext.ts";
 import { newRequestMode, OFF as RUN_WITHOUT_ASKING_OFF, parseRunWithoutAsking, type OverrideChoice, type RunWithoutAsking } from "./model/runWithoutAsking.ts";
-import { canUseGrid, effectiveView, type WorkbenchView } from "./ui/grid/switchLogic.ts";
 import { engineFailure } from "./model/engineHealth.ts";
 import { followUpsHere, publishBaseHere, reviewsHere, updatesBranchHere, withheldHere } from "./model/engineFeatures.ts";
 import { baseToSend, keptBase } from "./model/publishBase.ts";
@@ -175,6 +174,8 @@ export type View = { kind: "settings"; section: SettingsSection } | { kind: "hos
   | { kind: "memory"; share: string; project: string }
   /** A project's terminal, a tab of the strip (TerminalPage.tsx); an empty id has no project to open in yet. */
   | { kind: "terminal"; id: string }
+  /** A browser tab of the strip (BrowserPage.tsx), by the lane id its page has in Rust. */
+  | { kind: "browser"; id: string }
   /** Another Mac agents run on over ssh, and a request there by its machine and thread together (RemotePages.tsx). */
   | { kind: "machine"; id: string } | { kind: "remote"; machine: string; thread: string };
 /** A local bot's home: its panel's tab. */
@@ -310,8 +311,6 @@ export interface State {
   view: View;
   /** Where the work area has been this session, for Back and Forward (model/history.ts). Never saved. */
   history: ViewHistory<View>;
-  /** Per-request workbench layout (Split or Grid), clamped to Split when fewer than two lanes exist. */
-  layouts: Record<string, WorkbenchView>;
   work: { loading: boolean; items: WorkItem[]; failure: Failure | null; loadedAt: number | null };
   /** A sentence for a failure that has no better place (a project that couldn't be added). */
   banner: string | null;
@@ -362,7 +361,7 @@ export interface State {
   /** A published cloud lane's pull request while it's looked for: asked, not there yet, refused by GitHub, or several of
    *  them (a stack published on the web). */
   cloudDeliveries: Record<string, "checking" | "pending" | "failed" | "stack">;
-  /** Unsent words in a lane's composer, by request id then thread id. Kept here so a remount (Split to Grid) loses
+  /** Unsent words in a lane's composer, by request id then thread id. Kept here so a remount loses
    * nothing; never saved to disk, and gone with the request. */
   drafts: Record<string, Record<string, string>>;
   /** Lanes changing the same file (model/overlaps.ts): the team's overlaps of each working shared request, as last read,
@@ -398,13 +397,6 @@ export interface ForkSheet {
   message: string;
   busy: boolean;
   error: string | null;
-}
-
-/** Effective workbench layout for a request; always Split until the request has two or more lanes. */
-export function requestLayout(state: Pick<State, "requests" | "layouts">, id: string): WorkbenchView {
-  const request = state.requests[id];
-  if (!request) return "split";
-  return effectiveView(state.layouts[id] ?? "split", canUseGrid(request.lanes.length));
 }
 
 /** Publishing calls an older set of ports may lack. */
@@ -626,7 +618,6 @@ export function createStore(ports: Ports) {
     order: [],
     view: { kind: "new" },
     history: EMPTY_HISTORY,
-    layouts: {},
     work: { loading: false, items: [], failure: null, loadedAt: null },
     banner: null,
     notifications: { on: ports.preferences?.getItem("notifications") !== "off", available: false },
@@ -854,10 +845,9 @@ export function createStore(ports: Ports) {
     const share = shared?.share ?? request?.cloud?.share ?? local?.localTeam?.share;
     const user = account?.signedIn && !state.localOnly ? account.userId : null;
     const lane = request?.lanes.find(item => item.threadId === request.followed);
-    const grid = request && requestLayout(state, request.id) === "grid";
-    if (!lane || target?.lane !== laneID(lane) || grid) output = "terminal";
+    if (!lane || target?.lane !== laneID(lane)) output = "terminal";
     const focus: Focus | null = user && work && share ? { user, share, work, lane: laneID(lane),
-      tab: grid ? "grid" : lane?.thread ? output : "thread" } : null;
+      tab: lane?.thread ? output : "thread" } : null;
     if (watchingPage === !!shared && target?.work === work && target?.share === share && target?.user === user && focus) {
       target = focus;
       team?.move(focus);
@@ -897,17 +887,17 @@ export function createStore(ports: Ports) {
   // Requests go to Rust's store a moment after they change (Rust writes the file after its own quiet period), and only
   // once the saved ones were read back: an empty window must never overwrite them.
   let restored = false;
-  let persisted: Pick<State, "ships" | "requests" | "order" | "layouts" | "view"> | null = null;
+  let persisted: Pick<State, "ships" | "requests" | "order" | "view"> | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   /** Scheduled resumes at a usage limit's reset, by thread (`resumeAtReset`). */
   const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
   function persist() {
     if (!restored || !ports.saveRequests || persistTimer) return;
-    const { requests, order, layouts, view } = state;
-    if (persisted && persisted.ships === state.ships && persisted.requests === requests && persisted.order === order && persisted.layouts === layouts && persisted.view === view) return;
+    const { requests, order, view } = state;
+    if (persisted && persisted.ships === state.ships && persisted.requests === requests && persisted.order === order && persisted.view === view) return;
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+      persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
       ports.saveRequests?.(withShips(snapshotOf(state), state.ships)).catch(() => {
         set({ banner: "Vix Code couldn’t save its requests. They’ll stay open until you quit." });
       });
@@ -920,7 +910,7 @@ export function createStore(ports: Ports) {
     if (!restored || !ports.saveRequests) return;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = null;
-    persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+    persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
     try {
       await ports.saveRequests(withShips(snapshotOf(state), state.ships));
     } catch {
@@ -1198,9 +1188,17 @@ export function createStore(ports: Ports) {
   const preview = createPreviewWindows(ports, () => state, change => {
     set({ previewWindows: { ...state.previewWindows, ...change } });
   }, failureOf);
+  // The strip's tabs changed (terminals, browser tabs). When the one on screen closed, the tab beside it takes its place.
+  const setTabs = (change: Partial<Pick<State, "terminalPages" | "browser">>) => {
+    const { view } = state;
+    const before: View[] = stripTabs(state);
+    const left: View[] = stripTabs({ ...state, ...change });
+    const has = (tabs: View[]) => tabs.some((tab) => placeKey(tab) === placeKey(view));
+    set({ ...change, ...(has(before) && !has(left) ? { view: afterClosing(view, before, left, store.besideTabs()) } : {}) });
+  };
   const browsers = createBrowsers(ports, () => state, change => {
-    set({ browser: { ...state.browser, ...change } });
-  }, failureOf, { adopt: preview.adopt, held: (thread) => state.previewWindows.picked[thread]?.length ?? 0 });
+    setTabs({ browser: { ...state.browser, ...change } });
+  }, failureOf, { adopt: preview.adopt, held: (thread) => state.previewWindows.picked[thread]?.length ?? 0 }, (id) => display({ kind: "browser", id }));
   const checkpointing = createCheckpoints(ports, () => state, checkpoints => set({ checkpoints }), failureOf, changeMoved);
   const aiReviews = createAiReviews(ports, () => state, change => set(change), failureOf, (thread) => walkthroughs.busy(thread));
   const walkthroughs = createWalkthroughs(ports, () => state, walkthroughs => set({ walkthroughs }), failureOf);
@@ -1778,7 +1776,7 @@ export function createStore(ports: Ports) {
     };
   })();
 
-  /** Puts a place in the work area (Review opens in Split, whichever way it's reached), with Back's and Forward's own
+  /** Puts a place in the work area with Back's and Forward's own
    * record when they moved it. */
   /** The person has seen a request's news: on opening it and on leaving it. Only written when something was unread. */
   function markSeen(id: string) {
@@ -1790,8 +1788,7 @@ export function createStore(ports: Ports) {
     const before = state.view;
     if (before.kind === "thread" && (view.kind !== "thread" || view.id !== before.id)) markSeen(before.id);
     if (view.kind === "thread") markSeen(view.id);
-    const split = view.kind === "thread" && view.review && state.layouts[view.id] === "grid" ? { layouts: { ...state.layouts, [view.id]: "split" as const } } : {};
-    set({ view, banner: null, ...split, ...(history ? { history } : {}) });
+    set({ view, banner: null, ...(history ? { history } : {}) });
   }
 
   const ships = createShips(ports, () => state, (next) => set({ ships: next }), {
@@ -2030,18 +2027,12 @@ export function createStore(ports: Ports) {
       if (!state.projects.some((project) => project.id === id)) return;
       set({ composerProject: { id, seq: (state.composerProject?.seq ?? 0) + 1 } });
     },
-    /** The project terminals changed (one opened, was named or closed). When the one on screen closed, the tab beside it
-     *  takes its place. */
+    /** The project terminals changed: one opened, was named or closed. */
     setTerminalPages(pages: readonly TerminalPage[]) {
-      if (pages === state.terminalPages) return;
-      const { view, terminalPages: before } = state;
-      const closed = view.kind === "terminal" && view.id && !pages.some((page) => page.id === view.id) ? view.id : null;
-      const next = closed && before.some((page) => page.id === closed)
-        ? { view: afterClosing<View>(closed, before, pages, store.besideTerminal(), (id) => ({ kind: "terminal", id })) } : {};
-      set({ terminalPages: pages, ...next });
+      if (pages !== state.terminalPages) setTabs({ terminalPages: pages });
     },
-    /** The page the terminal tabs stand beside (model/terminalTabs.ts). */
-    besideTerminal: (): View => besideView<View>(state.view, state.history, state, { kind: "new" }),
+    /** The page the strip's other tabs stand beside (model/terminalTabs.ts). */
+    besideTabs: (): View => besideView<View>(state.view, state.history, state, { kind: "new" }),
     /** New request shows this project; its words are kept when a terminal tab takes its place. */
     composing(project: string | null) {
       if (project !== state.composing) set({ composing: project });
@@ -2145,21 +2136,16 @@ export function createStore(ports: Ports) {
       });
       const restoredRequests = [...orphans, ...requests];
       for (const request of restoredRequests) save(request);
-      const layouts = { ...state.layouts };
-      for (const [id, layout] of Object.entries(saved.layouts && typeof saved.layouts === "object" ? saved.layouts : {})) {
-        if (restoredRequests.some((r) => r.id === id) && (layout === "split" || layout === "grid")) layouts[id] = layout;
-      }
       const selected = typeof saved.selected === "string" && restoredRequests.some((r) => r.id === saved.selected) ? saved.selected : null;
       set({
         ships: { ...pausedShips(restoredRequests), ...state.ships },
         order: [...state.order, ...restoredRequests.map((r) => r.id)],
-        layouts,
         // Opening where the window was is not a step the person took: nothing to go back to.
         ...(selected && state.view.kind === "new" ? { view: { kind: "thread" as const, id: selected }, history: state.history } : {}),
         ...(answer.setAside === true ? { banner: "Vix Code couldn’t read its saved requests, so it set that file aside and started fresh." } : {}),
       });
       restored = true;
-      persisted = { ships: state.ships, requests: state.requests, order: state.order, layouts: state.layouts, view: state.view };
+      persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
       void restoreEnvironments(statuses);
       // Cloud lanes go back to being watched; local lanes' checkpoints are read again.
       const call = state.account?.signedIn && !state.localOnly ? ports.sharing : undefined;
@@ -2307,10 +2293,8 @@ export function createStore(ports: Ports) {
       const checkpoints = { ...state.checkpoints };
       const laneControlsLeft = { ...state.laneControls };
       const aiReviewsLeft = { ...state.aiReviews };
-      const layouts = { ...state.layouts };
       const drafts = { ...state.drafts };
       delete requests[request.id];
-      delete layouts[request.id];
       delete drafts[request.id];
       for (const { threadId } of request.lanes) {
         watches.get(threadId)?.dispose();
@@ -2322,7 +2306,7 @@ export function createStore(ports: Ports) {
         delete aiReviewsLeft[threadId];
       }
       const showing = state.view.kind === "thread" && state.view.id === request.id;
-      set({ requests, threads, checkpoints, laneControls: laneControlsLeft, aiReviews: aiReviewsLeft, walkthroughs: walkthroughs.without(request.lanes.map((lane) => lane.threadId)), layouts, drafts, order: state.order.filter((id) => id !== request.id), removing: null,
+      set({ requests, threads, checkpoints, laneControls: laneControlsLeft, aiReviews: aiReviewsLeft, walkthroughs: walkthroughs.without(request.lanes.map((lane) => lane.threadId)), drafts, order: state.order.filter((id) => id !== request.id), removing: null,
         ...(showing ? { view: { kind: "new" as const } } : {}) });
     },
 
@@ -2390,7 +2374,7 @@ export function createStore(ports: Ports) {
       if (state.assigned.some((note) => note.work === item.id)) void teamLive.seen(item.id);
       const local = state.requests[idOf(item.id)];
       if (local?.localTeam?.status === "shared" && local.localTeam.share === idOf(item.share)) {
-        set({ view: { kind: "thread", id: local.id }, layouts: { ...state.layouts, [local.id]: "split" }, banner: null });
+        set({ view: { kind: "thread", id: local.id }, banner: null });
         return;
       }
       const request = Object.values(state.requests).find(r => r.cloud?.work === item.id && r.cloud.share === item.share);
@@ -2676,17 +2660,6 @@ export function createStore(ports: Ports) {
       if (!request?.publication?.files?.some((file) => file.path === path) || !ports.publishing)
         throw new Error("This file isn’t in the request.");
       return ports.publishing.fileDiff(writers(request).map((lane) => lane.threadId), path);
-    },
-
-    setLayout(id: string, layout: WorkbenchView) {
-      const request = state.requests[id];
-      if (!request) return;
-      const next = effectiveView(layout, canUseGrid(request.lanes.length));
-      const clearingReview = next === "grid" && state.view.kind === "thread" && state.view.id === id && Boolean(state.view.review);
-      if ((state.layouts[id] ?? "split") === next && !clearingReview) return;
-      const layouts = { ...state.layouts, [id]: next };
-      if (clearingReview) set({ layouts, view: { kind: "thread", id } });
-      else set({ layouts });
     },
 
     /** A long lane's next page of earlier items, read back from disk when the person scrolls up to them. */
@@ -3886,7 +3859,7 @@ export function createStore(ports: Ports) {
       display({ kind: "new" });
     },
 
-    /** Opens a search result's lane in Split and, for one still on disk, reads its earlier pages until the item is in
+    /** Opens a search result's lane and, for one still on disk, reads its earlier pages until the item is in
      *  the window (bounded). True when the item is there to be found. */
     async openChatResult(result: ChatResult): Promise<boolean> {
       if (!state.requests[result.requestId]) return false;
@@ -3901,7 +3874,7 @@ export function createStore(ports: Ports) {
       return holds();
     },
 
-    /** Follow a lane and return this request to Split (used when opening a pane from Grid). */
+    /** Shows one of a request's agents, by lane or thread. */
     openLane(id: string, laneOrThreadId: string) {
       const request = state.requests[id];
       if (!request) return;
@@ -3909,8 +3882,7 @@ export function createStore(ports: Ports) {
       const lane = request.lanes.find((candidate) => candidate.id === laneOrThreadId || candidate.threadId === key);
       if (!lane) return;
       const requests = { ...state.requests, [id]: { ...request, followed: lane.threadId } };
-      const layouts = { ...state.layouts, [id]: "split" as const };
-      set({ requests, layouts, view: { kind: "thread", id }, banner: null });
+      set({ requests, view: { kind: "thread", id }, banner: null });
     },
 
     async resolveBaseConflict(id: string, threadId: string, action: "committed" | "cancel") {

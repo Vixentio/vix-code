@@ -1,5 +1,7 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, Segmented, Select } from "@vixentio/ui";
-import { Bot, ChevronDown, ChevronLeft, ChevronUp, FileCode, CheckSquare, PenLine, Pilcrow, Square } from "lucide-react";
+import { Bot, Check, ChevronDown, ChevronLeft, ChevronUp, FileCode, PenLine, Pilcrow } from "lucide-react";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { checkpoints as engineCheckpoints, threads as engineThreads, type Failure } from "../ipc.ts";
@@ -9,7 +11,7 @@ import { laneFeature } from "../model/engineFeatures.ts";
 import { AiReviewBar, AiReviewPreferences, useAiReviewStart, type AiReviewTarget } from "./AiReview.tsx";
 import { ReviewTools, type Reading, type ToolbarRoom } from "./ReviewTools.tsx";
 import { useWalkthrough, Walkthrough } from "./Walkthrough.tsx";
-import { changedFiles, changeLetter, changeTotals, diffScopes, liveChanges, nextFile, noFilesWords, parseUnifiedDiff, splitPath, type ChangedFile, remainingHunks, keptMarks, viewedFile, type LaneScope, type ViewedMarks } from "../model/diff.ts";
+import { changedFiles, changeLetter, changeTotals, diffScopes, liveChanges, nextFile, noFilesWords, parseUnifiedDiff, REASON_WORD, splitPath, type ChangedFile, remainingHunks, keptMarks, viewedFile, type LaneScope, type ViewedMarks } from "../model/diff.ts";
 import type { DraftComment } from "../model/diffComment.ts";
 import { stepsByLine, type ChangeReader, type WalkthroughTarget } from "../model/walkthrough.ts";
 import { remarksFor, type DiffRemark, type ReviewThread } from "../model/pullPage.ts";
@@ -19,6 +21,7 @@ import { OMITTED_WORDS, type CloudChangeFile } from "../model/cloudReview.ts";
 import { isPage, isPicture } from "../model/pictures.ts";
 import { plural, shownTurn } from "../model/turns.ts";
 import { placeNotes } from "../model/diffNotes.ts";
+import { FilePath, LineCounts } from "./FilePath.tsx";
 import { useLineAuthors } from "./LineAuthors.tsx";
 import { OwnNote, type OwnNotes } from "./OwnNotes.tsx";
 import { PagePreview } from "./PagePreview.tsx";
@@ -34,11 +37,6 @@ function readSplit(key: string) {
 }
 
 const ICON_BUTTON = "flex size-7 shrink-0 items-center justify-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg disabled:pointer-events-none disabled:opacity-40";
-const REASON_WORD: Record<string, string> = {
-  binary: "A binary file: no text to show.",
-  tooLarge: "Too large to show here.",
-  unavailable: "Its contents weren't kept.",
-};
 
 type List = ReturnType<typeof changedFiles>;
 /** How long after an edit the working agent's copy is read again. */
@@ -539,7 +537,7 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
               onClick={() => choose(file.path)}
               className={`flex h-7 w-full min-w-0 items-center gap-2 rounded-row px-2 text-left text-[13px] outline-none focus-visible:shadow-[inset_0_0_0_2px_var(--vx-focus)] ${active ? "bg-selection text-fg" : "text-fg hover:bg-hover"}`}
             >
-              {viewed[fileKey(file.path)] ? <CheckSquare size={14} aria-label="Viewed" className="shrink-0 text-success" /> :
+              {viewed[fileKey(file.path)] ? <Check size={14} aria-label="Viewed" className="shrink-0 text-fg-secondary" /> :
                 <FileCode size={14} aria-hidden className="shrink-0 text-fg-tertiary" />}
               <span className="min-w-0 max-w-[60%] shrink-0 truncate">{name}</span>
               <code className="min-w-6 flex-1 truncate font-mono text-[11px] text-fg-tertiary">{folder.replace(/\/$/, "")}</code>
@@ -567,30 +565,28 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
           setSplit(value === "split");
           try { localStorage.setItem(preference, value); } catch { /* The choice still applies in this panel. */ }
         }} />
-        <button type="button" aria-pressed={ignoreSpace} title="Ignore whitespace"
+        <Tooltip><button type="button" aria-pressed={ignoreSpace}
           className={`${ICON_BUTTON} aria-pressed:bg-selection aria-pressed:text-accent`} aria-label="Ignore whitespace"
-          onClick={() => setIgnoreSpace(!ignoreSpace)}><Pilcrow size={15} /></button>
-        {authorship.offered && <button type="button" aria-pressed={authorship.on} title="Who wrote each line" aria-label="Who wrote each line"
-          className={`${ICON_BUTTON} aria-pressed:bg-selection aria-pressed:text-accent`} onClick={authorship.toggle}><PenLine size={15} /></button>}
-        <button type="button" aria-pressed={collapsed} className="flex items-center gap-1 rounded-control px-1 py-1 text-fg-secondary hover:bg-hover aria-pressed:text-success"
-          onClick={() => setViewed(all => {
+          onClick={() => setIgnoreSpace(!ignoreSpace)}><Pilcrow size={15} /></button></Tooltip>
+        {authorship.offered && <Tooltip><button type="button" aria-pressed={authorship.on} aria-label="Who wrote each line"
+          className={`${ICON_BUTTON} aria-pressed:bg-selection aria-pressed:text-accent`} onClick={authorship.toggle}><PenLine size={15} /></button></Tooltip>}
+        <Checkbox className="px-1 text-fg-secondary hover:text-fg" label="Viewed" checked={collapsed}
+          onChange={() => setViewed(all => {
             const next = { ...all };
             if (collapsed) delete next[key];
             else next[key] = shown.text!;
             return next;
-          })}>
-          {collapsed ? <CheckSquare size={14} /> : <Square size={14} />} Viewed
-        </button>
+          })} />
         {open && thread && !thread.cloud && selected && <button type="button" className="text-fg-secondary hover:text-fg" onClick={() => laneView.quickEdit(thread.id, selected)}>Quick edit</button>}
         {ask && !collapsed && <button type="button" className="text-fg-secondary hover:text-fg" onClick={() => ask(null)}>Revert file</button>}
         <div className="ml-auto flex">
           {([-1, 1] as const).map(step => {
             const label = step === 1 ? "Next change" : "Previous change";
-            return <button key={step} className={ICON_BUTTON} aria-label={label}
-              title={`${label} (${shortcutText(step === 1 ? "changeNext" : "changePrevious")})`}
+            return <Tooltip key={step} shortcut={shortcutText(step === 1 ? "changeNext" : "changePrevious")}><button className={ICON_BUTTON} aria-label={label}
+             
               onMouseDown={event => event.preventDefault()} onClick={() => jump(step)}>
               {step === 1 ? <ChevronDown size={15} /> : <ChevronUp size={15} />}
-            </button>;
+            </button></Tooltip>;
           })}
         </div>
       </div>
@@ -649,31 +645,28 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
     const file = files.find((candidate) => candidate.path === selected);
     const previous = nextFile(files, selected, -1);
     const following = nextFile(files, selected, 1);
-    const [folder, name] = splitPath(selected);
     return (
       <aside onKeyDown={changeKey} aria-label="Diff" className="flex min-h-0 min-w-0 flex-1 flex-col">
-        {/* The open file's head: Back to the list, the path (folder muted, name in ink), its
+        {/* The open file's head: Back to the list, the path (name in ink, folder muted), its
             counts and letter, then the previous and next file. */}
         <div className="flex h-9 shrink-0 items-center gap-1 border-b border-hairline bg-surface-chrome pr-1.5 pl-1 text-xs">
-          <button ref={back} type="button" className={ICON_BUTTON} aria-label="Back to the changed files" title="Back to the changed files"
+          <Tooltip><button ref={back} type="button" className={ICON_BUTTON} aria-label="Back to the changed files"
             onClick={() => { setReturnTo(selected); open.choose(null); }}>
             <ChevronLeft size={15} aria-hidden />
-          </button>
-          <code className="selectable min-w-0 flex-1 truncate font-mono text-[11px]" title={selected}>
-            <span className="text-fg-tertiary">{folder}</span><span className="text-fg">{name}</span>
-          </code>
+          </button></Tooltip>
+          <FilePath path={selected} className="selectable flex-1 text-[13px]" />
           {file && <span className="ml-1 flex shrink-0 items-center gap-2"><LineCounts added={file.added} removed={file.removed} /><Letter {...changeLetter(file.change)} change={file.change} /></span>}
           {files.length > 1 && <>
             <span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" />
             {/* aria-disabled, not disabled: a button that becomes the last one stays focused instead of dropping focus to the page. */}
-            <button type="button" className={`${ICON_BUTTON} aria-disabled:opacity-40`} aria-disabled={!previous} aria-label="Previous file" title={previous ? `Previous file: ${previous}` : "Previous file"}
+            <Tooltip content={previous ? `Previous file: ${previous}` : "Previous file"}><button type="button" className={`${ICON_BUTTON} aria-disabled:opacity-40`} aria-disabled={!previous} aria-label="Previous file"
               onClick={() => previous && open.choose(previous)}>
               <ChevronUp size={15} aria-hidden />
-            </button>
-            <button type="button" className={`${ICON_BUTTON} aria-disabled:opacity-40`} aria-disabled={!following} aria-label="Next file" title={following ? `Next file: ${following}` : "Next file"}
+            </button></Tooltip>
+            <Tooltip content={following ? `Next file: ${following}` : "Next file"}><button type="button" className={`${ICON_BUTTON} aria-disabled:opacity-40`} aria-disabled={!following} aria-label="Next file"
               onClick={() => following && open.choose(following)}>
               <ChevronDown size={15} aria-hidden />
-            </button>
+            </button></Tooltip>
           </>}
         </div>
         {scopeRow}
@@ -705,13 +698,10 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
       {/* The chosen file's head: one flat chrome row over its hunks, its path (folder muted, name in ink) and counts. */}
       {selected && (() => {
         const file = files.find((candidate) => candidate.path === selected);
-        const [folder, name] = splitPath(selected);
-        return (
+            return (
           <div className="flex h-9 shrink-0 items-center gap-2 border-y border-hairline bg-surface-chrome px-4 text-xs">
             <FileCode size={14} aria-hidden className="shrink-0 text-fg-tertiary" />
-            <code className="selectable min-w-0 truncate font-mono" title={selected}>
-              <span className="text-fg-tertiary">{folder}</span><span className="text-fg">{name}</span>
-            </code>
+            <FilePath path={selected} className="selectable text-[13px]" />
             {file && <span className="ml-auto flex shrink-0 items-center gap-3">
               <LineCounts added={file.added} removed={file.removed} />
               <Letter {...changeLetter(file.change)} change={file.change} />
@@ -731,21 +721,6 @@ function Letter({ letter, word, change }: { letter: string; word: string; change
   return (
     <span title={word} className={`w-3 shrink-0 text-center font-mono text-[11px] font-medium ${tone}`}>
       <span aria-hidden="true">{letter}</span><span className="sr-only">{word}</span>
-    </span>
-  );
-}
-
-/** A file's added and removed lines, in mono: the added in the success colour, the removed in the danger colour. A
- * side with nothing in it is left out ("+24", not "+24 −0"), as source control lists write it. */
-function LineCounts({ added, removed }: { added: number | null; removed: number | null }) {
-  const plus = added !== null && added > 0;
-  const minus = removed !== null && removed > 0;
-  if (!plus && !minus) return null;
-  return (
-    <span className="shrink-0 font-mono text-[11px] tabular-nums">
-      {plus && <span className="text-success">+{added}</span>}
-      {plus && minus && " "}
-      {minus && <span className="text-danger">−{removed}</span>}
     </span>
   );
 }

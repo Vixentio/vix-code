@@ -7,8 +7,8 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { isCommandId, type CommandId } from "./items.ts";
 
 export const nativeMenu = {
-  setState: (enabled: readonly CommandId[], checked: readonly CommandId[]) =>
-    invoke<void>("menu_state", { enabled, checked }).catch(() => undefined),
+  setState: (enabled: readonly CommandId[]) =>
+    invoke<void>("menu_state", { enabled }).catch(() => undefined),
   setAccelerators: (bindings: Record<string, string | null>) =>
     invoke<void>("menu_accelerators", { bindings }).catch(() => undefined),
   onCommand: (handler: (id: CommandId) => void): Promise<UnlistenFn> =>

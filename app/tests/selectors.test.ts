@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { laneStateWord, summariseRequest, approvePlan, newRequest, startLane, updateLaneThread, withPlanProposal, type Request } from "../src/model/request.ts";
 import { apply, newThread, taskInfo, type Thread } from "../src/model/thread.ts";
-import { activeAgents, clockTime, toolDuration, elapsed, eventRows, laneClock, laneFacts, laneHost, laneBranch, laneRow, laneSpend, planColumns, requestRowFacts, requestSpend, requestTitle, requestTree, selfFaceName, toolOutcome, treeBranch, type Tool } from "../src/ui/selectors.ts";
+import { activeAgents, clockTime, toolDuration, elapsed, eventRows, laneClock, laneFacts, laneHost, laneBranch, laneRow, requestAgent, requestSpend, requestTitle, requestTree, selfFaceName, toolOutcome, treeBranch, type Tool } from "../src/ui/selectors.ts";
 
 const a = newThread("a", "web", "site", "Fix the header", 1000);
 const b = newThread("b", "docs", "site", "Update help", 2000);
@@ -163,19 +163,20 @@ test("a working lane's clock counts from when its turn began; a lane that isn't 
   assert.deepEqual([laneFacts(reviewed).started, laneFacts(reviewed).ended], [1000, later + 60_000]);
 });
 
-test("the tree clock disappears between turns and counts only the new turn when work resumes", () => {
+test("a lane's clock disappears between turns and counts only the new turn when work resumes", () => {
   const first = apply(a, "thread.task", { status: "applying" }, 2000);
   const waiting = apply(first, "thread.question", { question: "q" }, 3000);
-  assert.equal(requestRowFacts(single(waiting)), null);
+  assert.equal(laneClock(laneFacts(waiting)), null);
   const review = apply(first, "thread.task", { status: "needsReview", files: 1 }, 5000);
-  assert.equal(requestRowFacts(single(review)), null);
-  assert.deepEqual(requestRowFacts(single({ ...review, agent: "codex" })), { agent: "Codex", agentKind: "codex", clock: null });
+  assert.equal(laneClock(laneFacts(review)), null);
+  assert.equal(requestAgent(single(review)), null, "Claude Code is the default");
+  assert.equal(requestAgent(single({ ...review, agent: "codex" })), "Codex");
 
   const later = 35 * 60_000;
   const next = apply(review, "thread.task", { status: "applying" }, later);
-  assert.equal(elapsed(requestRowFacts(single(next))!.clock!, later + 3000), "3s");
+  assert.equal(elapsed(laneClock(laneFacts(next))!, later + 3000), "3s");
   const ended = apply(next, "thread.task", { status: "needsReview", files: 2 }, later + 4000);
-  assert.equal(requestRowFacts(single(ended)), null);
+  assert.equal(laneClock(laneFacts(ended)), null);
   assert.equal(elapsed(laneFacts(ended), later + 5000), "35m 3s");
 });
 
@@ -191,10 +192,9 @@ test("a lane's clock shows only while it works, in the tree and in the lane's ow
   assert.equal(laneClock(laneFacts(working), true), null, "a lane no longer on this Mac shows no clock");
 });
 
-test("plan rows name the host and the spend from state: Local on this computer, reported Vix in the cloud", () => {
+test("an agent names its host, and a cloud request what its runs reported of their caps", () => {
   const local = single(a);
   assert.equal(laneHost(local, local.lanes[0]!), "This Mac");
-  assert.equal(laneSpend(local, local.lanes[0]!), "Local");
   assert.equal(requestSpend(local), null);
 
   const meta = { share: "s", teamTitle: "Team", plan: true };
@@ -205,8 +205,6 @@ test("plan rows name the host and the spend from state: Local on this computer, 
   ];
   const cloud = { ...local, cloud: meta, lanes } as unknown as typeof local;
   assert.equal(laneHost(cloud, cloud.lanes[0]!), "Cloud");
-  assert.equal(laneSpend(cloud, cloud.lanes[0]!), "31 Vix");
-  assert.equal(laneSpend(cloud, cloud.lanes[1]!), null, "a run that hasn't reported shows no number");
   assert.equal(requestSpend(cloud), "31 of 180 Vix");
 });
 
@@ -215,15 +213,6 @@ test("a host's active count is the agents working now", () => {
   const done = apply(b, "thread.task", { status: "needsReview", files: 0 }, 2500);
   assert.equal(activeAgents([single(working), single(done)]), 1);
   assert.equal(activeAgents([]), 0);
-});
-
-test("the plan keeps a column only when a row fills it, the same for every row", () => {
-  const finished = single(apply(a, "thread.task", { status: "needsReview", files: 1 }, 5000));
-  assert.deepEqual(planColumns(finished), { clock: false, spend: true }, "local lanes say Local; nothing runs, so no clock");
-  const working = single(apply(a, "thread.task", { status: "applying" }, 2000));
-  assert.deepEqual(planColumns(working), { clock: true, spend: true });
-  const cloud = { ...working, cloud: { projectId: "p", teamId: "t", name: "web", teamTitle: "Acme" } } as never;
-  assert.equal(planColumns(cloud).spend, false, "a cloud lane that reported no cost yet leaves the spend out");
 });
 
 test("a lane names its copy branch until Publish pushes its change", () => {
@@ -275,35 +264,6 @@ test("tool times show milliseconds below a second and tenths after that", () => 
 
 test("approving a plan preserves when the planner answered", () => {
   assert.equal(single(a).proposalAt, 1);
-});
-
-test("Split shows the followed worker and the next one that needs you, else the next one that works", async () => {
-  const { splitPanes } = await import("../src/ui/selectors.ts");
-  const working = (thread: Thread) => apply(thread, "thread.task", { status: "running" }, 1500);
-  const done = (thread: Thread) => ({ ...thread, task: taskInfo({ status: "needsReview", files: 1 }) });
-  const asking = (thread: Thread) => ({ ...working(thread), items: [...thread.items, { kind: "question" as const, id: "q", summary: "pnpm i", reason: "", offersAlwaysAllow: false, at: 1600, resolved: false }] }) as Thread;
-  const d = newThread("d", "web", "site", "Write tests", 4000);
-  const lanes = (...threads: Thread[]) => threads.map((thread, index) => ({ id: `l${index}`, threadId: thread.id, thread }));
-
-  // Needs you comes before working, whatever the plan's order.
-  assert.deepEqual(splitPanes(lanes(working(a), working(b), asking(c)), "a"), ["a", "c"]);
-  // Among working lanes, the plan's order.
-  assert.deepEqual(splitPanes(lanes(done(a), working(b), working(c)), "a"), ["a", "b"]);
-  // Nothing else works or asks: one pane.
-  assert.deepEqual(splitPanes(lanes(working(a), done(b), done(d)), "a"), ["a"]);
-  // A closed second pane stays closed; the next candidate takes its place.
-  assert.deepEqual(splitPanes(lanes(working(a), working(b), working(c)), "a", ["b"]), ["a", "c"]);
-  // Gone, cancelled or not started lanes are never the second pane.
-  const gone = [
-    { id: "x", threadId: "a", thread: working(a) },
-    { id: "y", threadId: "b", thread: working(b), gone: "copy" as const },
-    { id: "z", threadId: "c", thread: working(c), cancelled: true },
-    { id: "w", threadId: "d", thread: null },
-  ];
-  assert.deepEqual(splitPanes(gone, "a"), ["a"]);
-  // No followed lane: no panes.
-  assert.deepEqual(splitPanes(lanes(working(a)), "missing"), []);
-  assert.deepEqual(splitPanes(lanes(working(a)), undefined), []);
 });
 
 test("a tab's ring turns while the agent works, not while it waits for you or a pause holds it", async () => {

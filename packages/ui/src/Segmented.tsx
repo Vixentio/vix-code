@@ -2,7 +2,7 @@ import type { KeyboardEvent, ReactNode } from "react";
 import { segmentStep } from "./segmentedKeys.ts";
 
 // A choice between two or three views or places (This turn | This agent, This Mac | Cloud): a 28 px track with the
-// chosen segment raised, the same look as the Split | Grid switch. It is a radio group: one Tab stop (the chosen
+// chosen segment raised. It is a radio group: one Tab stop (the chosen
 // segment), the arrows move and choose (segmentedKeys.ts), and a disabled segment can still say why in its title.
 
 export interface Segment<T extends string> {

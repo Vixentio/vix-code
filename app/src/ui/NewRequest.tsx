@@ -164,11 +164,11 @@ export function NewRequest() {
   const [nameDraft, setNameDraft] = useState("");
   const name = cleanName(nameDraft);
   const [naming, setNaming] = useState(false);
-  // A terminal tab beside this page: the words wait here, and a terminal's output can be added to them meanwhile. Left
-  // any other way, the page starts empty again as before.
+  // Another tab of the strip beside this page: the words wait here, and a terminal's output can be added to them meanwhile.
+  // Left any other way, the page starts empty again as before.
   const words = useRef(draft);
   words.current = draft;
-  useEffect(() => () => store.keepNewRequest(store.links.keeps() || store.get().view.kind === "terminal" ? words.current : ""), [store]);
+  useEffect(() => () => store.keepNewRequest(store.links.keeps() || ["terminal", "browser"].includes(store.get().view.kind) ? words.current : ""), [store]);
   const [refusal, setRefusal] = useState<string | null>(null);
   const [showHints, setShowHints] = useState(() => pickerHints(preferences()));
   const [accessState, setAccessState] = useState<{ key: string; loading: boolean; access: CloudAccess | null }>({

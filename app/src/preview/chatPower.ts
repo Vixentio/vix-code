@@ -207,9 +207,10 @@ export async function seedChatPower(store: Store) {
   if (wanted.has("work")) {
     store.notification("thread.activity", { thread, kind: "tool", id: "sub-1", text: "Use Task", at: at - 74_000 });
     store.notification("thread.activity", { thread, kind: "detail", id: "sub-1", at: at - 74_000, subagent: { name: "Explore", description: "Find every place that formats a refund amount" } });
-    for (const [id, text, done] of [["sub-1-a", "Search “formatRefund” in src", true], ["sub-1-b", "Read src/orders/RefundDialog.tsx", true], ["sub-1-c", "Read src/server/refunds/partial.ts", false]] as const) {
+    for (const [id, text, done] of [["sub-1-a", "Search src", true], ["sub-1-b", "Read src/orders/RefundDialog.tsx", true], ["sub-1-c", "Read src/server/refunds/partial.ts", false]] as const) {
       store.notification("thread.activity", { thread, kind: "tool", id, text, at: at - 60_000 });
       store.notification("thread.activity", { thread, kind: "subagentStep", id, subagentCall: "sub-1" });
+      if (id === "sub-1-a") store.notification("thread.activity", { thread, kind: "detail", id, search: { pattern: "formatRefund" } });
       if (done) store.notification("thread.activity", { thread, kind: "toolFinished", id, succeeded: true, durationMs: 320 });
     }
     store.notification("thread.activity", { thread, kind: "tool", id: "sub-0", text: "Use Task", at: at - 200_000 });

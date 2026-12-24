@@ -1,8 +1,10 @@
-// Settings (⌘,): a full page beside the rail. Its own column: Back to app (Esc too), a search over every
+// Settings (⌘,): a full page of its own. Its own column: Back to app (Esc too), a search over every
 // setting's words, then its places in their groups (settingsNav.ts). The page: "Settings › page" with a close
 // button at the top, then the page's title and its groups of rows (SettingsRows.tsx). Only what exists: appearance
 // follows the system, the shortcuts are the registry's, projects are the core's list, hosting is HostingSettings.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, ICON_TRIGGER, Menu, MenuItem, OBJECT, Select, StatusDot } from "@vixentio/ui";
 import {
   ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, CircleUserRound, ChevronRight, Copy, Download, Ellipsis, FileText, Folder, FolderOutput, FolderPlus, Folders, GitFork, GripVertical,
@@ -81,7 +83,7 @@ const ICONS: Record<SettingsPlace, ReactNode> = {
   about: <Info size={14} />,
 };
 
-/** Settings' nav rows: the tree's row look (hover, the chosen one on the selection's wash), 30 px. */
+/** Settings' nav rows: the sidebar's row look (hover, the chosen one on the selection's wash), 30 px. */
 const PLACE = "tree-row min-h-[30px]! gap-2.5! text-fg-secondary [&[aria-current=page]]:text-fg [&>svg]:shrink-0 [&>svg]:text-fg-tertiary";
 
 export function Settings({ section, onClose }: { section: SettingsSection; onClose: () => void }) {
@@ -191,7 +193,7 @@ export function Settings({ section, onClose }: { section: SettingsSection; onClo
             <div key={each.title ?? "first"} role="group" aria-label={each.title ?? undefined} className="mt-4 flex flex-col gap-px first:mt-0">
               {each.title && <h2 aria-hidden className="px-2 pb-1 text-xs font-medium text-fg-tertiary">{each.title}</h2>}
               {each.items.map((item) => item.id === "usage" ? (
-                // Usage is its own page beside the rail: the row goes there, and says so.
+                // Usage is its own page in the app: the row goes there, and says so.
                 <button key={item.id} type="button" className={PLACE} title="Open the Usage page" onClick={() => store.show({ kind: "usage" })}>
                   {ICONS.usage}{item.label}<ArrowUpRight aria-hidden size={13} className="ml-auto" />
                 </button>
@@ -210,9 +212,9 @@ export function Settings({ section, onClose }: { section: SettingsSection; onClo
           <span className="pointer-events-none text-fg-secondary">Settings</span>
           <ChevronRight aria-hidden size={13} className="pointer-events-none text-fg-tertiary" />
           <span className="pointer-events-none truncate text-fg">{label}</span>
-          <button type="button" className={`${ICON_TRIGGER} ml-auto`} aria-label="Close settings" title="Close settings Esc" onClick={onClose}>
+          <Tooltip shortcut="Esc"><button type="button" className={`${ICON_TRIGGER} ml-auto`} aria-label="Close settings" onClick={onClose}>
             <X size={15} />
-          </button>
+          </button></Tooltip>
         </div>
         <SettingsQuery.Provider value={whole ? "" : query}>
           <SettingsTarget.Provider value={target?.name ?? null}>
@@ -631,25 +633,25 @@ function General({ openShortcuts }: { openShortcuts: () => void }) {
           detail={<span aria-hidden className="flex gap-1">{(["zoomOut", "zoomIn", "zoomReset"] as const).map((id) => <kbd key={id}>{shortcutText(id)}</kbd>)}</span>}
         >
           <div className="flex shrink-0 items-center gap-1.5">
-            <Button
+            <Tooltip shortcut={shortcutText("zoomOut")}><Button
               size="sm"
               aria-label="Zoom out"
-              title={`Zoom out (${shortcutText("zoomOut")})`}
+             
               disabled={settings.zoom <= ZOOM_LEVELS[0]}
               onClick={() => comfortStore.zoomOut()}
             >
               <Minus size={13} aria-hidden />
-            </Button>
+            </Button></Tooltip>
             <span className="min-w-11 text-center font-mono text-xs text-fg tabular-nums">{settings.zoom}%</span>
-            <Button
+            <Tooltip shortcut={shortcutText("zoomIn")}><Button
               size="sm"
               aria-label="Zoom in"
-              title={`Zoom in (${shortcutText("zoomIn")})`}
+             
               disabled={settings.zoom >= ZOOM_LEVELS[ZOOM_LEVELS.length - 1]!}
               onClick={() => comfortStore.zoomIn()}
             >
               <Plus size={13} aria-hidden />
-            </Button>
+            </Button></Tooltip>
             {settings.zoom !== 100 && (
               <Button size="sm" variant="plain" title={`Actual size (${shortcutText("zoomReset")})`} onClick={() => comfortStore.zoomReset()}>
                 Reset
@@ -971,12 +973,13 @@ function NewGroup({ projects, groups, chosen, onDone }: { projects: readonly Pro
               const now = groupOf(groups, project.id);
               return (
                 <li key={project.id}>
-                  <label className="flex min-h-8 cursor-default items-center gap-2.5 rounded-row px-1.5 hover:bg-hover">
-                    <input type="checkbox" className="size-3.5 shrink-0 accent-fg" checked={members.includes(project.id)} onChange={() => toggle(project.id)} />
-                    <span className="min-w-0 truncate text-fg">{project.name}</span>
-                    {now && <span className="shrink-0 text-xs text-fg-tertiary">in {now.name}</span>}
-                    <span className={`ml-auto min-w-0 truncate ${META}`}>{shownFolder(project.root)}</span>
-                  </label>
+                  <Checkbox className="rounded-row px-1.5 py-1.5 hover:bg-hover" checked={members.includes(project.id)} onChange={() => toggle(project.id)} label={
+                    <span className="flex min-w-0 items-center gap-2.5">
+                      <span className="min-w-0 truncate text-fg">{project.name}</span>
+                      {now && <span className="shrink-0 text-xs text-fg-tertiary">in {now.name}</span>}
+                      <span className={`ml-auto min-w-0 truncate ${META}`}>{shownFolder(project.root)}</span>
+                    </span>
+                  } />
                 </li>
               );
             })}

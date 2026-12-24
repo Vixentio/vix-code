@@ -1,7 +1,7 @@
 // When something animates in (design § 9): only what arrives while a view is open, never what was there when it
 // opened, so opening a request is still, and a new row, question or plan moves in once. The classes are packages/ui's
-// `animate-vx-enter` and `animate-vx-fade`, both off under Reduce Motion. Moving between lanes, or between Split and
-// Grid, never animates: those are navigation, usually from the keyboard (J, K, ⌘G), and § 9 keeps navigation still.
+// `animate-vx-enter` and `animate-vx-fade`, both off under Reduce Motion. Moving between agents
+// never animates: that's navigation, usually from the keyboard (J, K), and § 9 keeps navigation still.
 
 import { useWindow, type AppWindow } from "@vixentio/ui/window";
 import { useEffect, useRef } from "react";

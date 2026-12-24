@@ -24,9 +24,11 @@ import { useDialogFocus } from "./dialogFocus.ts";
 import { ArchiveOffer } from "./GitPanel.tsx";
 import { IssueReply } from "./IssueReply.tsx";
 import { Markdown, useCopy } from "./Markdown.tsx";
+import { PullLoading } from "./PageLoading.tsx";
 import { PullOrder, startedFrom, StartNext } from "./PullOrder.tsx";
 import { ByLine, ChecksRow, Description, Faces, Failed, Lines, PullFace, PullShell, SizeBar, StatusRow, useSend } from "./PullParts.tsx";
 import { Conversation, PeopleSection, TalkBox } from "./PullTalk.tsx";
+import { rightPanel } from "./rightPanel.ts";
 import { Setting, SettingFold, SettingsGroup, SettingSwitch } from "./SettingsRows.tsx";
 import { forgetPullPage, rememberLower, useDeployments, useFaces, useMergeQueue, usePullPage, usePullStack } from "./usePullPage.ts";
 import { useStore } from "./useStore.ts";
@@ -102,11 +104,11 @@ export function PullRequestPage({ url, request }: { url: string; request: string
   if (!page) {
     return (
       <div className="flex h-full min-h-0 flex-col">
-        <header className="flex shrink-0 items-center gap-3 border-b border-hairline px-6 pt-3 pb-4">
+        <header className={`flex shrink-0 items-center gap-3 px-6 pt-3 pb-4 ${error ? "border-b border-hairline" : ""}`}>
           <h2 className="title-page min-w-0 flex-1">Pull request</h2><div className="-mr-2 flex shrink-0 items-center">{tools}</div>
         </header>
         {notice}
-        {!error && <p role="status" className="px-6 py-6 text-fg-secondary">Reading the pull request…</p>}
+        {!error && <PullLoading label="Reading the pull request…" />}
       </div>
     );
   }
@@ -564,7 +566,7 @@ function DeploymentRow({ url, deployment, thread }: { url: string; deployment: D
   const open = useSend();
   const word = DEPLOYMENT_WORDS[deployment.state];
   return (
-    <StatusRow sign={<StatusDot tone={word.tone} shape word={word.word} wordClassName="sr-only" />} title={deployment.environment}
+    <StatusRow sign={<StatusDot tone={word.tone} word={word.word} wordClassName="sr-only" />} title={deployment.environment}
       // The whole host, wrapped: a cut one could hide whose it is.
       detail={<>{word.word}{deployment.host && <> · <span className="font-mono">{deployment.host}</span></>}</>}
       action={opens(deployment) && (
@@ -638,7 +640,7 @@ function KeepMoving({ page, owner, agent, why, followUp, mine, method }: {
       {!agent && !ship && !watched && why && <p className="px-4 py-3 text-xs leading-5 text-warning">{why}</p>}
       {ship && (
         <div className="flex min-h-11 items-center gap-3 px-4 py-2" role="status">
-          <span className="flex size-6 shrink-0 items-center justify-center"><StatusDot tone={tone} shape word={PHASE_WORDS[ship.phase]} wordClassName="sr-only" /></span>
+          <span className="flex size-6 shrink-0 items-center justify-center"><StatusDot tone={tone} word={PHASE_WORDS[ship.phase]} wordClassName="sr-only" /></span>
           <span className="min-w-0 flex-1 wrap-anywhere">{ship.words}</span>
           {ship.phase === "stopped" && <Button size="sm" variant="plain" onClick={stop}>Dismiss</Button>}
         </div>
@@ -691,7 +693,7 @@ function RoundRow({ number, round, request }: { number: number; round: ShipRound
         {turn && <Button size="sm" variant="plain" className="-my-0.5 shrink-0" onClick={() => {
           store.checkpoints.setScope(turn.thread, "turn", turn.number);
           laneView.setTab(turn.thread, "Diff");
-          store.follow(request, turn.thread);
+          rightPanel.goTo(store, request, turn.thread);
         }}>Show changes</Button>}
       </div>
       {round.result && <p className="wrap-anywhere">

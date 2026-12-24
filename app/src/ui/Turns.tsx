@@ -6,11 +6,12 @@ import type { RewindColumn } from "../checkpointStore.ts";
 import { findTurn, keptUntil, plural, rewindLine, turnLine, turnTag } from "../model/turns.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
+import { FilePath } from "./FilePath.tsx";
 import { useStore } from "./useStore.ts";
 
 /** The right end of a turn's work line (Events.tsx): what its checkpoint recorded ("Turn 9 · no file changes", the time
- *  as a title) and its menu, with Rewind to here and Fork from here (design § 8.4). */
-export function TurnTag({ thread, number, column }: { thread: string; number: number; column: RewindColumn }) {
+ *  as a title) and its menu, with Rewind to here and Fork from here (design § 8.4). `filesSaid`: the line already says how many files. */
+export function TurnTag({ thread, number, column, filesSaid = false }: { thread: string; number: number; column: RewindColumn; filesSaid?: boolean }) {
   const [state, store] = useStore();
   const lane = state.checkpoints[thread];
   const turn = findTurn(lane?.turns, number);
@@ -21,10 +22,10 @@ export function TurnTag({ thread, number, column }: { thread: string; number: nu
   // Fork from here (engine `forkV1`): a new request from this turn's checkpoint; a team request's lanes aren't forked.
   const request = laneFeature(state.engine, "fork") ? Object.values(state.requests).find((r) => r.lanes.some((l) => l.threadId === thread)) : undefined;
   return (
-    <span className="ml-auto flex min-w-0 items-center gap-2 font-mono text-[11px] text-fg-tertiary" aria-label={`Turn ${number} checkpoint`} role="group">
-      {here && <span className="shrink-0 font-sans text-xs text-fg-secondary">Lane is here</span>}
-      {rewoundPast && <span className="shrink-0 font-sans text-xs" title={keptUntil(turn.expires) ?? undefined}>Rewound</span>}
-      <span className="truncate" title={turnLine(turn)}>{turnTag(turn)}</span>
+    <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-fg-tertiary tabular-nums" aria-label={`Turn ${number} checkpoint`} role="group">
+      {here && <span className="shrink-0 text-fg-secondary">Lane is here</span>}
+      {rewoundPast && <span className="shrink-0" title={keptUntil(turn.expires) ?? undefined}>Rewound</span>}
+      <span className="truncate" title={turnLine(turn)}>{filesSaid && turn.filesChanged ? `Turn ${turn.number}` : turnTag(turn)}</span>
       <Menu className="shrink-0" label={`Turn ${number} actions`} triggerClassName={ICON_TRIGGER_SM} trigger={<Ellipsis size={14} />}
         place="below-right" width="w-60">
         <MenuItem disabled={!!blocked} onClick={() => void store.checkpoints.ask(thread, number, column)}>
@@ -54,9 +55,9 @@ const SHOWN = 8;
 
 function Files({ paths, total }: { paths: string[]; total: number }) {
   return (
-    <ul className="selectable mt-1.5 max-h-40 overflow-auto font-mono text-xs text-fg">
-      {paths.slice(0, SHOWN).map((path) => <li key={path} className="truncate py-0.5" title={path}>{path}</li>)}
-      {total > Math.min(paths.length, SHOWN) && <li className="py-0.5 font-sans text-fg-tertiary">and {total - Math.min(paths.length, SHOWN)} more</li>}
+    <ul className="selectable mt-1.5 max-h-40 overflow-auto text-[13px]">
+      {paths.slice(0, SHOWN).map((path) => <li key={path} className="py-0.5"><FilePath path={path} /></li>)}
+      {total > Math.min(paths.length, SHOWN) && <li className="py-0.5 text-fg-tertiary">and {total - Math.min(paths.length, SHOWN)} more</li>}
     </ul>
   );
 }

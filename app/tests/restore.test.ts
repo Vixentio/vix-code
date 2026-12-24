@@ -58,15 +58,15 @@ const live = (state: string, status: string, extra: Record<string, unknown> = {}
     state: { task: "k1", state, status, title: "Greeting", isDraft: false, files: 1, added: 1, removed: 1 }, stoppedByRestart: false, ...extra },
 });
 
-test("the window's requests are saved in the tree's order with their layout and the one on screen", () => {
+test("the window's requests are saved in the tree's order with the one on screen", () => {
   const snapshot = snapshotOf({
-    requests: { a: { id: "a" } as never, b: { id: "b" } as never }, order: ["b", "a", "gone"],
-    layouts: { a: "grid", other: "grid" }, view: { kind: "thread", id: "a" },
+    requests: { a: { id: "a", lanes: [] } as never, b: { id: "b", lanes: [] } as never }, order: ["b", "a", "gone"],
+    view: { kind: "thread", id: "a" },
   });
   assert.deepEqual(snapshot.requests.map((r) => r.id), ["b", "a"]);
-  assert.deepEqual(snapshot.layouts, { a: "grid" });
+  assert.deepEqual(snapshot.layouts, {}, "the key stays for Rust's file, empty");
   assert.equal(snapshot.selected, "a");
-  assert.equal(snapshotOf({ requests: {}, order: [], layouts: {}, view: { kind: "new" } }).selected, null);
+  assert.equal(snapshotOf({ requests: {}, order: [], view: { kind: "new" } }).selected, null);
 });
 
 test("nothing is saved before the saved requests were read back", async () => {

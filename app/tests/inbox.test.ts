@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { parsePlanProposal } from "../src/model/plan.ts";
 import { approvePlan, newRequest, updateLaneThread, withPlanProposal } from "../src/model/request.ts";
 import { apply, newThread, taskInfo, type Thread } from "../src/model/thread.ts";
 import { inboxArrivalFocus, inboxCurrentId, inboxGlyph, inboxItems, inboxRefocus, type InboxItem } from "../src/ui/selectors.ts";
@@ -40,6 +41,19 @@ test("every question, plan and review is one row, grouped, with the action it ta
   assert.equal(items[0]!.at, asking.updatedAt);
   assert.ok(items.every((item) => typeof item.at === "number"));
   assert.deepEqual(items[3]!.target, { kind: "request", request: "c", thread: "c", review: true });
+});
+
+test("agents that finished one request together are one review, and one still working keeps theirs apart", () => {
+  const agent = (name: string) => ({ name, responsibility: "implement", brief: name, depends_on: [], areas: [name] });
+  let request = newRequest("r", "web", "acme-web", "Partial refunds", 0);
+  request = approvePlan(withPlanProposal(request, parsePlanProposal({ status: "planned", title: "Refunds", summary: "API and dialog.", question: "", choices: [], read_only: false, agents: [agent("API"), agent("Dialog")] }), null, 1), ["a", "b"], 2);
+  const finished = (id: string, file: string) => ({ ...newThread(id, "web", "acme-web", id, 1000), written: [file], task: taskInfo({ status: "needsReview", files: 1 }) });
+  request = updateLaneThread(request, finished("a", "api.ts"));
+  assert.equal(inboxItems(state({ r: request })).length, 1, "one finished, one not started");
+  request = updateLaneThread(request, finished("b", "dialog.tsx"));
+  const rows = inboxItems(state({ r: request }));
+  assert.deepEqual(rows.map((item) => [item.action, item.asked]), [["Review", "Finished: 2 files to review"]]);
+  assert.deepEqual(rows[0]!.target, { kind: "request", request: "r", thread: null, review: true });
 });
 
 test("this Mac's asks join the same list, and an ask without its details can't be accepted from the row", () => {

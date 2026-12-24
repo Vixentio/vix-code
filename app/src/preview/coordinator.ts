@@ -4,9 +4,10 @@
 // review, one asking the person. &stage=limit: it reached its limit of lanes. &stage=stopped: the person stopped it
 // (its lanes keep working). &stage=failed: Claude Code isn't signed in. New request for one is a goal's
 // Coordinate (?preview=goals).
-// &open=lane follows the first lane, so its pane shows the coordinator's message in the lane's conversation.
+// &open=lane opens the first agent on the right, which shows the coordinator's message in the lane's conversation.
 // Nothing here runs anything.
 
+import { rightPanel } from "../ui/rightPanel.ts";
 import { emit } from "@tauri-apps/api/event";
 
 import type { Store } from "../store.ts";
@@ -126,6 +127,6 @@ export function seedCoordinator(store: Store) {
     const id = await store.startCoordinator(PROJECT, WORDS, "auto", { agents: ["claudeCode", "codex", "gemini"], limits, model: null });
     if (!id) return;
     await play(store, id);
-    if (new URLSearchParams(location.search).get("open") === "lane") store.follow(id, LANES[0].id);
+    if (new URLSearchParams(location.search).get("open") === "lane") rightPanel.openAgent(store, id, LANES[0].id);
   }, 150);
 }

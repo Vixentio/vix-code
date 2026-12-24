@@ -14,6 +14,8 @@ import type { Lane } from "../model/request.ts";
 import { lineKey } from "../model/walkthrough.ts";
 import { canSteer, queueKey, steerBlocked } from "../model/steering.ts";
 import { FindingNote } from "./AiReview.tsx";
+import { DiffText, useDiffColours } from "./Code.tsx";
+import { codeLang } from "./codeColour.ts";
 import { AuthorMark, type LineAuthors } from "./LineAuthors.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { OwnNote, type OwnNotes } from "./OwnNotes.tsx";
@@ -64,6 +66,7 @@ const unchanged = (row?: DiffRow) => row?.[0]?.kind === "context";
 
 export const DiffLines = memo(function DiffLines({ path, hunks, lane, own, remarks, split, ignoreSpace, drafts, add, revert, review, steps, authors }: ReviewProps) {
   const body = useRef<HTMLDivElement>(null);
+  const colours = useDiffColours(hunks, codeLang(path));
   const [words, setWords] = useState("");
   const [selection, setSelection] = useState<Selection>();
   const [expanded, setExpanded] = useState<number[]>([]);
@@ -138,6 +141,7 @@ export const DiffLines = memo(function DiffLines({ path, hunks, lane, own, remar
         const active = selection?.hunk === hunk.index ? selection : undefined;
         const anchor = active && rangeAnchor(path, hunk.lines, active.side, active.from, active.to);
         const isOpen = expanded.includes(hunk.index);
+        const coloured = colours(hunk);
         return (
           <section key={hunk.index} aria-label={hunk.header} className="border-b border-hairline pb-2">
             <div className="flex min-h-8 flex-wrap items-center gap-x-2 px-2 text-[11px] text-fg-tertiary">
@@ -169,17 +173,12 @@ export const DiffLines = memo(function DiffLines({ path, hunks, lane, own, remar
                       first = false;
                       const where = `line ${number} (${side} side)`;
                       const inSteps = steps && line.kind !== "context" ? steps.by.get(lineKey(line.kind === "removed" ? "old" : "new", number)) ?? [] : null;
-                      const gutter = (value: number | null, which: Side) => (
-                        <button type="button" tabIndex={-1} disabled={value === null || !lane}
-                          className="w-8 shrink-0 select-none pr-1 text-right text-fg-tertiary enabled:hover:text-fg"
-                          title="Click a number, then Shift-click another to select a range"
-                          onClick={event => value !== null && select(hunk, which, value, event.shiftKey)}>{value}</button>
-                      );
+                      const tone = line.kind === "added" ? "text-success" : line.kind === "removed" ? "text-danger" : "";
                       return (
                         <div key={col} className="min-w-0">
                           <div data-line={number} data-change={change && (col === 0 || !row[0]) ? "" : undefined}
                             tabIndex={tab ? 0 : -1} aria-label={`${line.kind}, ${where}${!inSteps ? "" : inSteps.length ? `, step ${inSteps.join(" and ")}` : ", not explained"}${side === "new" && authors?.marks.has(number) ? `, ${authors.marks.get(number)!.words}` : ""}`}
-                            className={`group flex items-start outline-none focus-visible:bg-selection ${marked ? "bg-selection" : ""} ${line.kind === "context" ? "text-fg-secondary" : "text-fg"}`}>
+                            className={`group flex items-start text-fg outline-none focus-visible:bg-selection ${marked ? "bg-selection" : line.kind === "added" ? "bg-success-wash" : line.kind === "removed" ? "bg-danger-wash" : ""}`}>
                             {lane && <button type="button" data-comment tabIndex={-1} aria-label={`Comment on ${where}`}
                               title={`Comment (${shortcutText("lineComment")}) or Shift-click to extend a range`}
                               onClick={event => select(hunk, side, number, event.shiftKey)}
@@ -189,14 +188,16 @@ export const DiffLines = memo(function DiffLines({ path, hunks, lane, own, remar
                             {!lane && remarked && <span className="grid h-[21px] w-5 shrink-0 place-items-center text-fg-tertiary" title="Commented on GitHub">
                               <MessageSquare size={12} aria-label="Commented on GitHub" />
                             </span>}
-                            {(!split || !col) && gutter(line.old, "old")}
-                            {(!split || !!col) && gutter(line.new, "new")}
+                            <button type="button" tabIndex={-1} disabled={!lane}
+                              className={`min-w-10 shrink-0 select-none pr-2.5 text-right tabular-nums enabled:hover:text-fg ${tone || "text-syn-line"}`}
+                              title="Click a number, then Shift-click another to select a range"
+                              onClick={event => select(hunk, side, number, event.shiftKey)}>{number}</button>
                             {authors && (!split || !!col) && <AuthorMark authors={authors} line={side === "new" ? line.new : null} />}
                             {steps && <StepMark steps={steps} mine={inSteps} />}
-                            <span aria-hidden className={`w-4 shrink-0 select-none text-center ${line.kind === "added" ? "text-success" : "text-danger"}`}>
+                            <span aria-hidden className={`w-4 shrink-0 select-none ${tone}`}>
                               {line.kind === "added" ? "+" : line.kind === "removed" ? "−" : " "}
                             </span>
-                            <span className="min-w-0 whitespace-pre-wrap wrap-anywhere pr-2">{line.text}</span>
+                            <span className="min-w-0 whitespace-pre-wrap wrap-anywhere pr-2"><DiffText line={line} colours={coloured} /></span>
                           </div>
                           {own && mine.map((comment) => <OwnNote key={comment.id} note={comment} resolve={own.resolve} />)}
                           {remarked?.map((remark, i) => (

@@ -60,7 +60,8 @@ const paths = (value: unknown): string[] =>
   Array.isArray(value) ? value.filter((p): p is string => typeof p === "string" && p.length > 0).map((p) => p.slice(0, 1024)) : [];
 const CHANGES = new Set(["created", "modified", "deleted"]);
 
-function turnFile(value: unknown): TurnFile | null {
+/** One changed file as the engine lists it, checked. */
+export function turnFile(value: unknown): TurnFile | null {
   const raw = object(value);
   if (typeof raw.path !== "string" || !raw.path || !CHANGES.has(String(raw.change))) return null;
   return { path: raw.path.slice(0, 1024), change: raw.change as TurnFile["change"], added: count(raw.added), removed: count(raw.removed) };

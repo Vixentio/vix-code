@@ -2,6 +2,7 @@
 // (src-tauri/src/personal_env.rs). A value is typed or taken from a .env file once; after that this page only says that
 // it's set. Read and changed here directly: nothing else in the window needs them, so no store holds even the names.
 
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, Select, StatusDot } from "@vixentio/ui";
 import { FileInput, Trash2 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
@@ -155,12 +156,13 @@ function Import({ offered, have, busy, done }: { offered: OfferedFile; have: num
         <ul className="mt-2 max-h-64 overflow-auto">
           {offered.names.map((each) => (
             <li key={each.name}>
-              <label className="flex min-h-8 items-center gap-2">
-                <input type="checkbox" className="size-3.5 shrink-0 accent-fg" checked={ticked.includes(each.name)} disabled={busy}
-                  onChange={() => setTicked(ticked.includes(each.name) ? ticked.filter((name) => name !== each.name) : [...ticked, each.name])} />
-                <span className="min-w-0 truncate font-mono text-[12px] text-fg">{each.name}</span>
-                {each.replaces && <span className="text-xs text-warning">Replaces yours</span>}
-              </label>
+              <Checkbox className="py-1.5" checked={ticked.includes(each.name)} disabled={busy}
+                onChange={() => setTicked(ticked.includes(each.name) ? ticked.filter((name) => name !== each.name) : [...ticked, each.name])} label={
+                  <span className="flex min-w-0 items-center gap-2">
+                    <span className="min-w-0 truncate font-mono text-[12px] text-fg">{each.name}</span>
+                    {each.replaces && <span className="text-xs text-warning">Replaces yours</span>}
+                  </span>
+                } />
             </li>
           ))}
         </ul>

@@ -10,7 +10,8 @@ import { filePanel } from "../ipc.ts";
 import { problem } from "../fileStore.ts";
 import type { Preview, TextFile } from "../model/files.ts";
 import { TextFileEditor } from "./FileEditor.tsx";
-import { CodeBlock, Markdown } from "./Markdown.tsx";
+import { CodeBlock } from "./Code.tsx";
+import { Markdown } from "./Markdown.tsx";
 
 export type InstructionFile = "CLAUDE.md" | "AGENTS.md" | "GEMINI.md";
 
@@ -154,6 +155,7 @@ export function ProjectInstructions({ projectId, projectName }: { projectId: str
             busy={busy}
             undo={undo}
             label={`Edit ${selected} in ${projectName}`}
+            lang="md"
             onChange={(value) => { setDraft(value); setNote(""); }}
             onSave={handleSave}
             onUndo={() => (dirty ? setDraft(textFile.text) : undo !== null ? handleSave(textFile, undo) : undefined)}
@@ -171,9 +173,7 @@ export function ProjectInstructions({ projectId, projectName }: { projectId: str
             </div>
             <div className="selectable max-h-72 overflow-auto p-3">
               {raw ? (
-                <div className="md [&_pre]:whitespace-pre-wrap! [&_pre]:wrap-anywhere!">
-                  <CodeBlock value={textFile.text} lang="md" highlight />
-                </div>
+                <CodeBlock value={textFile.text} lang="md" highlight numbers wrap label={selected} />
               ) : (
                 <Markdown text={textFile.text} />
               )}

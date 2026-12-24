@@ -111,6 +111,9 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
   (nothing). Page script could turn it on, which registers the sleep helper; it does nothing until the person allows
   the helper in System Settings › General › Login Items, a step only they can take (see *The sleep helper* below).
 
+- **A browser tab** (`browser_tabs.rs`): `browser_page_open` (the tab's id and an address the person typed),
+  `browser_page_place` (the id, and four numbers or nothing), `browser_page_picture`, `browser_page_pop_out` and
+  `browser_page_close` (the id). See *The lane browser* below.
 - **Tauri permissions** (`src-tauri/capabilities/main.json`, pinned by `src-tauri/tests/capabilities.rs`): listening for
   the core's events (`core:event:allow-listen`, `allow-unlisten`) and dragging the window by its top bar
   (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize` for the drag region's double-click). Nothing
@@ -172,7 +175,7 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
     `triggerIssueAssign`), webhook secrets (`routineWebhookRotate`, whose answer is the secret), team agents
     (`teamAgent*`), agent keys (`teamAgentKeyRotate`), grants, budgets (`budgetSet`) and policies aren't on the list;
     they stay on the web.
-  - The team at a glance (`app/src/glanceStore.ts`: the status bar and Team work's headers), one team at a time:
+  - The team at a glance (`app/src/glanceStore.ts`: Usage and Team work's headers), one team at a time:
     - `creditBalanceRead` (`share`): the team's credits, which the server answers the same to every member
       (`private.credit_balance_read`). Rust hands the webview only the month's meter: milli-Vix used this month, the
       month's included Vix, the owner's monthly limit, the month and when it resets (`backend.rs` `month_meter`); never
@@ -991,7 +994,8 @@ preview in the browser, and the Environment row says so.
 
 Each lane has a browser of its own (macOS; `src-tauri/src/browser.rs`, rules in `browser_policy.rs`) for the person to
 see what they made and for the lane's Claude Code agent to drive. Its pages can be any web page, so they are untrusted,
-and they never go into the main window.
+and they never go into the main window's page. A browser tab in the window's strip is the same browser, drawn in the main
+window (*A browser tab in the window* below).
 
 - **No access to the app.** Each tab is a native window labelled `browser-<lane>-<tab>` (one exact form, `tab_of`) that
   no capability file names, so its page reaches no app command, plugin command or event, as with the preview window
@@ -1031,6 +1035,21 @@ and they never go into the main window.
   thrown away when the tab has moved meanwhile. A page the agent may not open itself is refused in words that name
   neither its address nor its title; lists and answers give only its origin. The agent closes only tabs opened for it,
   and not while the person is on a page of their own there.
+- **A browser tab in the window** (`browser_tabs.rs`). A tab opened from the + is a page of this browser in a lane of its
+  own, with a random id made for that tab: the same addresses, storage in memory, no downloads, and no agent's call can
+  name it. AppKit moves its web view out of its own window, which never shows, and over the tab's area in the main window.
+  - For Tauri it stays the web view of a window labelled `browser-…`, so it still reaches no command, plugin or event.
+    Tauri's own ways to put a page in a window (`reparent`, a child web view) would make it part of the window `main`,
+    which the capability file names, so they are never used (`tests/capabilities.rs`).
+  - The window's page says where the area is, as shares of its size. Rust keeps that inside the window and below its
+    title bar (`frame_in`). The page can't cover a native question, which is a sheet in a window above.
+  - The page gets keys only after a click in it or when its tab opens, and ⌘W, ⇧⌘[ and ⇧⌘] stay the window's even then.
+  - A link that asks for a window opens another tab, from the page in front only, one at a time and at most 20 in all.
+  - The page can draw anything in its area, also something that looks like Vix Code. The address row over it is the
+    window's own and always shows where the page is.
+  - The window gets the page's title, its address and a picture of it (drawn while a menu or a sheet is over the page),
+    shown as text and as an image. A reload of the window's page closes every one. Signing out closes none, as with the
+    lanes' own browsers; quitting does.
 - **A cloud result's change, taken here** (`cloud_change.rs`). The window names the project, the request, its run and the
   digest of the kept copy; Rust asks the server (`changeTake`, a `RUST_SHARING_ACTIONS` action the page can't send), which
   checks the person's role, the request's audience and the feature switch on every call. The page gets an id and how many
@@ -1233,6 +1252,24 @@ A request, a terminal, a pull request or Tasks can have a window of its own (mac
     `export json` only when it says the `.envrc` is allowed; direnv checks that again itself. Vix Code never runs
     `direnv allow`. It runs in the project's folder, never in a lane's copy. **Not tried with a real direnv**, only with a
     stand-in: an answer of another shape counts as not allowed.
+
+## What a step did
+
+An edit's lines, a search's pattern and a command's output (engine `toolResultV1`, `app/src/model/toolResults.ts`) can
+hold anything the project or a command prints.
+
+- **Hidden in the engine, whole.** The engine's secret scanner and the person's own variables are checked before anything
+  is sent. A possible secret hides the whole output, pattern or file change; the row says so. Output is checked before it
+  is cut, over at most its last 16 KB. A file that may hold secrets (`.env` and its like, by the policy's own list)
+  never sends its lines, nor does a command that reads one or prints one by name (`grep`, `diff`). A scanner can miss a
+  secret it has no rule for.
+- **Bounded.** Output: the last 40 lines and 4 KB, terminal codes removed. A pattern: 300 characters. An edit: 20 files,
+  32 KB a file, 64 KB together. The window checks the sizes again, drops a path outside the lane's folder and shows
+  everything as text.
+- **Only on this computer.** The engine makes them for its own lanes only. Runs it does for a teammate, cloud hosts and
+  an engine on another machine have the switch off, and what a team's lane reports to the team's server doesn't carry
+  them. The window keeps them in memory: `restore.ts` takes them off what it saves, and shares and exports write a
+  step's one line (`app/tests/toolResults.test.ts`).
 
 ## A team project's secrets
 

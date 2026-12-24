@@ -1,14 +1,15 @@
-import { Button, ICON_TRIGGER, Menu, MenuItem, PaneTabs, StatusDot, useWindow, type PaneTab } from "@vixentio/ui";
-import { AppWindow, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Cloud, Ellipsis, FileDiff, FolderPlus, Globe, PanelLeft, RefreshCw, Server, SquarePen, SquareTerminal } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Button, ICON_TRIGGER, Menu, MenuItem, PaneTabs, useWindow, type PaneTab } from "@vixentio/ui";
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
+import { AppWindow, ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Ellipsis, FileDiff, FolderPlus, Globe, PanelLeft, Plus, RefreshCw, Server, SquarePen, SquareTerminal } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import appIcon from "../../../src-tauri/icons/32x32.png";
-import mark from "../assets/brand/vix-code-mark.svg";
+import { BROWSER_WORDS, shownTab, tabName } from "../model/browser.ts";
 import { mergePlace } from "../model/mergeRequest.ts";
-import { cloudCost, modelLabel } from "../model/cloud.ts";
 import { cloudReviewLanes, reviewable } from "../model/publication.ts";
 import { raceComparable } from "../model/race.ts";
 import { oneAgent } from "../model/coordinator.ts";
+import { oneChange } from "../model/oneChange.ts";
 import { afterWork, baseBranch, canWaitForBase } from "../model/baseSync.ts";
 import { syncsBaseHere } from "../model/engineFeatures.ts";
 import { summariseRequest, visiblePublication, type Request } from "../model/request.ts";
@@ -19,7 +20,7 @@ import { ago } from "../model/words.ts";
 import { failureAdvice, failureTitle, words } from "../startFailure.ts";
 import type { Startup } from "../startup.ts";
 import { useComfort } from "../comfortStore.ts";
-import { requestLayout, type State, type Store, type View } from "../store.ts";
+import { type State, type Store, type View } from "../store.ts";
 import { HostedLane, HostNotice } from "./HostRequestCard.tsx";
 import { NeedsYou } from "./NeedsYou.tsx";
 import { Bots } from "./Bots.tsx";
@@ -38,7 +39,8 @@ import { MergeRequestPage } from "./MergeRequestPage.tsx";
 import { PullRequestPage } from "./PullRequestPage.tsx";
 import { AutomationsPage } from "./AutomationsPage.tsx";
 import { MoveConsent } from "./Move.tsx";
-import { LaneActions, LaneNotices, PanelToggle, WorkerPane, WorkPane } from "./AgentPane.tsx";
+import { AgentPanel, LaneActions, LaneNotices, WorkToggle } from "./AgentPane.tsx";
+import { RequestPanel, TasksToggle } from "./RequestPanel.tsx";
 import { rightPanel } from "./rightPanel.ts";
 import { CAN_REACH_MACHINES, closeProjectTerminal, newProjectTerminal } from "../terminal/actions.ts";
 import { laneView } from "../terminal/laneView.ts";
@@ -51,10 +53,7 @@ import { QUEUED_TEXT_LIMIT } from "../model/queue.ts";
 import { ErrorBoundary } from "./ErrorBoundary.tsx";
 import { projectOfTerminal } from "./palette/items.ts";
 import type { QuoteInto } from "./TerminalPane.tsx";
-import { AgentMark, ProductMark } from "./AgentMarks.tsx";
 import { Brand } from "./Brand.tsx";
-import { canUseGrid, GridView, gridThreadShare, useViewSwitch, type GridLane, type WorkbenchView } from "./grid/index.ts";
-import { Markdown } from "./Markdown.tsx";
 import { NewProjectSheet } from "./NewProjectSheet.tsx";
 import { NewRequest } from "./NewRequest.tsx";
 import { Palette } from "./palette/Palette.tsx";
@@ -90,18 +89,17 @@ import { Sidebar, StatusBar } from "./Sidebar.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Split } from "./Split.tsx";
 import { People } from "./Team.tsx";
-import { Rail } from "./Rail.tsx";
-import { activityView, railPage, railSection, returnToProjects, sidebarShown, type SidebarPlace } from "./rail.ts";
 import { leaveSettings, settingsSection } from "./settingsNav.ts";
 import { TeamRequest } from "./TeamRequest.tsx";
 import { ThreadView } from "./ThreadView.tsx";
 import { WorkView } from "./WorkView.tsx";
-import { laneBranch, laneFacts, laneRow, laneWorking, requestSpend, requestTitle, splitPanes } from "./selectors.ts";
+import { laneFacts, laneWorking, requestSpend, requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 import "./split.css";
 
 // xterm.js loads only when someone opens a terminal.
 const TerminalPage = lazy(() => import("./TerminalPage.tsx"));
+const BrowserPage = lazy(() => import("./BrowserPage.tsx"));
 
 export function App({ startup }: { startup: Startup }) {
   const [state] = useStore();
@@ -141,7 +139,7 @@ function Starting({ startup }: { startup: Startup }) {
   );
 }
 
-/** The work area: all of the main window, or (without the rail, the sidebar and the tabs) one page in a window of its
+/** The work area: all of the main window, or (without the sidebar and the tabs) one page in a window of its
  *  own (ExtraWindow.tsx). */
 export function Workbench() {
   const [state, store] = useStore();
@@ -170,44 +168,24 @@ export function Workbench() {
     if (compact !== prevCompact.current) {
       prevCompact.current = compact;
       if (compact) setHidden(true);
+      else rightPanel.roomy();
     }
   }, [compact]);
-  // The request, bot or page last open under Projects, where the rail's Projects goes back to (rail.ts).
-  const lastProjects = useRef<View | null>(null);
-  // What the sidebar shows (the rail's Projects or Activity); the work area keeps its own view.
-  const [place, setPlace] = useState<SidebarPlace>("projects");
-  if (railSection(state.view) === "projects" && state.view.kind !== "terminal") lastProjects.current = state.view;
-  // Settings is a full page beside the rail (the sidebar steps aside, as for Tasks); leaving it goes back to the view before.
+  // Settings is a full page (the sidebar steps aside for its own column); leaving it goes back to the view before.
   const settings = settingsSection(state.view);
   const beforeSettings = useRef<View | null>(null);
   if (!settings) beforeSettings.current = state.view;
   const closeSettings = useCallback(() => store.show(leaveSettings(beforeSettings.current, store.get().requests)), [store]);
-  const shown = !own && sidebarShown(state.view, hidden) && !settings;
+  const shown = !own && !hidden && !settings;
   // The page this window would show is in a window of its own: said in its place, and drawn there only.
   const held = holder(state.view);
-  // Second worker panes the person closed, per request (Split shows the next one that needs them or works instead).
-  const [closed, setClosed] = useState<Record<string, string[]>>({});
   const signedIn = state.account !== null && (state.account.signedIn || state.localOnly);
   const request = signedIn && !held && state.view.kind === "thread" ? state.requests[state.view.id] : undefined;
-  const canGrid = Boolean(request && canUseGrid(request.lanes.length));
-  const layout = request ? requestLayout(state, request.id) : "split";
-  const isGrid = canGrid && layout === "grid";
-
-  const setLayout = useCallback(
-    (next: WorkbenchView) => {
-      if (request) store.setLayout(request.id, next);
-    },
-    [request, store],
-  );
-
-  useViewSwitch({ view: layout, onChange: setLayout, available: canGrid });
-  const showProjects = useCallback(() => {
+  const showSidebar = useCallback(() => {
     setHidden(false);
-    setPlace("projects");
-    const { view, requests } = store.get();
-    if (railSection(view) !== "projects") store.show(returnToProjects(lastProjects.current, requests));
-  }, [store]);
-  const commands = useCommands({ sidebarHidden: hidden, setSidebarHidden: setHidden, showProjects });
+    if (settingsSection(store.get().view)) closeSettings();
+  }, [store, closeSettings]);
+  const commands = useCommands({ sidebarHidden: hidden, setSidebarHidden: setHidden, showSidebar });
   // The project terminals: those of the last run once the window opens, and every change after (terminal/sessions.ts).
   useEffect(() => {
     if (!signedIn || own) return;
@@ -218,31 +196,47 @@ export function Workbench() {
     sync();
     return terminalSessions.subscribe(sync);
   }, [signedIn, store, own]);
-  const panelHidden = useSyncExternalStore(rightPanel.subscribe, rightPanel.hidden);
+  // On the right (rightPanel.ts): several agents' tasks, or one agent's own page in their place, which follows the agent followed.
+  useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
+  const panelOpen = !!request && rightPanel.isOpen(request.lanes);
+  const followed = request?.followed;
+  useEffect(() => { if (panelOpen && followed) rightPanel.open(followed); }, [panelOpen, followed]);
   const bigLane = useSyncExternalStore(laneView.subscribe, laneView.bigLane);
 
-  const gridLanes = useMemo<GridLane[]>(
-    () =>
-      request
-        ? request.lanes.map((item) => ({
-            lane: item,
-            thread: state.threads[item.threadId] ?? item.thread,
-            branch: laneBranch(request, item),
-          }))
-        : [],
-    [request, state.threads],
-  );
+  // Leaving a review of the agent's own diff leaves the review, which is drawn in the panel; the agent's row (or Work)
+  // has the keys again.
+  const closePanel = useCallback(() => {
+    if (!request) return;
+    if (state.view.kind === "thread" && state.view.review) store.closeReview();
+    rightPanel.close(request.lanes);
+    // Back to the tasks it opened over, where there's room for them beside the conversation.
+    if (!compact && !oneAgent(request)) rightPanel.show(request.id);
+    win.requestAnimationFrame(() => win.document.querySelector<HTMLElement>(`[data-agent-row="${request.followed}"]`)?.focus());
+  }, [request, state.view, store, win, compact]);
+  // Esc closes it, from anywhere but a field (where Esc leaves the field first), a menu or a sheet (a closed menu keeps its
+  // items in the page).
+  useEffect(() => {
+    if (!panelOpen) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || laneView.bigLane()) return;
+      const at = event.target instanceof win.HTMLElement ? event.target : null;
+      if (at?.closest("input, textarea, select, [contenteditable]") || [...win.document.querySelectorAll("[aria-modal='true'], [role='menu'], [role='listbox'], [role='dialog']")].some((layer) => layer.checkVisibility())) return;
+      event.preventDefault();
+      closePanel();
+    };
+    win.addEventListener("keydown", onKey);
+    return () => win.removeEventListener("keydown", onKey);
+  }, [panelOpen, closePanel, win]);
 
   if (state.account === null) return <div className="h-full bg-surface-content" data-tauri-drag-region />;
   if (!state.account.signedIn && !state.localOnly) return <SignIn />;
   const lane = request?.lanes.find((item) => item.threadId === request.followed);
   const thread = lane?.thread;
-  const waiting = request && lane && !thread && laneRow(request, lane);
   const shared = state.view.kind === "shared" ? currentWork(state.work.items, state.view.item) : null;
   const work = state.view.kind === "work" && state.account.signedIn;
   const view = state.view;
-  // While a terminal tab is in front, the page it stands beside: its tab in the strip, and where the strip goes back to.
-  const page = own ? state.view : store.besideTerminal();
+  // While another tab of the strip is in front, the page it stands beside: its tab in the strip, and where the strip goes back to.
+  const page = own ? state.view : store.besideTabs();
   const pageRequest = page.kind === "thread" ? state.requests[page.id] : undefined;
   const hosted = page.kind === "hosted" ? state.host.live.tasks.find(task => task.id === page.id) : undefined;
   const goal = page.kind === "goal" ? state.goals.list.find((each) => each.id === page.id) : undefined;
@@ -259,14 +253,14 @@ export function Workbench() {
   const cloudReview = !publication && !!request && cloudReviewLanes(request).length > 0;
   // An undecided race reviews as Compare: its lanes side by side, and a pick (model/race.ts).
   const comparing = !!request && raceComparable(request);
-  const review = !isGrid && view.kind === "thread" && !!view.review && !!(publication || facts?.hasDiff || cloudReview || comparing);
+  const review = view.kind === "thread" && !!view.review && !!(publication || facts?.hasDiff || cloudReview || comparing);
   const canReview = request && (reviewable(request) || !!publication || cloudReview || comparing);
   const spend = request ? requestSpend(request) : null;
 
   // The window's top row is the panes' strips (no title bar over the work area): the app menu and the sidebar switch
   // head the rail's and sidebar's column, or the first strip while the sidebar is hidden (or steps aside for Tasks and
   // Automations), after the traffic lights' room.
-  const appControls = <AppControls hidden={!shown} toggle={!railPage(view) && !settings} onToggle={() => setHidden(!hidden)} />;
+  const appControls = <AppControls hidden={!shown} toggle={!settings} onToggle={() => setHidden(!hidden)} />;
   // An extra window has neither: only the traffic lights' room.
   const leading = own ? <div data-tauri-drag-region="deep" className="w-[84px] shrink-0 border-r border-hairline bg-surface-chrome" />
     : shown ? undefined : appControls;
@@ -275,7 +269,7 @@ export function Workbench() {
     store.show({ kind: "new" });
     win.requestAnimationFrame(() => win.document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]')?.focus());
   };
-  // The strip's other tabs: a terminal each, in a project's own folder. The + keeps doing New request at once; the arrow
+  // The strip's other tabs: a terminal each, in a project's own folder, then the browser tabs. The + keeps doing New request at once; the arrow
   // beside it says what else a tab can be.
   const openWindow = (each: View) => <WindowItem view={each} />;
   const terminalTabs: PaneTab<string>[] = own ? [] : state.terminalPages.filter((item) => !holder({ kind: "terminal", id: item.id })).map((item) => ({
@@ -288,102 +282,118 @@ export function Workbench() {
       <MenuItem onClick={() => void closeProjectTerminal(store, item.id)}>Close terminal</MenuItem>
     </>,
   }));
-  const chooseTab = (value: string) => store.show(value.startsWith("terminal:") ? { kind: "terminal", id: value.slice(9) } : page);
-  const newTab = own ? {} : {
-    onAdd: openNewRequest, addLabel: "New request", addTitle: `New request ${shortcutText("newRequest")}`,
-    addMenu: (
-      <Menu label="New tab" className="-ml-1.5 flex shrink-0 items-center" width="w-64" trigger={<ChevronDown size={12} aria-hidden />}
-        triggerClassName="flex h-7 w-4 items-center justify-center rounded-control text-fg-tertiary hover:bg-hover hover:text-fg">
-        <MenuItem onClick={openNewRequest}><SquarePen size={14} aria-hidden />New request<kbd className="ml-auto">{shortcutText("newRequest")}</kbd></MenuItem>
-        <MenuItem onClick={() => void newProjectTerminal(store, projectOfTerminal(state))}>
-          <SquareTerminal size={14} aria-hidden /><span className="shrink-0">New terminal</span>
-          <span className="min-w-0 truncate text-xs text-fg-tertiary">{state.projects.find((project) => project.id === projectOfTerminal(state))?.name}</span>
-          <kbd className="ml-auto">{shortcutText("newTerminal")}</kbd>
-        </MenuItem>
-        {CAN_REACH_MACHINES && <MenuItem onClick={() => machineStore.show(true)}><Server size={14} aria-hidden />Terminal on another machine…</MenuItem>}
-        <SavedCommandRows />
-      </Menu>
-    ),
+  const browserTabs: PaneTab<string>[] = own ? [] : state.browser.pages.map((id) => {
+    const tab = shownTab(state.browser.lanes[id]);
+    const name = tab ? tabName(tab) : "New tab";
+    const close = () => void store.browser.closePage(id);
+    return {
+      value: `browser:${id}`, label: name, icon: <Globe size={14} aria-hidden />, title: tab?.url || name, close: { label: `Close ${name}`, run: close },
+      menu: <>
+        {tab && <MenuItem onClick={() => void store.browser.popOutPage(id)}>{BROWSER_WORDS.popOut}</MenuItem>}
+        <MenuItem onClick={close}>Close tab</MenuItem>
+      </>,
+    };
+  });
+  const otherTabs = [...terminalTabs, ...browserTabs];
+  const chooseTab = (value: string) => {
+    const [, kind, id] = /^(terminal|browser):(.*)$/.exec(value) ?? [];
+    store.show(id ? { kind: kind as "terminal" | "browser", id } : page);
   };
+  const newTab = own ? undefined : (
+    <Menu label="New tab" className="mx-1 flex shrink-0 items-center" width="w-64" trigger={<Plus size={15} aria-hidden />} triggerClassName={ICON_TRIGGER}>
+      <MenuItem onClick={openNewRequest}><SquarePen size={14} aria-hidden />New request<kbd className="ml-auto">{shortcutText("newRequest")}</kbd></MenuItem>
+      <MenuItem onClick={() => void newProjectTerminal(store, projectOfTerminal(state))}>
+        <SquareTerminal size={14} aria-hidden /><span className="shrink-0">New terminal</span>
+        <span className="min-w-0 truncate text-xs text-fg-tertiary">{state.projects.find((project) => project.id === projectOfTerminal(state))?.name}</span>
+        <kbd className="ml-auto">{shortcutText("newTerminal")}</kbd>
+      </MenuItem>
+      {state.browser.support?.available && (
+        <MenuItem onClick={() => store.browser.newPage()}><Globe size={14} aria-hidden />New browser tab<kbd className="ml-auto">{shortcutText("newBrowserTab")}</kbd></MenuItem>
+      )}
+      {CAN_REACH_MACHINES && <MenuItem onClick={() => machineStore.show(true)}><Server size={14} aria-hidden />Terminal on another machine…</MenuItem>}
+      <SavedCommandRows />
+    </Menu>
+  );
   // A coordinated request leads with the coordinator's words even with one lane: its lanes open beside them.
   const single = !!request && oneAgent(request);
-  // One agent in Split shows its work in a right panel the person can hide (rightPanel.ts); Grid always shows it.
-  // In compact logical viewports (e.g. 1024 px at 150% zoom), fold the right panel so the thread stays readable.
-  // A review of the lane's own diff is drawn in that panel, so a review shows it however it was opened.
-  const panelAway = single && !isGrid && (panelHidden || compact) && !review;
-  // Big terminal: the followed lane's terminal fills the work area (its conversation and the grid step aside).
+  // The agent's own page is on the right, or in the conversation's place where there's no room for both. A review of its
+  // own diff is drawn in it, so a review shows it however it was opened.
+  const panel = !!lane && (panelOpen || review);
+  // Several agents: their tasks stand there otherwise.
+  const several = !!request && !single && request.phase === "active" && request.lanes.length > 0;
+  const listed = several && !panel && rightPanel.isListed(request.id, compact);
+  // Hidden and shown from the same corner, so the keys stay there.
+  const showList = (show: boolean) => {
+    if (!request) return;
+    if (show) rightPanel.show(request.id); else rightPanel.hide(request.id);
+    win.requestAnimationFrame(() => win.document.querySelector<HTMLElement>(show ? "[data-panel-hide]" : "[data-panel-show]")?.focus());
+  };
+  // Big terminal: the followed lane's terminal fills the work area (the conversation steps aside).
   const big = !!thread && bigLane === thread.id && !thread.cloud && !lane?.gone && !review;
   const openReview = request && (canReview || facts?.hasDiff) ? () => {
     if (canReview) return void store.review(request.id);
-    // Review of the lane's own diff is drawn in its panel, so a hidden panel shows.
-    rightPanel.set(false);
+    // Review of the agent's own diff is drawn in its panel, so the panel opens.
+    if (lane) rightPanel.open(lane.threadId);
     store.show({ kind: "thread", id: request.id, review: true });
   } : null;
   const reviewWord = request?.publication?.pullRequest ? "Pull request" : comparing ? "Compare" : "Review";
-  // Review and the request's menu end the top row's last strip (a question waiting shows in its card and Needs you).
-  // One agent's panel shows Review at the top of its Changes instead, so its strip leaves it
-  // out; while reviewing, the strip's Thread goes back.
+  // Review and the request's menu end the conversation's strip. Finished work has its Review in the conversation
+  // (ChangeLine), so the strip leaves it out.
+  const changeShown = !!request && !request.publication?.pullRequest && !!oneChange(request);
   const actions = (withReview: boolean, menu = true) => request && <>
     {state.team && <People key={"people:" + state.team.work} request={request} />}
     {spend && <span className="shrink-0 px-1 font-mono text-[11px] text-fg-secondary tabular-nums" title="What this request's cloud runs have used, of their caps">{spend}</span>}
-    {(review || (withReview && openReview)) && (
+    {(review || (withReview && openReview && !changeShown)) && (
       <Button variant="plain" title={review ? "Back to the thread" : undefined} onClick={() => (review ? store.closeReview() : openReview?.())}>
         {review ? <><ArrowLeft size={14} /><span className="@max-[520px]:sr-only">Thread</span></> : <><FileDiff size={14} /><span className="@max-[520px]:sr-only">{reviewWord}</span></>}
       </Button>
     )}
-    {menu && <RequestMenu key={request.id} request={request} layout={layout} canGrid={canGrid} onLayout={setLayout} />}
+    {menu && <RequestMenu key={request.id} request={request} />}
   </>;
   const windowActions = actions(true);
-  // A request's own tab: its agent's mark (the planner's with several) and a ring while it works.
+  // A request's own tab: its name, and a turning ring while it works behind another tab.
   const requestTab = (item: Request) => {
     const one = oneAgent(item) ? item.lanes.find((each) => each.threadId === item.followed)?.thread : undefined;
     return {
       label: requestTitle(item), title: requestTitle(item),
-      icon: one ? <ProductMark kind={laneFacts(one).agentKind ?? ""} size={14} /> : <AgentMark size={14} />,
-      busy: one ? laneWorking(laneFacts(one), state.laneControls[one.id]?.pause === "held") : item.phase === "planning",
+      busy: view.kind === "terminal" && (one ? laneWorking(laneFacts(one), state.laneControls[one.id]?.pause === "held") : item.phase === "planning"),
       menu: own ? undefined : openWindow({ kind: "thread", id: item.id }),
     };
   };
   // One agent's request has one menu: the request's actions follow its agent's in the conversation's strip.
-  const requestItems = request && single && thread && lane ? <RequestItems request={request} layout={layout} canGrid={canGrid} onLayout={setLayout} /> : undefined;
-  const conversationStrip = (last: boolean) => request && (
-    <PaneTabs label={terminalTabs.length ? "Tabs" : "Conversation"} value="conversation" onChange={chooseTab} drag leading={review ? undefined : leading} {...newTab}
+  const requestItems = request && single && thread && lane ? <RequestItems request={request} /> : undefined;
+  const conversationHeader = request && <>
+    <PaneTabs label={terminalTabs.length ? "Tabs" : "Conversation"} value="conversation" onChange={chooseTab} drag leading={leading} addMenu={newTab}
       tabs={[{ value: "conversation", ...requestTab(request) }, ...terminalTabs]}
-      trailing={(single && thread && lane) || last ? <>
-        {/* A narrow thread (a wide panel beside it, a small window) folds the lane's buttons into its menu first, so
-            the conversation's tab keeps its title readable (ThreadView is the container). */}
-        {single && thread && lane && <>
-          <span className="contents @max-[560px]:hidden"><LaneActions laneId={thread.id} gone={!!lane.gone} more={requestItems} /></span>
-          <span className="hidden @max-[560px]:contents"><LaneActions laneId={thread.id} gone={!!lane.gone} compact more={requestItems} /></span>
-        </>}
-        {last && actions(true, !requestItems)}
-        {last && panelAway && thread && <><span aria-hidden="true" className="mx-1 h-4 w-px bg-hairline" /><PanelToggle /></>}
-      </> : undefined} />
-  );
-  const conversationHeader = (last: boolean) => <>
-    {conversationStrip(last)}
+      trailing={<>
+        {single && thread && lane && <LaneActions laneId={thread.id} gone={!!lane.gone} more={requestItems} />}
+        {actions(true, !requestItems)}
+        {single && thread && lane && !panel && <WorkToggle lane={lane} />}
+        {several && !panel && !listed && <TasksToggle request={request} onShow={() => showList(true)} />}
+      </>} />
     {single && thread && lane && <LaneNotices laneId={thread.id} gone={!!lane.gone} />}
   </>;
+  // Without a sidebar's room, one agent's page takes the conversation's place, and Close goes back.
+  const agentPanel = request && lane && (
+    <AgentPanel key={lane.threadId} request={request} lane={lane} review={review} big={big}
+      leading={big || compact ? leading : undefined} onReview={openReview ? { label: reviewWord, run: openReview } : undefined}
+      onClose={big ? () => laneView.leaveBig() : closePanel} />
+  );
+  const requestPanel = listed && (
+    <RequestPanel key={request.id} request={request} onHide={() => showList(false)} leading={compact ? leading : undefined}
+      onReview={openReview ? { label: reviewWord, run: openReview } : undefined} />
+  );
   const viewTitle = request ? requestTitle(request) : pageRequest ? requestTitle(pageRequest) : hostTitle ?? shared?.title ?? (work ? "Team work" : "New request");
 
   return (
     <div className="split flex h-full flex-col bg-surface-chrome tabular-nums">
       <div className="flex min-h-0 flex-1">
-        {/* An extra window is one page: no rail, no sidebar. */}
-        {/* The rail and the sidebar share one chrome column under the top row; with the sidebar away, the
-            rail's top cell is the traffic lights' room and the app's controls start the first strip. */}
-        {!own && <div className="flex shrink-0 flex-col">
-          {shown ? appControls : <div data-tauri-drag-region="deep" className={`h-10 w-10 shrink-0 bg-surface-chrome ${settings ? "" : "border-r border-hairline"}`} />}
+        {/* An extra window is one page: no sidebar. Its top row holds the traffic lights and the sidebar's switch, which
+            start the first strip while the sidebar is away. */}
+        {!own && <div className={`${shown ? "flex" : "hidden"} min-h-0 shrink-0 flex-col`}>
+          {shown && appControls}
           <div className="flex min-h-0 flex-1">
-            <Rail edge={!shown && !settings} place={place} onShortcuts={commands.context.ui.openShortcuts} onProjects={showProjects} onActivity={() => {
-              setHidden(false);
-              setPlace("activity");
-              const next = activityView(view, lastProjects.current, state.requests);
-              if (next) store.show(next);
-            }} />
-            <div className={`${shown ? "flex" : "hidden"} min-h-0 w-(--tree) shrink-0`}>
-              <Sidebar hidden={!shown} place={place} onSearch={() => commands.context.ui.openPalette()} />
-            </div>
+            <Sidebar hidden={!shown} onSearch={() => commands.context.ui.openPalette()} onShortcuts={() => commands.context.ui.openShortcuts?.()} />
           </div>
         </div>}
         <main className="flex min-w-0 flex-1 flex-col bg-surface-content">
@@ -395,13 +405,13 @@ export function Workbench() {
           {/* Settings draws its own column and strip ("Settings › page", close). */}
           {(!request || (review && !publication && !cloudReview && !comparing)) && !(view.kind === "bot" && shown) && !settings && (
             <ViewStrip leading={leading} title={viewTitle} context={request?.projectName ?? shared?.projectName}
-              tabs={request || shared ? undefined : { others: terminalTabs, value: view.kind === "terminal" ? `terminal:${view.id}` : "page", onChange: chooseTab,
+              tabs={request || shared ? undefined : { others: otherTabs, value: view.kind === "terminal" || view.kind === "browser" ? `${view.kind}:${view.id}` : "page", onChange: chooseTab,
                 own: pageRequest ? requestTab(pageRequest) : { label: viewTitle, title: viewTitle } }}
-              add={!own && !request && !shared && (view.kind === "terminal" || (!hostTitle && !work)) ? newTab as Required<typeof newTab> : undefined}>
+              add={!own && !request && !shared && (view.kind === "terminal" || view.kind === "browser" || (!hostTitle && !work)) ? newTab : undefined}>
               {request ? windowActions : <>
                 {!own && !held && pageOf(view) && windows?.supported() && (
-                  <button type="button" className={ICON_TRIGGER} aria-label="Open in new window" title={`Open in new window (${shortcutText("openWindow")})`}
-                    onClick={() => void windows.open(view)}><AppWindow size={15} aria-hidden /></button>
+                  <Tooltip shortcut={shortcutText("openWindow")}><button type="button" className={ICON_TRIGGER} aria-label="Open in new window"
+                    onClick={() => void windows.open(view)}><AppWindow size={15} aria-hidden /></button></Tooltip>
                 )}
                 {shared && <>
                   <Button variant="plain" onClick={() => store.show({ kind: "work" })}><ArrowLeft size={14} />Team work</Button>
@@ -444,100 +454,36 @@ export function Workbench() {
             view.kind === "terminal" ? (
               <ErrorBoundary key={view.id} scope="pane" what="The terminal">
                 <Suspense fallback={<p className="px-6 py-3 text-xs text-fg-secondary">Loading the terminal…</p>}>
-                  <TerminalPage id={view.id} quote={quoteBeside(store, own ? store.besideTerminal() : page)} />
+                  <TerminalPage id={view.id} quote={quoteBeside(store, own ? store.besideTabs() : page)} />
                 </Suspense>
+              </ErrorBoundary>
+            ) :
+            view.kind === "browser" ? (
+              <ErrorBoundary key={view.id} scope="pane" what="The browser tab">
+                <Suspense fallback={null}><BrowserPage id={view.id} /></Suspense>
               </ErrorBoundary>
             ) :
             view.kind === "machine" ? <MachinePage key={view.id} machine={view.id} /> :
             view.kind === "remote" ? <RemoteRequestPage key={`${view.machine}:${view.thread}`} machine={view.machine} thread={view.thread} /> :
             view.kind === "hosted" ? <HostedLane key={view.id} run={hosted} /> : work ? <WorkView /> : shared ? (
-            <div className="mx-auto h-full min-h-0 w-full max-w-[700px] py-6">
+            <div className="h-full min-h-0">
               <TeamRequest key={shared.id} item={shared} />
             </div>
           ) : !request ? <NewRequest key={state.requestPrefill?.suggestion ?? "new"} /> :
             review && comparing ? <RaceCompare key={request.id} request={request} leading={leading} actions={windowActions} /> :
             review && publication ? <Review key={request.id} request={request} publication={publication} leading={leading} actions={windowActions} /> :
             review && cloudReview ? <CloudReview key={request.id} request={request} leading={leading} actions={windowActions} /> :
-            !lane && !isGrid ? (
-            <div className="flex h-full min-h-0 flex-col">
-              {conversationStrip(true)}
-              <div className="mx-auto min-h-0 w-full max-w-[700px] flex-1">
-                <ThreadView key={request.id} request={request} />
-              </div>
-            </div>
-          ) : (
-            // Grid keeps the thread to about a third (the mockups' 424 of 1220, at least 280 px), with its own remembered size. The
-            // change of layout remounts the thread; its composer's words live in the store, so nothing is lost.
-            big && thread ? (
-              <WorkPane key={thread.id} laneId={thread.id} big branch={lane ? laneBranch(request, lane) : null} trailing={windowActions} />
-            ) : (panelAway && thread) || !lane ? (
-              // No agent yet (a plan being made, or one whose parts became requests of their own): nothing to show beside it.
-              <ThreadView key={request.id} request={request} followed={lane} header={conversationHeader(true)} composer />
-            ) :
-            <Split key={isGrid ? "grid" : "split"} direction="horizontal" label={isGrid ? "Resize thread and grid" : "Resize thread and agent"}
-              // One agent: the conversation leads and its work is a side panel (about a third).
-              {...(isGrid ? { name: "grid", initialSize: gridThreadShare(win.innerWidth, shown), minSizes: [30, 45] as [number, number] }
-                : single ? { name: "single", initialSize: 64, minSizes: [40, 24] as [number, number] } : {})}>
-              <ThreadView key={request.id} request={request} followed={lane}
-                header={conversationHeader(false)} composer={single || isGrid || !thread} />
-              {isGrid ? (
-                <div className="flex h-full min-h-0 flex-col">
-                  <GridView
-                    className="min-h-0 flex-1"
-                    trailing={windowActions}
-                    lanes={gridLanes}
-                    race={!!request.race}
-                    focusedId={request.followed}
-                    onFocus={(laneId) => {
-                      const target = request.lanes.find((item) => item.id === laneId || item.threadId === laneId);
-                      if (target) store.follow(request.id, target.threadId);
-                    }}
-                    onOpen={(laneId) => store.openLane(request.id, laneId)}
-                  />
-                </div>
-              ) : thread && single ? (
-                <WorkPane key={thread.id} laneId={thread.id} review={review} gone={!!lane?.gone}
-                  branch={lane ? laneBranch(request, lane) : null} trailing={state.team || spend || review ? actions(false, false) : undefined}
-                  onReview={openReview ? { label: reviewWord, run: openReview } : undefined} />
-              ) : thread ? (
-                <Workers request={request} closed={closed[request.id] ?? []}
-                  onClose={(id) => setClosed({ ...closed, [request.id]: [...(closed[request.id] ?? []), id] })} trailing={windowActions} />
-              ) : lane ? (
-                <section className="flex h-full flex-col" aria-label="Agent">
-                  <ViewStrip title={lane.name} drag>{windowActions}</ViewStrip>
-                  <div className="min-h-0 flex-1 overflow-auto p-6 wrap-anywhere">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <h2 className="mr-auto title-pane">{lane.name}</h2>
-                      {waiting && <StatusDot {...waiting.status} className="text-xs" />}
-                    </div>
-                    {lane.cloud && (
-                      <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
-                        <span className="inline-flex items-center gap-1.5"><Cloud size={14} />Cloud</span>
-                        {lane.cloud.model && (
-                          <>
-                            <span aria-hidden>·</span>
-                            <code className="font-mono text-xs">{modelLabel(lane.cloud.model)}</code>
-                          </>
-                        )}
-                        {lane.cloud.capMilli !== null && (
-                          <>
-                            <span aria-hidden>·</span>
-                            <span>{cloudCost({ costMilli: null, capMilli: lane.cloud.capMilli })}</span>
-                          </>
-                        )}
-                      </div>
-                    )}
-                    <Markdown className="selectable mt-4" text={lane.brief} />
-                    {waiting && !lane.cancelled && <p className="mt-2 text-xs text-fg-secondary">{waiting.step}</p>}
-                  </div>
-                </section>
-              ) : null}
-            </Split>
-          )}
+            agentPanel && (big || (panel && compact)) ? agentPanel : requestPanel && compact ? requestPanel : (
+              <Split key={request.id} direction="horizontal" label="Resize the conversation and the agent" name={several ? "tasks" : "agent"} initialSize={several ? 62 : 54} minSizes={[34, 26]}>
+                <ThreadView request={request} followed={lane} header={conversationHeader} review={openReview} />
+                {panel ? agentPanel : requestPanel || null}
+              </Split>
+            )
+          }
           </div>
         </main>
       </div>
-      {!own && <StatusBar />}
+      {!own && <StatusBar sidebar={shown} />}
       {over("removing") && <RemoveRequest />}
       {over("renaming") && <RenameRequest />}
       {over("noting") && <RequestNotes />}
@@ -559,46 +505,30 @@ export function Workbench() {
   );
 }
 
-/** The app menu and the sidebar switch: the top of the rail's and sidebar's column, or the start of the first strip while
- * the sidebar is hidden. The first 84 px are the traffic lights' (the window's title bar is an overlay on macOS); beside
- * the rail's own 40 px top cell, 44 px more. Beside Tasks and Automations, where the sidebar steps aside, no switch. */
+/** The top of the sidebar, or the start of the first strip while the sidebar is away: the traffic lights' room (84 px; the
+ *  window's title bar is an overlay on macOS), Back and Forward, and the sidebar's switch. Back and Forward stay out of
+ *  sight until the pointer or the keyboard is here (⌘[ and ⌘] work anywhere). */
 function AppControls({ hidden, toggle, onToggle }: { hidden: boolean; toggle: boolean; onToggle: () => void }) {
-  const [{ account }, store] = useStore();
+  const [, store] = useStore();
   const canBack = store.canGoBack();
   const canForward = store.canGoForward();
   return (
-    <div data-tauri-drag-region="deep" className={`flex h-10 shrink-0 items-center gap-1 border-r border-hairline bg-surface-chrome pr-2 ${hidden ? "pl-[44px]" : "pl-[84px]"}`}>
-      <Menu label="App menu" width="w-48" className="shrink-0" triggerClassName="flex h-7 shrink-0 items-center gap-1 whitespace-nowrap rounded-control px-1.5 font-medium hover:bg-hover"
-        trigger={<>
-          <img src={mark} alt="" width={15} height={15} draggable={false} className="size-[15px] dark:invert" />
-          <span className="ml-1">Vix Code</span><ChevronDown size={12} className="text-fg-secondary" />
-        </>}>
-        <MenuItem onClick={() => store.show({ kind: "settings", section: "general" })}>
-          Settings…<kbd className="ml-auto">{shortcutText("settings")}</kbd>
-        </MenuItem>
-        {/* The account, as the sidebar's footer has it: its address, then Sign out (or Sign in while signed out). */}
-        {account?.signedIn ? <>
-          <p role="presentation" className="mt-1 truncate border-t border-hairline px-2 pt-2 pb-1 text-xs text-fg-secondary" title={account.email ?? undefined}>{account.email}</p>
-          <MenuItem onClick={() => void store.signOut()}>Sign out</MenuItem>
-        </> : account && <MenuItem onClick={() => store.showSignIn()}>Sign in to Vixentio</MenuItem>}
-      </Menu>
-      {toggle && (
-        <Button variant="plain" aria-label="Toggle tree" title={`${hidden ? "Show" : "Hide"} sidebar ${shortcutText("toggleSidebar")}`} aria-expanded={!hidden} onClick={onToggle}>
-          <PanelLeft size={15} />
-        </Button>
-      )}
-      {/* Back and Forward (⌘[ ⌘]): where the work area has been. At the column's right end beside the sidebar, right after
-          the switch in the first strip. A disabled arrow lets the window drag through it. */}
-      <div className="ml-auto flex shrink-0 items-center">
-        <button type="button" aria-label="Back" title={`Back ${shortcutText("goBack")}`} disabled={!canBack} onClick={() => store.goBack()}
+    <div data-tauri-drag-region="deep" className={`group/controls flex h-12 shrink-0 items-center gap-0.5 border-r border-hairline bg-surface-chrome pr-2.5 pl-[84px] ${hidden ? "" : "w-(--tree)"}`}>
+      <div className="ml-auto flex shrink-0 items-center opacity-0 transition-opacity duration-150 group-hover/controls:opacity-100 focus-within:opacity-100">
+        <Tooltip shortcut={shortcutText("goBack")}><button type="button" aria-label="Back" disabled={!canBack} onClick={() => store.goBack()}
           className={`${ICON_TRIGGER} disabled:pointer-events-none disabled:text-fg-tertiary disabled:opacity-60`}>
           <ArrowLeft size={15} />
-        </button>
-        <button type="button" aria-label="Forward" title={`Forward ${shortcutText("goForward")}`} disabled={!canForward} onClick={() => store.goForward()}
+        </button></Tooltip>
+        <Tooltip shortcut={shortcutText("goForward")}><button type="button" aria-label="Forward" disabled={!canForward} onClick={() => store.goForward()}
           className={`${ICON_TRIGGER} disabled:pointer-events-none disabled:text-fg-tertiary disabled:opacity-60`}>
           <ArrowRight size={15} />
-        </button>
+        </button></Tooltip>
       </div>
+      {toggle && (
+        <Tooltip content={`${hidden ? "Show" : "Hide"} sidebar`} shortcut={shortcutText("toggleSidebar")}><button type="button" aria-label="Toggle sidebar" aria-expanded={!hidden} onClick={onToggle} className={`${ICON_TRIGGER} text-fg`}>
+          <PanelLeft size={15} />
+        </button></Tooltip>
+      )}
     </div>
   );
 }
@@ -627,73 +557,39 @@ function quoteBeside(store: Store, page: View): { into: string; add: QuoteInto }
   } };
 }
 
-/** A strip over a page that isn't a pane of tabs (Settings, Team work, a review): the same 40 px chrome row, its one
+/** A strip over a page that isn't a pane of tabs (Settings, Team work, a review): the same 48 px row, its one
  * title drawn as the chosen tab, the page's own buttons at the right. Its empty space drags the window. */
 function ViewStrip({ title, context, leading, children, drag = true, tabs, add }: {
   title: string; context?: string | null; leading?: ReactNode; children?: ReactNode; drag?: boolean;
-  /** The terminal tabs beside this page's own, and which of them is in front ("page": this one). */
+  /** The terminals and browser tabs beside this page's own, and which of them is in front ("page": this one). */
   tabs?: { others: PaneTab<string>[]; value: string; onChange: (value: string) => void; own: Omit<PaneTab<string>, "value"> };
-  /** What the "+" after the tabs does. */
-  add?: { onAdd: () => void; addLabel: string; addTitle?: string; addMenu?: ReactNode };
+  /** The "+" after the tabs, with its menu. */
+  add?: ReactNode;
 }) {
-  // With terminals open (or a "+" that can open one) the page's title is one tab among them.
+  // With other tabs open (or a "+" that can open one) the page's title is one tab among them.
   if (tabs && (tabs.others.length || add)) {
     const strip = { label: "Tabs", drag, leading, value: tabs.value, onChange: tabs.onChange, trailing: children,
       tabs: [{ value: "page", ...tabs.own }, ...tabs.others] };
-    return add ? <PaneTabs {...strip} {...add} /> : <PaneTabs {...strip} />;
+    return <PaneTabs {...strip} addMenu={add} />;
   }
   return (
-    <div data-tauri-drag-region={drag ? "deep" : undefined} className="flex h-10 shrink-0 items-stretch border-b border-hairline bg-surface-chrome">
+    <div data-tauri-drag-region={drag ? "deep" : undefined} className="flex h-12 shrink-0 items-stretch border-b border-hairline">
       {leading}
-      <div className="pointer-events-none relative flex min-w-0 items-center gap-1.5 border-r border-hairline bg-surface-content px-3 text-[13px]">
+      <div className="pointer-events-none ml-3.5 flex h-7 min-w-0 items-center gap-1.5 self-center rounded-control bg-selection px-2.5 text-[13px]">
         {context && <><span className="max-w-48 shrink-0 truncate text-fg-secondary">{context}</span><ChevronRight size={13} className="shrink-0 text-fg-tertiary" /></>}
-        <span className="truncate text-fg">{title}</span>
-        <span aria-hidden="true" className="absolute inset-x-0 bottom-0 h-0.5 bg-fg" />
+        <span className="truncate font-medium text-fg">{title}</span>
       </div>
       {children && <div data-tauri-drag-region={drag ? "deep" : undefined} className="ml-auto flex shrink-0 items-center gap-1 px-2">{children}</div>}
     </div>
   );
 }
 
-/** A plan's right column in Split: the worker you follow, and under it the next one that needs you or works
- * (`splitPanes`), each a pane with its own strip, conversation and composer. Below 320 px a pane, one only. */
-function Workers({ request, closed, onClose, trailing }: { request: Request; closed: string[]; onClose: (thread: string) => void; trailing: ReactNode }) {
-  const win = useWindow();
-  const column = useRef<HTMLDivElement>(null);
-  const [roomy, setRoomy] = useState(true);
-  useLayoutEffect(() => {
-    const element = column.current;
-    if (!element) return;
-    const observer = new win.ResizeObserver(([entry]) => setRoomy((entry?.contentRect.height ?? 0) >= 640));
-    observer.observe(element);
-    return () => observer.disconnect();
-  }, [win]);
-  const ids = splitPanes(request.lanes, request.followed ?? undefined, closed);
-  const panes = (roomy ? ids : ids.slice(0, 1)).flatMap((id) => request.lanes.find((lane) => lane.threadId === id) ?? []);
-  const [first, second] = panes;
-  return (
-    <div ref={column} className="h-full min-h-0">
-      {first && second ? (
-        <Split key={second.threadId} direction="vertical" label="Resize the two agents" name="workers" initialSize={50} minSizes={[30, 30]}>
-          <WorkerPane key={first.threadId} request={request} lane={first} composerLabel="Message to the agent" top trailing={trailing} />
-          <WorkerPane key={second.threadId} request={request} lane={second} composerLabel={`Message to ${second.name}`}
-            close={{ label: `Close ${second.name}`, run: () => onClose(second.threadId) }} />
-        </Split>
-      ) : first ? (
-        <WorkerPane key={first.threadId} request={request} lane={first} composerLabel="Message to the agent" top trailing={trailing} />
-      ) : null}
-    </div>
-  );
-}
-
-interface RequestMenuProps { request: Request; layout: WorkbenchView; canGrid: boolean; onLayout: (next: WorkbenchView) => void }
-
-function RequestMenu(props: RequestMenuProps) {
+function RequestMenu({ request }: { request: Request }) {
   const [state] = useStore();
-  const wide = !!newestBase(props.request, state);
+  const wide = !!newestBase(request, state);
   return (
-    <Menu label="Request actions" triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width={wide ? "w-72" : messagesHere(state.engine) && offersLaneMessages(props.request) ? "w-64" : "w-48"}>
-      <RequestItems {...props} />
+    <Menu label="Request actions" triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width={wide ? "w-72" : messagesHere(state.engine) && offersLaneMessages(request) ? "w-64" : "w-48"}>
+      <RequestItems request={request} />
     </Menu>
   );
 }
@@ -702,19 +598,12 @@ function RequestMenu(props: RequestMenuProps) {
 const newestBase = (request: Request, state: State) =>
   syncsBaseHere(state.engine) && !state.bases[request.id]?.waiting && canWaitForBase(request) ? baseBranch(request) ?? "base" : null;
 
-function RequestItems({ request, layout, canGrid, onLayout }: RequestMenuProps) {
+function RequestItems({ request }: { request: Request }) {
   const [state, store] = useStore();
   const { counts } = summariseRequest(request);
   const base = newestBase(request, state);
-  const nextView: WorkbenchView = layout === "grid" ? "split" : "grid";
   return (
     <>
-      {canGrid && (
-        <MenuItem onClick={() => onLayout(nextView)}>
-          {nextView === "grid" ? "Show Grid" : "Show Split"}
-          <kbd className="ml-auto">{shortcutText("grid")}</kbd>
-        </MenuItem>
-      )}
       <MenuItem disabled={!counts.running && !counts.needsYou && !counts.waiting && !counts.ready}
         onClick={() => void store.stopAll(request.id)}>Stop all</MenuItem>
       {offersMessageAll(request) && <MenuItem onClick={() => store.askMessageAll(request.id)}>Message every agent…</MenuItem>}

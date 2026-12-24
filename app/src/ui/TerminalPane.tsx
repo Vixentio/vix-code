@@ -5,6 +5,7 @@
 // (TerminalPage.tsx); a line under the tabs says which folder this one is in. Loaded lazily, so xterm.js stays out of
 // the first paint.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, FIELD, ICON_TRIGGER_SM, Menu, MenuItem, StatusDot, closeMenu } from "@vixentio/ui";
 import { Columns2, GitBranch, Maximize2, MessageSquarePlus, Minimize2, Plus, Search, SquareChevronRight, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent, type KeyboardEvent } from "react";
@@ -163,21 +164,21 @@ export default function TerminalPane({ lane, name, agentWorking, agents = null, 
           </Button>
         )}
         {terminals.tabs.length > 0 && <>
-          <button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label="Find in the terminal" title={`Find in the terminal (${shortcutText("findInTerminal")})`}
+          <Tooltip shortcut={shortcutText("findInTerminal")}><button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label="Find in the terminal"
             onClick={() => setFinding(true)}>
             <Search size={13} aria-hidden />
-          </button>
-          <button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={!!beside}
-            aria-label={beside ? "Show one terminal" : "Split the terminal"} title={beside ? "Show one terminal" : "Split the terminal"}
+          </button></Tooltip>
+          <Tooltip><button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={!!beside}
+            aria-label={beside ? "Show one terminal" : "Split the terminal"}
             onClick={toggleSplit} disabled={!beside && terminals.opening}>
             <Columns2 size={14} aria-hidden />
-          </button>
+          </button></Tooltip>
         </>}
-        <button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={big}
-          aria-label={big ? "Leave big terminal" : "Big terminal"} title={`${big ? "Leave big terminal" : "Big terminal"} (${shortcutText("bigTerminal")})`}
+        <Tooltip shortcut={shortcutText("bigTerminal")}><button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={big}
+          aria-label={big ? "Leave big terminal" : "Big terminal"}
           onClick={() => laneView.toggleBig(lane)}>
           {big ? <Minimize2 size={13} aria-hidden /> : <Maximize2 size={13} aria-hidden />}
-        </button>
+        </button></Tooltip>
       </div>
       {/* Which folder, always in view: the agent's copy, in the agent's colour. The person's own folder is another place
           and looks like one (TerminalPage.tsx). */}

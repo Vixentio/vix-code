@@ -1,35 +1,34 @@
 import { GLYPH_SHAPE, GLYPH_TOKEN, type GlyphKind } from "./stateGlyphs.ts";
 
 const INK: Record<(typeof GLYPH_TOKEN)[GlyphKind], string> = {
-  "vx-accent-text": "text-accent",
-  "vx-success": "text-success",
-  "vx-warning": "text-warning",
+  "vx-text-primary": "text-fg",
   "vx-danger": "text-danger",
   "vx-text-secondary": "text-fg-secondary",
   "vx-text-tertiary": "text-fg-tertiary",
 };
 
-/** A state's shape (stateGlyphs.ts), 10 px, for the eye only: the row's name says the state in words. */
+/** The Cube's faces: top, right, left. */
+const FACES = ["M7 1 12.2 4 7 7 1.8 4Z", "M12.2 4V10L7 13V7Z", "M7 7V13L1.8 10V4Z"];
+const CUBE = {
+  "cube-working": "vx-cube-working",
+  // The gap between a solid cube's faces is the surface showing through.
+  "cube-solid": "[&_path]:scale-[0.93] [&_path]:origin-center [&_path]:[transform-box:fill-box] [&_path]:fill-current [&_path]:stroke-none",
+  "cube-signal": "[&_path]:fill-signal",
+  "cube-dashed": "[&_path]:[stroke-dasharray:1.4_1.4]",
+} as const;
+
+/** A state's shape (stateGlyphs.ts), 14 px, for the eye only: the row's name says the state in words. */
 export function StateGlyph({ kind, className = "" }: { kind: GlyphKind; className?: string }) {
   const shape = GLYPH_SHAPE[kind];
   return (
-    <svg aria-hidden viewBox="0 0 10 10" data-state={kind}
-      className={`size-2.5 shrink-0 ${INK[GLYPH_TOKEN[kind]]} ${kind === "running" ? "animate-vx-pulse" : ""} ${className}`}
-      fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
-      {shape === "ring" && <circle cx="5" cy="5" r="3.4" strokeWidth="1.6" />}
-      {shape === "dot" && <circle cx="5" cy="5" r="3.6" fill="currentColor" stroke="none" />}
-      {shape === "question" && <>
-        <path d="M3.2 3.5a1.8 1.8 0 1 1 2.7 1.6c-.6.3-.9.7-.9 1.3v.2" strokeWidth="1.5" />
-        <circle cx="5" cy="8.7" r=".85" fill="currentColor" stroke="none" />
-      </>}
-      {shape === "cross" && <path d="M2.6 2.6l4.8 4.8M7.4 2.6 2.6 7.4" strokeWidth="1.6" />}
-      {shape === "bars" && <>
-        <rect x="2.4" y="2" width="1.9" height="6" rx=".6" fill="currentColor" stroke="none" />
-        <rect x="5.7" y="2" width="1.9" height="6" rx=".6" fill="currentColor" stroke="none" />
-      </>}
-      {shape === "dash" && <path d="M2.2 5h5.6" strokeWidth="1.6" />}
-      {shape === "dashed-ring" && <circle cx="5" cy="5" r="3.4" strokeWidth="1.2" strokeDasharray="1.8 1.4" />}
-      {shape === "square" && <rect x="2.6" y="2.6" width="4.8" height="4.8" rx="1" fill="currentColor" stroke="none" />}
+    <svg aria-hidden viewBox="0 0 14 14" data-state={kind}
+      className={`size-3.5 shrink-0 ${INK[GLYPH_TOKEN[kind]]} ${shape in CUBE ? CUBE[shape as keyof typeof CUBE] : ""} ${className}`}
+      fill="none" stroke="currentColor" strokeWidth="0.9" strokeLinecap="round" strokeLinejoin="round">
+      {shape in CUBE && FACES.map((d) => <path key={d} d={d} />)}
+      {shape === "cross" && <path d="M4 4l6 6M10 4l-6 6" strokeWidth="1.6" />}
+      {shape === "bars" && <path d="M5 4v6M9 4v6" strokeWidth="1.8" />}
+      {shape === "dashed-ring" && <circle cx="7" cy="7" r="4.2" strokeWidth="1.2" strokeDasharray="1.8 1.5" />}
+      {shape === "square" && <rect x="4.5" y="4.5" width="5" height="5" rx="1" fill="currentColor" stroke="none" />}
     </svg>
   );
 }

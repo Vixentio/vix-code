@@ -6,18 +6,20 @@
 
 import { inlineText, parseInline } from "./markdown.ts";
 import type { ChatItem } from "./thread.ts";
+import { editedFile, isLook, rowTools, type MergedEdits } from "./toolRows.ts";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 
-/** A row of the conversation as the list draws it: an item, or a lane's run of reads folded into one group. */
-export type LaneRow = ChatItem | { kind: "reads"; id: string; tools: ToolItem[] };
+/** A row of the conversation as the list draws it: an item, a lane's run of reads and searches folded into one group, or
+ *  its edits of one file on the first one's row. */
+export type LaneRow = ChatItem | MergedEdits | { kind: "reads"; id: string; tools: ToolItem[] };
 
 /** A row's key, the one the list gives its `<li data-key>`. */
 export const rowKey = (row: { kind: string; id: string }): string => row.kind + row.id;
 
 /**
- * The rows the list draws, in order. In a lane the first item (the request itself) is the thread's, and consecutive
- * reads fold into one group; outside a lane tools are shown elsewhere. A question still waiting is shown elsewhere too.
+ * The rows the list draws, in order. In a lane the first item (the request itself) is the thread's, consecutive reads
+ * and searches fold into one group, and edits of one file merge while only edits come between them; outside a lane tools are shown elsewhere. A question still waiting is shown elsewhere too.
  */
 /** A single agent's conversation, for `laneRows(…, true)` (which leaves the request, its first item, out): every item,
  *  with a failed start's notice only once a task exists. Slicing the request here as well hid the agent's first words. */
@@ -30,12 +32,34 @@ export function laneRows(items: readonly ChatItem[], lane: boolean): LaneRow[] {
   for (const item of lane ? items.slice(1) : items) {
     if ((item.kind === "tool" && !lane) || (item.kind === "question" && !item.resolved)) continue;
     const last = rows.at(-1);
-    if (lane && item.kind === "tool" && /^Read\b/i.test(item.summary)) {
+    if (lane && item.kind === "tool" && isLook(item.summary)) {
       if (last?.kind === "reads") last.tools.push(item);
       else rows.push({ kind: "reads", id: item.id, tools: [item] });
-    } else rows.push(item);
+      continue;
+    }
+    const path = lane && item.kind === "tool" ? editedFile(item.summary) : null;
+    if (path !== null && item.kind === "tool") {
+      const at = sameEdits(rows, path);
+      if (at >= 0) {
+        const row = rows[at] as ToolItem | MergedEdits;
+        rows[at] = { ...row, more: [...rowTools(row).slice(1), item] };
+        continue;
+      }
+    }
+    rows.push(item);
   }
   return rows;
+}
+
+/** The row of `path`'s edits in the run of edits the rows end with, or -1. */
+function sameEdits(rows: readonly LaneRow[], path: string): number {
+  for (let at = rows.length - 1; at >= 0; at--) {
+    const row = rows[at]!;
+    const edited = row.kind === "tool" ? editedFile(row.summary) : null;
+    if (edited === null) return -1;
+    if (edited === path) return at;
+  }
+  return -1;
 }
 
 /** One piece of a row's text a match can fall in: `field` names it ("text", "summary", "tool:<id>", …). */
@@ -78,7 +102,8 @@ export function rowFields(row: LaneRow): Field[] {
       return [{ field: "text", text: words }];
     }
     case "tool":
-      return [{ field: "summary", text: row.summary }, ...(row.reason ? [{ field: "reason", text: row.reason }] : [])];
+      return [{ field: "summary", text: row.summary }, ...rowTools(row).flatMap((tool, index) =>
+        tool.reason ? [{ field: index ? `reason:${tool.id}` : "reason", text: tool.reason }] : [])];
     case "reads":
       return row.tools.flatMap((tool) => [
         { field: `tool:${tool.id}`, text: tool.summary },

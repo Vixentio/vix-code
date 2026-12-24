@@ -221,3 +221,12 @@ export function remainingHunks(hunks: DiffHunk[], removed: (number | null)[]) {
     }];
   });
 }
+
+/** Why a file's diff has no lines, in words. */
+export const REASON_WORD: Record<string, string> = {
+  binary: "A binary file: no text to show.",
+  tooLarge: "Too large to show here.",
+  unavailable: "Its contents weren't kept.",
+  secret: "Not shown: it may hold a secret.",
+  sensitive: "Not shown: this kind of file can hold secrets.",
+};

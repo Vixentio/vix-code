@@ -1,120 +1,85 @@
-import { BusyRing, ContextMenu, MenuItem, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
-import { AppWindow, Brain, CircleDashed, Pin, Cloud, Folder, FolderPlus, Folders, Laptop, ListTodo, Plus, RotateCw, Search, ShieldAlert, SquarePen, SquareTerminal } from "lucide-react";
-import { useCallback, useEffect, useMemo, useState } from "react";
-
-import { named } from "../model/across.ts";
-import { agentKindOf, agentName } from "../model/agents.ts";
-import { engineHealth, NEEDS_RESTART, RESTART_WAITING } from "../model/engineHealth.ts";
-import { hostedAgentName } from "../model/host.ts";
-import { oneAgent } from "../model/coordinator.ts";
-import { laneAgent, laneStateWord, summariseRequest, type Lane, type Request } from "../model/request.ts";
-import { PAUSED } from "../model/laneControls.ts";
-import { byTeam } from "../model/work.ts";
-import { liveLine } from "../model/teamLive.ts";
-import type { ProjectGroup } from "../model/projectGroups.ts";
-import { THIS_HOST, workStateWord } from "../model/words.ts";
-import { KeepAwakeStatus } from "./KeepAwake.tsx";
-import { ProductMark } from "./AgentMarks.tsx";
-import { ActivityList } from "./ActivityList.tsx";
-import { AgentLimits, AgentsToday } from "./AgentLimits.tsx";
-import { BotsTree } from "./BotsTree.tsx";
-import { GoalsTree } from "./GoalsTree.tsx";
-import { signedOutNote } from "./firstRun.ts";
-import { GettingStarted } from "./GettingStarted.tsx";
-import { FolderTryStatus } from "./FolderTry.tsx";
-import { HostStatus } from "./HostRequestCard.tsx";
-import { ComputersLine, MonthMeterLine, useTeamGlance } from "./Glance.tsx";
-import { Face } from "./Team.tsx";
-import { Elapsed } from "./Elapsed.tsx";
-import { adjacentRow } from "./palette/items.ts";
+import { ContextMenu, ICON_TRIGGER, Menu, MenuItem, StateGlyph, StatusDot } from "@vixentio/ui";
 import {
-  activeAgents, agentNameFor, CLOUD_HOST, HOST, laneFacts, moreRowName, moreRowWords, projectRows, requestRowFacts, requestTitle, requestTree,
-  showHostedTreeAgent, treeBranch,
-} from "./selectors.ts";
-import { isTypingTarget, shortcutFor, shortcutText } from "./shortcuts.ts";
-import { clipAtWord, laneMeta, lineBudget, modelWord, nameBudget, shortAge } from "../model/treeText.ts";
+  AppWindow, Bell, Brain, ChartNoAxesColumn, Clock, Cloud, Ellipsis, FileText, FolderPlus, Folders, Goal, Keyboard, ListChecks, ListTodo, Pin, Plus,
+  RotateCw, Search, ShieldAlert, SlidersHorizontal, SquareTerminal, TextSearch,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+
+import { NO_WORDS } from "../goalStore.ts";
+import { named } from "../model/across.ts";
+import { oneAgent } from "../model/coordinator.ts";
+import { engineHealth, NEEDS_RESTART, RESTART_WAITING } from "../model/engineHealth.ts";
+import { workOfRequest } from "../model/follow.ts";
+import { hostedAgentName } from "../model/host.ts";
+import { PAUSED } from "../model/laneControls.ts";
+import type { ProjectGroup } from "../model/projectGroups.ts";
+import { summariseRequest, type Request } from "../model/request.ts";
+import { THIS_HOST } from "../model/words.ts";
+import { reorderKey, requestUnread } from "../model/workspaces.ts";
+import type { State, Store, View } from "../store.ts";
 import { newProjectTerminal } from "../terminal/actions.ts";
-import type { SidebarPlace } from "./rail.ts";
+import { waitingOnYou } from "./activity.ts";
+import { AgentLimits } from "./AgentLimits.tsx";
+import { BotsTree } from "./BotsTree.tsx";
+import { signedOutNote } from "./firstRun.ts";
+import { FolderTryStatus } from "./FolderTry.tsx";
+import { FollowItems } from "./Follow.tsx";
+import { GettingStarted } from "./GettingStarted.tsx";
+import { GoalsTree } from "./GoalsTree.tsx";
+import { HostStatus } from "./HostRequestCard.tsx";
+import { KeepAwakeStatus } from "./KeepAwake.tsx";
+import { adjacentRow } from "./palette/items.ts";
 import { RemoteTree } from "./RemotePages.tsx";
 import { RunningStatus } from "./Running.tsx";
-import { SECTION_HEAD, SectionHead } from "./SectionHead.tsx";
+import { HeadButton, HeadFold, NeedsCount, SECTION, SECTION_HEAD, SectionHead } from "./SectionHead.tsx";
+import {
+  activeAgents, CLOUD_HOST, HOST, laneFacts, moreRowName, moreRowWords, projectRows, requestAgent, requestTitle, requestTree, treeBranch,
+} from "./selectors.ts";
+import { isTypingTarget, shortcutFor, shortcutText } from "./shortcuts.ts";
+import { Face } from "./Team.tsx";
 import { Chevron, Tree, TreeItem, useFold } from "./Tree.tsx";
 import { rowName } from "./treeKeys.ts";
+import { useInbox } from "./useInbox.ts";
+import { useStore } from "./useStore.ts";
 import { useWindows } from "./useWindows.ts";
-import { FollowItems } from "./Follow.tsx";
-import { workOfRequest } from "../model/follow.ts";
 import { WindowItem } from "./WindowItem.tsx";
-import { laneUnread, pinnedFirst, reorderKey, requestUnread } from "../model/workspaces.ts";
 
 /** A request row's drag carries its id under this type, so other drops (files, text) are never taken for one. */
 const DRAG_TYPE = "application/x-vix-request";
-import type { Store } from "../store.ts";
-import { originLabel, originOf } from "../model/slack.ts";
-import { delivered } from "../model/pushOnly.ts";
-import { SlackIcon } from "./SlackOrigin.tsx";
-import { useStore } from "./useStore.ts";
 
-/** The agent a lane in the tree runs on, by its product's name. */
-function agentLabel(lane: Lane): string {
-  return lane.cloud && !agentKindOf(lane.cloud.backend) ? agentNameFor(lane.cloud.backend) : agentName(laneAgent(lane));
-}
-
-/** The agent whose mark a lane's row shows; none for a cloud backend that isn't an agent id. */
-function agentMarkOf(lane: Lane): string | null {
-  return lane.cloud && !agentKindOf(lane.cloud.backend) ? null : laneAgent(lane);
-}
-
-/** A 13 px title runs a little wider than the 12 px line the budgets count in: about 12 px over a row's title, so a
- *  title beside its right end's facts is cut at a word, never by the row's edge. */
-const TITLE_13 = 12;
-
-/** Whether a local lane's agent is held at a pause (the engine's `thread.pause`): its row says Paused and keeps no clock. */
+/** Whether a local lane's agent is held at a pause (the engine's `thread.pause`): its row says Paused. */
 type Held = (threadId: string) => boolean;
 const PAUSED_WORD = { word: PAUSED, tone: "waiting" } as const;
+const TRUST_WORD = { word: "Needs you", tone: "needs-you" } as const;
 
-function RequestItem({ request, selected, followed, held, store }: {
-  request: Request; selected: string | null; followed: string | null | undefined; held: Held; store: Store;
-}) {
+/** A request: its Cube and its title. Its agents are in its conversation, never under it here; what else there is to
+ *  know (its branch, its agent, what it waits for) is in its tooltip and its name. */
+function RequestItem({ request, selected, held, store }: { request: Request; selected: string | null; held: Held; store: Store }) {
   const title = requestTitle(request);
   const summary = summariseRequest(request);
-  // A coordinator's lanes are listed under it from the first one.
-  const expanded = request.lanes.length > 1 || (!!request.coordinator && request.lanes.length > 0);
-  const published = !!delivered(request.publication);
-  // A published request says so at its right end, where an age would be.
-  const showWord = published;
   const only = oneAgent(request) ? request.lanes[0]! : null;
   const paused = !!only && !only.cloud && held(only.threadId);
-  const status = paused ? PAUSED_WORD : summary.state;
-  const facts = requestRowFacts(request);
-  const clock = paused ? null : facts?.clock;
-  const fold = useFold(`request:${request.id}`, true);
-  // The branch its change was pushed to, or the one its copy was made from when that isn't the default: none invented,
-  // and no "from main" on every card.
+  const [{ environments }] = useStore();
+  // Its project file waits for the person's trust before anything starts.
+  const trust = environments.prompts.some((prompt) => prompt.request === request.id);
+  const status = trust ? TRUST_WORD : paused ? PAUSED_WORD : summary.state;
   const branch = treeBranch(request);
-  // A one-agent request's model, for its tooltip (its agents' rows show theirs).
   const model = only?.thread ? laneFacts(only.thread).model : null;
-  // The chosen request is an outlined object with its agents inside it, as the references group one.
+  const agent = requestAgent(request);
   const chosen = selected === request.id;
-  const now = Date.now();
-  // A one-agent request that isn't working says, in mono at its right end, how long ago its lane last changed (as an
-  // agent row does); a working one shows its clock there instead.
-  const age = !clock && !showWord && only?.thread && !only.gone ? shortAge(now - only.thread.updatedAt) : null;
   // In a window of its own: the row says so, and what happens there has been seen.
   const { windows } = useWindows();
   const apart = !!windows?.holder({ kind: "thread", id: request.id });
-  // News the person hasn't seen (an agent stopped after they last looked), never on the request they're looking at.
   // Part of one change across projects: a small mark, and the others' names in words.
   const beside = named(request.across?.parts.filter((part) => part.request !== request.id).map((part) => part.projectName) ?? []);
+  // News the person hasn't seen (an agent stopped after they last looked), never on the request they're looking at.
   const unread = !chosen && !apart && requestUnread(request);
   const [over, setOver] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
-  // What the trailing facts take from the title's room: a state word, the agent's mark, a clock, an age.
-  const trailing = (showWord ? status.word.length * 6.1 + 8 : 0) + (facts?.agent ? 20 : 0) + (clock ? 36 : 0) + (age ? age.length * 6.6 + 8 : 0);
   return <>
-    <TreeItem id={`request:${request.id}`} name={rowName(title, unread && "unread", request.pinned && "pinned", apart && "in its own window", beside && `with ${beside}`, facts?.agent, status.word)}
-      title={[title, paused ? PAUSED : summary.detail, model, branch, beside ? `One change with ${beside}` : null, request.pinned ? "Pinned" : null, apart ? "In its own window" : null].filter(Boolean).join(" · ")}
-      className={chosen ? `${OBJECT} tree-quiet my-1 p-0.5` : ""}
-      rowClassName={`items-start! rounded-card! py-1.5! ${chosen ? "pl-[5px]!" : "pl-2!"} ${over ? "bg-selection!" : ""}`} current={chosen && !expanded} fold={expanded ? fold : undefined}
+    <TreeItem id={`request:${request.id}`} name={rowName(title, unread && "unread", request.pinned && "pinned", apart && "in its own window", beside && `with ${beside}`, agent, status.word)}
+      title={[title, paused ? PAUSED : summary.detail, agent, model, branch, beside ? `One change with ${beside}` : null, request.pinned ? "Pinned" : null, apart ? "In its own window" : null].filter(Boolean).join(" · ")}
+      rowClassName={over ? "bg-selection!" : ""} current={chosen}
       onKeyDown={(event) => {
         const delta = reorderKey(event);
         if (delta === null) return;
@@ -134,59 +99,15 @@ function RequestItem({ request, selected, followed, held, store }: {
           if (dragged) { event.preventDefault(); store.dropRequest(dragged, request.id); }
         },
       }}
-      groupClassName={expanded ? "pb-0.5" : ""}
       onActivate={() => store.show({ kind: "thread", id: request.id })}
       row={<>
-        <span className="flex h-5 w-3.5 shrink-0 items-center justify-center"><StateGlyph kind={paused ? "paused" : status.tone} /></span>
-        <span className="flex min-w-0 flex-1 flex-col">
-          <span className="flex h-5 min-w-0 items-center gap-2">
-            <span className={`min-w-0 truncate text-fg ${unread ? "font-medium" : ""}`}>{clipAtWord(title, nameBudget(lineBudget(0, 30, trailing + TITLE_13 + (unread ? 10 : 0) + (request.pinned ? 16 : 0) + (apart ? 16 : 0) + (beside ? 16 : 0))))}</span>
-            {unread && <span aria-hidden title="Unread" className="size-1.5 shrink-0 rounded-full bg-fg" />}
-            {apart && <AppWindow aria-hidden size={11} className="shrink-0 text-fg-tertiary" />}
-            {beside && <Folders aria-hidden size={11} className="shrink-0 text-fg-tertiary" />}
-            {request.pinned && <Pin aria-hidden size={11} className="shrink-0 -rotate-45 text-fg-tertiary" />}
-            {/* The title takes what the trailing facts (a word, a mark, a clock, an age: each kept whole) leave. They are
-                in the item's name already (the clock is decoration), so a reader skips them. */}
-            {(showWord || facts?.agent || clock || age) && <span aria-hidden className="ml-auto flex min-w-0 items-center gap-2 text-xs text-fg-secondary">
-              {showWord && <span className="shrink-0">{status.word}</span>}
-              {/* An agent other than the default is its mark here (its name in the tooltip and the item's name). */}
-              {facts?.agent && <span className="flex shrink-0 items-center" title={facts.agent}>
-                {facts.agentKind ? <ProductMark kind={facts.agentKind} tone="quiet" size={12} /> : <span className="truncate">{facts.agent}</span>}
-              </span>}
-              {clock && <Elapsed facts={clock} />}
-              {age && <span className="shrink-0 font-mono text-[11px] text-fg-tertiary">{age}</span>}
-            </span>}
-          </span>
-          {/* A second line only for a branch worth naming (never "from main"), in mono. */}
-          {branch && <span className="truncate font-mono text-[11px] leading-4 text-fg-tertiary">{branch}</span>}
-        </span>
-      </>}>
-      {expanded ? pinnedFirst(request.lanes).map((lane) => {
-        const held_ = !lane.cloud && held(lane.threadId);
-        const word = held_ ? PAUSED_WORD : published && lane.writes ? summary.state : laneStateWord(lane, request.lanes);
-        const working = !held_ && word.tone === "running";
-        // At the right, in mono: the model the agent reported and the time since its lane last changed. The model goes
-        // first when the lane's name would be cut too short beside it; the age stays.
-        const facts_ = lane.thread ? laneFacts(lane.thread) : null;
-        const age = lane.thread && !lane.gone ? shortAge(now - lane.thread.updatedAt) : null;
-        const model = modelWord(facts_?.model);
-        // The row's words at about 6.6 px a character (13 px name, 11 px mono), after its indent, state, mark and gaps.
-        const meta = laneMeta(lane.name, model, age, 19);
-        return (
-          <TreeItem key={lane.id} id={`lane:${lane.threadId}`} name={rowName(lane.name, followed !== lane.threadId && laneUnread(request, lane) && "unread", lane.pinned && "pinned", agentLabel(lane), word.word)}
-            title={[lane.name, agentLabel(lane), facts_?.model, word.word].filter(Boolean).join(" · ")} rowClassName={`min-h-8! gap-2! text-fg-secondary ${chosen ? "pl-[27px]!" : "pl-[30px]!"}`}
-            current={followed === lane.threadId} onActivate={() => store.follow(request.id, lane.threadId)}
-            row={<>
-              {/* Its state beside its mark: a ring while it works, the state's shape otherwise. */}
-              <span className="flex w-3.5 shrink-0 justify-center">{working ? <BusyRing /> : <StateGlyph kind={held_ ? "paused" : word.tone} />}</span>
-              <ProductMark kind={agentMarkOf(lane) ?? ""} size={13} /><span className="min-w-0 flex-1 truncate">{lane.name}</span>
-              {!chosen && laneUnread(request, lane) && <span aria-hidden title="Unread" className="size-1.5 shrink-0 rounded-full bg-fg" />}
-              {lane.pinned && <Pin aria-hidden size={11} className="shrink-0 -rotate-45 text-fg-tertiary" />}
-              {meta && <span aria-hidden className="ml-auto shrink-0 pl-1 font-mono text-[11px] text-fg-tertiary">{meta}</span>}
-            </>} />
-        );
-      }) : undefined}
-    </TreeItem>
+        <StateGlyph kind={paused && !trust ? "paused" : status.tone} />
+        <span className={`min-w-0 flex-1 truncate ${unread ? "font-medium" : ""}`}>{title}</span>
+        {unread && <span aria-hidden title="Unread" className="size-1.5 shrink-0 rounded-full bg-fg" />}
+        {apart && <AppWindow aria-hidden size={12} className="shrink-0 text-fg-tertiary" />}
+        {beside && <Folders aria-hidden size={12} className="shrink-0 text-fg-tertiary" />}
+        {request.pinned && <Pin aria-hidden size={12} className="shrink-0 -rotate-45 text-fg-tertiary" />}
+      </>} />
     {menu && (
       <ContextMenu key={`${menu.x} ${menu.y}`} at={menu} label={`${title} actions`} onClose={() => setMenu(null)}>
         <WindowItem view={{ kind: "thread", id: request.id }} />
@@ -200,16 +121,12 @@ function RequestItem({ request, selected, followed, held, store }: {
   </>;
 }
 
-/** A heading's right end: a ring while one of its agents works and it is folded (open, its rows show that), how many
- *  requests it holds in mono, and the turned chevron while folded. The count is in the item's name already. */
-function HeadFacts({ count, working, open, unfold }: { count: number; working: boolean; open: boolean; unfold?: () => void }) {
-  if (!count && open) return null;
+/** A folded label's right end: the working Cube while one of its agents works, and how many requests it holds. Open, its
+ *  rows say both. The count is in the item's name already. */
+function FoldedFacts({ count, working }: { count: number; working: boolean }) {
   return (
-    <span aria-hidden className="ml-auto flex shrink-0 items-center gap-1.5 pl-2 font-normal text-fg-tertiary">
-      {working && !open && <BusyRing className="size-3!" />}
-      {count > 0 && <span className="font-mono text-[11px] tabular-nums">{count}</span>}
-      {!open && (unfold ? <button type="button" tabIndex={-1} className="-m-1 grid size-5 place-items-center rounded-control hover:bg-hover hover:text-fg"
-        onClick={(event) => { event.stopPropagation(); unfold(); }}><Chevron open={false} size={12} /></button> : <Chevron open={false} size={12} />)}
+    <span aria-hidden className="flex shrink-0 items-center gap-1.5 pl-2 tabular-nums">
+      {working && <StateGlyph kind="running" />}{count > 0 && count}
     </span>
   );
 }
@@ -220,165 +137,178 @@ type Folder = { id: string; name: string; requests: Request[] };
 const requestCount = (count: number) => (count ? `${count} ${count === 1 ? "request" : "requests"}` : null);
 
 /**
- * A project's requests: every one that works, asks the person or waits
+ * A project: its name as a plain label over its requests: every one that works, asks the person or waits
  * for review, and the three most recent others (`projectRows`). The rest fold behind one quiet "n more" row that opens
  * in place ("Show fewer" folds it back) and stays as the person left it for the session. The selected request always
  * shows; J, K and the palette reach the folded ones (opening one shows it), and so does type-ahead (Tree.tsx).
  */
-function FolderItem({ folder, title, cloud = false, nested = false, open, selected, followed, held, asks, store }: {
-  folder: Folder; title?: string; cloud?: boolean; nested?: boolean; open: boolean; selected: string | null;
-  followed: string | null | undefined; held: Held; asks: ReadonlySet<string>; store: Store;
+function FolderItem({ folder, title, cloud = false, tight = false, open, selected, held, asks, store }: {
+  folder: Folder; title?: string; cloud?: boolean;
+  /** An empty project right after another: the two labels stand together. */
+  tight?: boolean;
+  open: boolean; selected: string | null; held: Held; asks: ReadonlySet<string>; store: Store;
 }) {
+  const [state] = useStore();
   const fold = useFold(`folder:${folder.id}`, true);
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const { shown, folded } = projectRows(folder.requests, { now: Date.now(), selected, asks });
-  // The head counts every request the project holds, folded or not.
+  // The label counts every request the project holds, folded or not.
   const count = folder.requests.length;
-  return (
-    <TreeItem id={`folder:${folder.id}`} name={rowName(folder.name, requestCount(count))} title={title} className={nested ? "mt-0.5" : "mt-1.5"} rowClassName="group/folder min-h-8! pl-2! font-medium text-fg" fold={fold}
-      // A click on this computer's project opens New request in it and leaves its requests as they are: the folder's
-      // icon, a chevron under the pointer, folds them (← and → from the keyboard). A cloud project only folds.
-      foldsApart={!cloud} onActivate={cloud ? undefined : () => { store.pickProject(folder.id); store.show({ kind: "new" }); }}
-      row={<>{cloud ? <Cloud aria-hidden size={15} className="shrink-0 text-fg-secondary" /> : (
-        <button type="button" tabIndex={-1} aria-hidden title={fold.open ? `Hide ${folder.name}’s requests` : `Show ${folder.name}’s requests`}
-          className="-m-1 grid size-[23px] shrink-0 place-items-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg"
-          onClick={(event) => { event.stopPropagation(); fold.set(!fold.open); }}>
-          <Folder size={15} className="group-hover/folder:hidden" /><span className="hidden group-hover/folder:block"><Chevron open={fold.open} size={14} /></span>
-        </button>
-      )}<span className="truncate">{folder.name}</span>
-        {/* For the pointer; the keyboard's way is ⌃⇧` and the palette, so the tree keeps one tab stop. */}
-        {!cloud && (
-          <button type="button" tabIndex={-1} aria-hidden title={`New terminal in ${folder.name}`} data-new-terminal={folder.id}
-            className="ml-auto hidden size-6 shrink-0 items-center justify-center rounded-control text-fg-tertiary group-hover/folder:flex hover:bg-hover hover:text-fg"
-            onClick={(event) => { event.stopPropagation(); void newProjectTerminal(store, folder.id); }}>
-            <SquareTerminal size={14} />
-          </button>
-        )}
-        <HeadFacts count={count} working={activeAgents(folder.requests) > 0} open={fold.open} unfold={cloud ? undefined : () => fold.set(true)} /></>}>
-      {!cloud && <MemoryItem folder={folder.id} store={store} />}
-      {shown.map((request) => <RequestItem key={request.id} request={request} selected={selected} followed={followed} held={held} store={store} />)}
+  const memory = cloud ? null : projectMemory(state, folder.id);
+  const newRequest = () => { store.pickProject(folder.id); store.show({ kind: "new" }); };
+  const toggle = `${fold.open ? "Hide" : "Show"} ${folder.name}’s requests`;
+  return <>
+    <TreeItem id={`folder:${folder.id}`} name={rowName(folder.name, requestCount(count))} title={title} className={tight ? "" : SECTION} rowClassName={`group/folder ${SECTION_HEAD}`} fold={fold}
+      // A click on this computer's project opens New request in it and leaves its requests as they are: the chevron
+      // under the pointer folds them (← and → from the keyboard). A cloud project only folds.
+      foldsApart={!cloud} onActivate={cloud ? undefined : newRequest}
+      rowProps={cloud ? undefined : { onContextMenu: (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } }}
+      row={<><span className="min-w-0 truncate">{folder.name}</span>
+        {cloud && <Cloud aria-hidden size={12} className="shrink-0" />}
+        {count > 0 && <HeadFold fold={fold} title={toggle} group="folder" />}
+        <span className="flex-1" />
+        {!fold.open && <FoldedFacts count={count} working={activeAgents(folder.requests) > 0} />}
+        {/* For the pointer; the keyboard's ways are Return, ⌃⇧` and the palette, so the tree keeps one tab stop. */}
+        {!cloud && <span className="hidden shrink-0 items-center group-hover/folder:flex">
+          <HeadButton title={`New terminal in ${folder.name}`} data-new-terminal={folder.id} onClick={() => void newProjectTerminal(store, folder.id)}><SquareTerminal size={14} /></HeadButton>
+          <HeadButton title={`New request in ${folder.name}`} onClick={newRequest}><Plus size={14} /></HeadButton>
+        </span>}</>}>
+      {memory && (memory.waiting > 0 || memory.current) && <MemoryItem folder={folder.id} memory={memory} store={store} />}
+      {shown.map((request) => <RequestItem key={request.id} request={request} selected={selected} held={held} store={store} />)}
       {folded.length > 0 && (
-        // Quiet, in the rows' own column: its chevron where their state sits, its words where their titles start. The
+        // Quiet, in the rows' own column: its chevron where their Cube sits, its words where their titles start. The
         // tree's type-ahead looks inside it while it's folded (`reach`), and opens it to show the row it finds.
         <TreeItem id={`more:${folder.id}`} name={moreRowName(folded.length, open)} reach
-          rowClassName="min-h-7! pl-2! text-xs font-medium text-fg-tertiary hover:text-fg-secondary"
+          rowClassName="text-xs text-fg-tertiary hover:text-fg-secondary"
           fold={{ open, set: (next) => store.setMoreOpen(folder.id, next) }}
-          row={<><span className="flex w-3.5 shrink-0 justify-center"><Chevron open={open} size={12} /></span>
+          row={<><span className="flex w-4 shrink-0 justify-center"><Chevron open={open} size={12} /></span>
             <span aria-hidden>{moreRowWords(folded.length, open)}</span></>}>
-          {folded.map((request) => <RequestItem key={request.id} request={request} selected={selected} followed={followed} held={held} store={store} />)}
+          {folded.map((request) => <RequestItem key={request.id} request={request} selected={selected} held={held} store={store} />)}
         </TreeItem>
       )}
     </TreeItem>
-  );
+    {menu && (
+      <ContextMenu key={`${menu.x} ${menu.y}`} at={menu} label={`${folder.name} actions`} onClose={() => setMenu(null)}>
+        <MenuItem onClick={newRequest}>New request</MenuItem>
+        <MenuItem onClick={() => void newProjectTerminal(store, folder.id)}>New terminal</MenuItem>
+        {memory && <MenuItem onClick={() => store.show(memory.view)}>Team memory</MenuItem>}
+        {count > 0 && <MenuItem onClick={() => fold.set(!fold.open)}>{fold.open ? "Hide requests" : "Show requests"}</MenuItem>}
+      </ContextMenu>
+    )}
+  </>;
 }
 
-/** A team project's memory, first under its folder: what waits for a decision in the warning's colour. Left out for a
- *  folder that isn't a team project, while signed out, and when the server has no team memory. */
-function MemoryItem({ folder, store }: { folder: string; store: Store }) {
-  const [state] = useStore();
+/** A team project's memory: its page, how much waits for a decision, and whether it is open. None for a folder that
+ *  isn't a team project, while signed out, and when the server has no team memory. */
+function projectMemory(state: State, folder: string) {
   const link = state.account?.signedIn && state.teamMemory.available !== false
     ? state.teamProjects.find((each) => each.localProjectIds?.includes(folder)) : undefined;
   if (!link) return null;
-  const waiting = state.teamMemory.counts[`${link.share}:${link.project}`]?.asked ?? 0;
-  const view = state.view;
-  const current = view.kind === "memory" && view.share === link.share && view.project === link.project;
+  const { view } = state;
+  return {
+    link, view: { kind: "memory", share: link.share, project: link.project } as const,
+    waiting: state.teamMemory.counts[`${link.share}:${link.project}`]?.asked ?? 0,
+    current: view.kind === "memory" && view.share === link.share && view.project === link.project,
+  };
+}
+
+/** The memory's row, only while something in it waits for a decision (or it is open); else it is in the label's menu and
+ *  the palette. */
+function MemoryItem({ folder, memory, store }: { folder: string; memory: NonNullable<ReturnType<typeof projectMemory>>; store: Store }) {
+  const { link, waiting } = memory;
   return (
     <TreeItem id={`memory:${folder}`} name={rowName("Memory", waiting ? `${waiting} waiting for a decision` : null)}
-      title={`${link.name}'s team memory${link.teamTitle ? ` · ${link.teamTitle}` : ""}`} rowClassName="min-h-8! gap-2! pl-[30px]! text-fg-secondary"
-      current={current} onActivate={() => store.show({ kind: "memory", share: link.share, project: link.project })}
+      title={`${link.name}'s team memory${link.teamTitle ? ` · ${link.teamTitle}` : ""}`}
+      current={memory.current} onActivate={() => store.show(memory.view)}
       row={<>
-        <span className="flex w-3.5 shrink-0 justify-center"><Brain aria-hidden size={13} /></span>
+        <span className="flex w-4 shrink-0 justify-center text-fg-secondary"><Brain aria-hidden size={14} /></span>
         <span className="min-w-0 flex-1 truncate">Memory</span>
-        {waiting > 0 && <span aria-hidden className="ml-auto shrink-0 font-mono text-[11px] text-warning tabular-nums">{waiting}</span>}
+        <NeedsCount count={waiting} />
       </>} />
   );
 }
 
-/** A group of projects (the person's, Settings › Projects): its name over its projects, each as it is on its own, and
- *  how many requests they hold together. Folded, it keeps its place and says when one of its agents works. */
-function GroupItem({ group, folders, count, moreOpen, selected, followed, held, asks, store }: {
+/** A group of projects (the person's, Settings › Projects): its name over its projects, each as it is on its own.
+ *  Folded, it keeps its place and says when one of its agents works. */
+function GroupItem({ group, folders, count, moreOpen, selected, held, asks, store }: {
   group: ProjectGroup; folders: (Folder & { root?: string })[]; count: number; moreOpen: Record<string, boolean>;
-  selected: string | null; followed: string | null | undefined; held: Held; asks: ReadonlySet<string>; store: Store;
+  selected: string | null; held: Held; asks: ReadonlySet<string>; store: Store;
 }) {
   const fold = useFold(`group:${group.id}`, true);
   const working = activeAgents(folders.flatMap((folder) => folder.requests)) > 0;
   return (
     <TreeItem id={`group:${group.id}`} name={rowName(group.name, requestCount(count))} title={`${group.name} · ${folders.map((folder) => folder.name).join(", ")}`}
-      className="mt-1.5" rowClassName="min-h-8! pl-2! font-medium text-fg" fold={fold} groupClassName="pl-3"
-      row={<><Folders aria-hidden size={15} className="shrink-0 text-fg-secondary" /><span className="truncate">{group.name}</span>
-        <HeadFacts count={count} working={working} open={fold.open} /></>}>
+      className={SECTION} rowClassName={`group/folder ${SECTION_HEAD} font-medium text-fg-secondary!`} fold={fold} groupClassName="pl-2"
+      row={<><span className="min-w-0 truncate">{group.name}</span><HeadFold fold={fold} title={`${fold.open ? "Hide" : "Show"} ${group.name}’s projects`} group="folder" />
+        <span className="flex-1" />{!fold.open && <FoldedFacts count={count} working={working} />}</>}>
       {folders.map((folder) => (
-        <FolderItem key={folder.id} folder={folder} nested title={`${folder.root ?? folder.name} · ${HOST}`} open={!!moreOpen[folder.id]}
-          selected={selected} followed={followed} held={held} asks={asks} store={store} />
+        <FolderItem key={folder.id} folder={folder} tight title={`${folder.root ?? folder.name} · ${HOST}`} open={!!moreOpen[folder.id]}
+          selected={selected} held={held} asks={asks} store={store} />
       ))}
     </TreeItem>
   );
 }
 
-/** Team work and each team's shared requests (folded by default). */
-function TeamWork({ store }: { store: Store }) {
-  const [state] = useStore();
-  const fold = useFold("team-work", true);
-  const count = state.work.loadedAt ? state.work.items.length : null;
+/** Teammates' runs on this computer, while there are any: a label over them, each as a request is. */
+function HostedRuns({ tasks, current, store }: { tasks: State["host"]["live"]["tasks"]; current: string | null; store: Store }) {
+  const fold = useFold("hosted", true);
+  if (!tasks.length) return null;
+  const label = `For your team, on ${THIS_HOST.inSentence}`;
   return (
-    // A group of Projects drawn as a project is: its icon, its name, and how many shared requests it holds.
-    <TreeItem id="team-work" name={rowName("Team work", count)} className="mt-1.5" rowClassName="min-h-8! pl-2! font-medium text-fg" fold={fold}
-      current={state.view.kind === "work"} onActivate={() => store.show({ kind: "work" })}
-      row={<><ListTodo aria-hidden size={15} className="text-fg-secondary" /><span className="truncate">Team work</span>
-        {!!count && <span aria-hidden className="ml-auto shrink-0 font-mono text-[11px] font-normal text-fg-tertiary tabular-nums">{count}</span>}</>}>
-      {byTeam(state.work.items).map(({ team, items }) => <TeamWorkGroup key={team} team={team} items={items} store={store} />)}
-    </TreeItem>
-  );
-}
-
-function TeamWorkGroup({ team, items, store }: { team: string; items: ReturnType<typeof byTeam>[number]["items"]; store: Store }) {
-  const [state] = useStore();
-  const fold = useFold(`team:${team}`, false);
-  return (
-    // A team under Team work reads as its child, as a request reads under its project: its name in the row's own ink.
-    <TreeItem id={`team:${team}`} name={rowName(team, items.length)} className="text-fg-secondary" rowClassName="min-h-8! pl-2!" fold={fold}
-      row={<><Chevron open={fold.open} size={12} /><span className="truncate">{team}</span>
-        <span aria-hidden className="ml-auto shrink-0 pl-2 font-mono text-[11px] font-normal text-fg-tertiary tabular-nums">{items.length}</span></>}>
-      {items.map((item) => {
-        // A teammate's run, live (teamLiveStore.ts): the agent's word and where it runs, while it runs.
-        const live = liveLine(state.teamLive.cards[item.id]);
-        const status = live?.status ?? workStateWord(item.state);
-        const said = live?.where ? `${status.word} · ${live.where}` : status.word;
-        const origin = originOf(state.slack.origins, item.id);
-        const words = origin ? `${said} · ${originLabel(origin)}` : said;
-        return <TreeItem key={item.id} id={`work:${item.id}`} name={rowName(item.title, words)} title={item.title + " · " + words}
-          rowClassName="min-h-8! pl-6! text-fg-secondary" disabled={!item.share} current={state.view.kind === "shared" && state.view.item.id === item.id}
-          onActivate={() => store.openWork(item)}
-          row={<><StateGlyph kind={status.tone} /><span className="truncate">{clipAtWord(item.title, nameBudget(lineBudget(24, 22, origin ? 20 : 0)))}</span>
-            {origin && <SlackIcon origin={origin} className="ml-auto pl-2" />}</>} />;
+    <TreeItem id="hosted" name={rowName(label, String(tasks.length))} className={SECTION} rowClassName={`group ${SECTION_HEAD}`} fold={fold} row={<SectionHead label={label} fold={fold} />}>
+      {tasks.map((run) => {
+        const words = [run.asker, run.title || "Hosted run", hostedAgentName(run), run.status?.word];
+        return <TreeItem key={run.id} id={`hosted:${run.id}`} name={rowName(...words)} title={words.filter(Boolean).join(" · ")}
+          current={current === run.id} onActivate={() => store.show({ kind: "hosted", id: run.id })}
+          row={<>
+            <StateGlyph kind={run.status?.tone ?? "waiting"} />
+            <span className="min-w-0 flex-1 truncate">{run.title || "Hosted run"}</span>
+            {run.asker && <Face small name={run.asker} />}
+          </>} />;
       })}
     </TreeItem>
   );
 }
 
-export function Sidebar({ hidden, place = "projects", onSearch }: { hidden: boolean; place?: SidebarPlace; onSearch: () => void }) {
+/** One of the places over the tree: an icon and a word, its key or its count at the right. */
+function Place({ icon, label, name, current = false, title, onClick, children }: {
+  icon: ReactNode; label: string; name?: string; current?: boolean; title?: string; onClick: () => void; children?: ReactNode;
+}) {
+  return (
+    <button type="button" className="tree-row" aria-label={name} title={title} aria-current={current ? "page" : undefined} onClick={onClick}>
+      <span aria-hidden className="flex w-4 shrink-0 justify-center text-fg-secondary">{icon}</span>
+      <span className="min-w-0 flex-1 truncate">{label}</span>{children}
+    </button>
+  );
+}
+
+/**
+ * The one column beside the work: Search, New request, Needs you and Automations, then the bots, the goals (when there are
+ * any) and each project's requests under its name. At its foot Getting started, Settings and More, which holds the
+ * places opened now and then. Agents are never listed here: they are in their request's conversation.
+ */
+export function Sidebar({ hidden, onSearch, onShortcuts }: { hidden: boolean; onSearch: () => void; onShortcuts: () => void }) {
   const [state, store] = useStore();
-  const { order, requests, projects, environments, projectGroups } = state;
+  const { order, requests, projects, environments, projectGroups, view } = state;
   const { sections, folders, cloudFolders } = useMemo(() => requestTree({ order, requests, projects, environments, projectGroups }),
     [order, requests, projects, environments, projectGroups]);
-  const { tasks } = state.host.live;
-  const hosted = state.view.kind === "hosted" ? state.view.id : null;
-  const selected = state.view.kind === "thread" ? state.view.id : null;
-  const followed = selected ? requests[selected]?.followed : null;
+  const hosted = view.kind === "hosted" ? view.id : null;
+  const selected = view.kind === "thread" ? view.id : null;
   const { laneControls } = state;
   const held = useCallback<Held>((threadId) => laneControls[threadId]?.pause === "held", [laneControls]);
-  const projectsFold = useFold("projects", true);
   // Requests that ask the person to trust a project file: a question, so their project always shows them.
   const asks = useMemo(() => new Set(environments.prompts.map((prompt) => prompt.request)), [environments.prompts]);
+  const waiting = waitingOnYou(useInbox());
 
-  // j / k follow the next or previous lane (⌘N and ⌘, are the app's, in palette/useCommands.ts). The tree's own
-  // type-ahead takes a letter only when a row starts with it, and then this shortcut doesn't fire (shortcutFor).
+  // J and K open the next or previous request, or the next agent while one is open on the right (⌘N and ⌘, are the
+  // app's, in palette/useCommands.ts). The tree's own type-ahead takes a letter only when a row starts with it, and then
+  // this shortcut doesn't fire (shortcutFor).
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
       const id = shortcutFor(event, ["nextLane", "previousLane"], isTypingTarget(event.target));
       if (!id) return;
-      // On a full page (Tasks, Automations, Settings) the sidebar has stepped aside: J and K are that page's.
-      const kind = store.get().view.kind;
-      if (kind === "tasks" || kind === "pull" || kind === "automations" || kind === "settings" || kind === "hosting") return;
+      // Pages with a list of their own (Tasks, Automations, Needs you) and Settings take J and K themselves.
+      if (["tasks", "pull", "automations", "asks", "settings", "hosting"].includes(store.get().view.kind)) return;
       const next = adjacentRow({ view: store.get().view, requests, order, projects, projectGroups }, id === "nextLane" ? 1 : -1);
       if (next) {
         event.preventDefault();
@@ -391,126 +321,115 @@ export function Sidebar({ hidden, place = "projects", onSearch }: { hidden: bool
   }, [order, requests, projects, projectGroups, store]);
 
   const empty = folders.length === 0 && cloudFolders.length === 0;
+  const signedIn = !!state.account?.signedIn;
+  const more = ["tasks", "pull", "work", "pages", "page", "usage", "search", "session"].includes(view.kind);
+  const at = (kind: View["kind"]) => (view.kind === kind ? "page" : undefined);
   return (
-    // In order: Search, Bots, then Projects (New request, this computer's projects with their
-    // requests, the cloud's, Team work). Activity, Usage and Settings are the rail's.
     <nav aria-label="Sidebar" hidden={hidden} className="flex w-(--tree) shrink-0 flex-col border-r border-hairline bg-surface-chrome">
-     {/* The rail's Activity swaps the column's content for its list; the work area keeps what it shows. */}
-     {place === "activity" ? <ActivityList /> : <>
-     <div className="min-h-0 flex-1 overflow-auto px-3 pt-1 pb-3">
-      {/* A quiet filled field, as the references draw it; its key is in its title and the shortcuts sheet. */}
-      <button className="tree-row min-h-8! rounded-card! bg-surface-raised text-fg-tertiary hover:bg-selection!" title={`Search ${shortcutText("palette")}`} onClick={onSearch}>
-        <Search size={15} />Search
-      </button>
-      {/* The checklist: under Search, over the bots, until it's done or hidden. */}
-      <GettingStarted />
-      <Tree label="Bots and projects" reveal={`${selected}|${followed}|${hidden}|${hosted}`}>
-        <BotsTree />
-        <GoalsTree />
-        {/* A hairline across the column between the bots and the projects, as the reference draws it. */}
-        <TreeItem id="projects" name="Projects" fold={projectsFold}
-          className="tree-quiet -mx-3 mt-3 border-t border-hairline px-3 pt-3"
-          rowClassName={`group ${SECTION_HEAD}`}
-          row={<SectionHead label="Projects" fold={projectsFold} action={{ label: "New project…", run: () => store.newProject.open(), icon: <Plus size={14} /> }} />}>
-          {/* Named for what it opens: the New request page, where a request
-              gets its project and agent. It holds no requests itself. */}
-          <TreeItem id="home" name="New request" title={`Write a request for an agent, then choose its project ${shortcutText("newRequest")}`}
-            current={state.view.kind === "new"} rowClassName="min-h-8! pl-2! font-medium text-fg" onActivate={() => store.show({ kind: "new" })}
-            row={<><SquarePen aria-hidden size={15} className="text-fg-secondary" />New request</>} />
-          {tasks.map((run) => {
-            const agent = showHostedTreeAgent(run) ? hostedAgentName(run) : null;
-            return <TreeItem key={run.id} id={`hosted:${run.id}`} name={rowName(run.asker, run.title || "Hosted run", agent, run.status?.word)}
-              rowClassName="min-h-8! pl-2! text-fg-secondary" title={[run.asker, run.title, hostedAgentName(run), run.status?.word].filter(Boolean).join(" · ")}
-              current={hosted === run.id} onActivate={() => store.show({ kind: "hosted", id: run.id })}
-              row={<>
-                {run.asker && <Face small name={run.asker} />}
-                <span className="min-w-0 flex-1 truncate">{run.title || "Hosted run"}</span>
-                {/* As a local one-lane request does: the agent is named only when it isn't Claude Code, so the title keeps the row. */}
-                {agent && <span className="inline-flex max-w-[40%] shrink-0 items-center gap-1.5 truncate text-xs" title={agent}>
-                  {run.backend ? <ProductMark kind={run.backend} tone="quiet" size={12} /> : agent}
-                </span>}
-                {run.status && <StateGlyph kind={run.status.tone} />}
-              </>} />;
-          })}
+      <div className="shrink-0 px-2.5">
+        <Place icon={<Search size={15} />} label="Search" title={`Search ${shortcutText("palette")}`} onClick={onSearch}><kbd aria-hidden>{shortcutText("palette")}</kbd></Place>
+        <Place icon={<Plus size={15} />} label="New request" current={view.kind === "new"} title={`Write a request for an agent, then choose its project ${shortcutText("newRequest")}`}
+          onClick={() => store.show({ kind: "new" })}><kbd aria-hidden>{shortcutText("newRequest")}</kbd></Place>
+        <Place icon={<Bell size={15} />} label="Needs you" name={waiting ? `Needs you, ${waiting}` : "Needs you"} title={`Needs you ${shortcutText("goNeedsYou")}`}
+          current={view.kind === "asks"} onClick={() => store.show({ kind: "asks" })}><NeedsCount count={waiting} /></Place>
+        <Place icon={<Clock size={15} />} label="Automations" current={view.kind === "automations"} onClick={() => store.show({ kind: "automations" })} />
+      </div>
+      <div className="min-h-0 flex-1 overflow-auto px-2.5 pb-3">
+        <Tree label="Bots and projects" reveal={`${selected}|${hidden}|${hosted}`}>
+          <BotsTree />
+          <GoalsTree />
           {/* This computer's projects in the person's groups (a group where its first project stood), then the cloud's. */}
-          {sections.map(({ group, folders: grouped, count }) => group ? (
+          {sections.map(({ group, folders: grouped, count }, index) => group ? (
             <GroupItem key={group.id} group={group} folders={grouped} count={count} moreOpen={state.moreOpen}
-              selected={selected} followed={followed} held={held} asks={asks} store={store} />
-          ) : grouped.map((folder) => (
-            <FolderItem key={folder.id} folder={folder} title={`${folder.root ?? folder.name} · ${HOST}`} open={!!state.moreOpen[folder.id]}
-              selected={selected} followed={followed} held={held} asks={asks} store={store} />
-          )))}
+              selected={selected} held={held} asks={asks} store={store} />
+          ) : grouped.map((folder, place) => {
+            const before = place > 0 ? grouped[place - 1] : sections[index - 1]?.group ? undefined : sections[index - 1]?.folders.at(-1);
+            return <FolderItem key={folder.id} folder={folder} tight={!!before && !before.requests.length && !folder.requests.length} title={`${folder.root ?? folder.name} · ${HOST}`} open={!!state.moreOpen[folder.id]}
+              selected={selected} held={held} asks={asks} store={store} />;
+          }))}
           {cloudFolders.map((folder) => (
             <FolderItem key={folder.id} folder={folder} cloud title={[folder.name, folder.teamTitle, CLOUD_HOST].filter(Boolean).join(" · ")}
-              open={!!state.moreOpen[folder.id]} selected={selected} followed={followed} held={held} asks={asks} store={store} />
+              open={!!state.moreOpen[folder.id]} selected={selected} held={held} asks={asks} store={store} />
           ))}
+          <HostedRuns tasks={state.host.live.tasks} current={hosted} store={store} />
           <RemoteTree />
-          {/* With no project yet, the way to add one is a row the keyboard reaches too (the "+" is the pointer's). */}
-          {empty && <TreeItem id="add-folder" name="New project…" className="mt-1" rowClassName="min-h-8! pl-2! text-fg-tertiary" onActivate={() => store.newProject.open()}
-            row={<><FolderPlus aria-hidden size={15} />New project…</>} />}
-          {state.account?.signedIn && <TeamWork store={store} />}
-        </TreeItem>
-      </Tree>
-      {state.account && !state.account.signedIn && (
-        <p className="mt-5 px-2 text-xs text-fg-tertiary">
-          {signedOutNote}{" "}
-          <button className="rounded-sm text-fg-secondary underline-offset-2 hover:underline" onClick={() => store.showSignIn()}>Sign in</button>
-        </p>
-      )}
-     </div>
-     </>}
+          {/* With no project yet, the way to add one is a row the keyboard reaches too. */}
+          {empty && <TreeItem id="add-folder" name="New project…" className={SECTION} rowClassName="text-fg-secondary" onActivate={() => store.newProject.open()}
+            row={<><span className="flex w-4 shrink-0 justify-center"><FolderPlus aria-hidden size={15} /></span>New project…</>} />}
+        </Tree>
+        {state.account && !signedIn && (
+          <p className="mt-5 px-2 text-xs text-fg-tertiary">
+            {signedOutNote}{" "}
+            <button className="rounded-sm text-fg-secondary underline-offset-2 hover:underline" onClick={() => store.showSignIn()}>Sign in</button>
+          </p>
+        )}
+      </div>
+      <div className="shrink-0 px-2.5 pt-1 pb-2.5">
+        <GettingStarted />
+        <div className="flex items-center gap-1">
+          <button type="button" className="tree-row min-w-0 flex-1" title={`Settings ${shortcutText("settings")}`} onClick={() => store.show({ kind: "settings", section: "general" })}>
+            <span aria-hidden className="flex w-4 shrink-0 justify-center text-fg-secondary"><SlidersHorizontal size={15} /></span>Settings
+          </button>
+          <NeverAsks />
+          <Menu label="More" width="w-56" place="above-right" className="shrink-0" triggerClassName={`${ICON_TRIGGER} ${more ? "bg-selection text-fg" : ""}`} trigger={<Ellipsis size={16} />}>
+            <MenuItem aria-current={at("tasks")} onClick={() => store.show({ kind: "tasks" })}><ListChecks size={14} />Tasks and pull requests</MenuItem>
+            {signedIn && <MenuItem aria-current={at("work")} onClick={() => store.show({ kind: "work" })}><ListTodo size={14} />Team work<kbd className="ml-auto">{shortcutText("goTeamWork")}</kbd></MenuItem>}
+            {signedIn && Object.keys(state.teamPages.teams).length > 0 && (
+              <MenuItem aria-current={at("pages")} onClick={() => store.show({ kind: "pages" })}><FileText size={14} />Team pages</MenuItem>
+            )}
+            <MenuItem aria-current={at("usage")} onClick={() => store.show({ kind: "usage" })}><ChartNoAxesColumn size={14} />Usage</MenuItem>
+            <MenuItem aria-current={at("search")} onClick={() => store.show({ kind: "search" })}><TextSearch size={14} />Search sessions<kbd className="ml-auto">{shortcutText("searchSessions")}</kbd></MenuItem>
+            <MenuItem onClick={() => store.newProject.open()}><FolderPlus size={14} />New project…</MenuItem>
+            {!state.goals.locked && <MenuItem onClick={() => store.goals.sheet({ kind: "new", from: NO_WORDS })}><Goal size={14} />New goal…</MenuItem>}
+            <MenuItem onClick={onShortcuts}><Keyboard size={14} />Keyboard shortcuts<kbd className="ml-auto">{shortcutText("shortcuts")}</kbd></MenuItem>
+            {signedIn ? <>
+              <p role="presentation" className="mt-1 truncate border-t border-hairline px-2 pt-2 pb-1 text-xs text-fg-secondary" title={state.account?.email ?? undefined}>{state.account?.email}</p>
+              <MenuItem onClick={() => void store.signOut()}>Sign out</MenuItem>
+            </> : state.account && <MenuItem onClick={() => store.showSignIn()}>Sign in to Vixentio</MenuItem>}
+          </Menu>
+        </div>
+      </div>
     </nav>
   );
 }
 
-export function StatusBar() {
+/** Never ask is on: said in the warning colour, one click from the switch. */
+function NeverAsks() {
   const [state, store] = useStore();
-  const { engine, account, order, requests, projects, environments } = state;
+  if (!state.runWithoutAsking.on) return null;
+  return (
+    <button type="button" onClick={() => store.show({ kind: "settings", section: "agents" })}
+      title={`Agents on ${THIS_HOST.inSentence} edit files and run commands without asking you. Open Settings, Agents.`}
+      className="flex h-6 shrink-0 items-center gap-1.5 rounded-control px-1.5 text-xs text-warning hover:bg-hover">
+      <ShieldAlert size={13} aria-hidden />Never asks
+    </button>
+  );
+}
+
+/** A thin bar under the work, only while there is something to say: a folder a change is tried in, hosting, what still
+ *  runs, a limit that is near, an engine that isn't ready. `sidebar`: the sidebar shows, and says Never asks itself. */
+export function StatusBar({ sidebar }: { sidebar: boolean }) {
+  const [state, store] = useStore();
+  const { engine, account } = state;
   const health = engineHealth(engine);
   const ready = engine.state === "ready";
   const starting = engine.state === "starting" || engine.state === "restarting";
-  const glance = useTeamGlance();
-  // Agents at work on this computer and in the cloud, counted as the tree counts them beside its hosts.
-  const working = useMemo(() => {
-    const { folders, cloudFolders } = requestTree({ order, requests, projects, environments });
-    return activeAgents([...folders, ...cloudFolders].flatMap((folder) => folder.requests)) + state.host.live.tasks.filter((run) => run.status?.tone === "running").length;
-  }, [order, requests, projects, environments, state.host.live.tasks]);
-  return (
-    // At the left what the agents used, at the right small counters with icons. Room stays between them
-    // for a warning-coloured item (Never ask) at the start of the right group.
-    <footer className="flex h-7 shrink-0 items-center gap-3 border-t border-hairline bg-surface-chrome pr-2 pl-3 text-xs text-fg-secondary">
-      {/* Left, under "Used", per agent: what it reported today (its mark, time, cost), then its own usage limits where it
-          reports them (AgentLimits.tsx; never an estimate). */}
-      <AgentsToday />
-      <AgentLimits />
-      {/* Right: small counters that are true now. */}
+  const words = ready ? null : engine.message ?? (starting ? "Starting engine…" : "Engine unavailable");
+  return <>
+    <span role="status" className="sr-only">{words}</span>
+    <footer className="flex h-7 shrink-0 items-center border-t border-hairline bg-surface-chrome px-2 text-xs text-fg-secondary has-[>span:empty]:hidden">
       <span className="ml-auto flex min-w-0 shrink items-center gap-1">
         {/* The demo build (demo/README.md): its data is the preview's samples, said quietly. */}
         {import.meta.env.VITE_DEMO === "1" && (
           <span className="shrink-0 px-1.5 text-fg-tertiary" title="Sample data; nothing here is real or sent anywhere.">Demo data</span>
         )}
-        {/* Never ask is the default: said in the warning colour, and one click from the switch. */}
-        {state.runWithoutAsking.on && (
-          <button type="button" onClick={() => store.show({ kind: "settings", section: "agents" })}
-            title={`Agents on ${THIS_HOST.inSentence} edit files and run commands without asking you. Open Settings, Agents.`}
-            className="flex shrink-0 items-center gap-1.5 rounded-control px-1.5 py-0.5 text-warning hover:bg-hover">
-            <ShieldAlert size={13} aria-hidden />Never asks
-          </button>
-        )}
+        {!sidebar && <NeverAsks />}
         <FolderTryStatus />
         {account?.signedIn && <HostStatus />}
         <KeepAwakeStatus />
-        {glance && <ComputersLine glance={glance} />}
-        {glance?.meter && <MonthMeterLine meter={glance.meter} />}
         <RunningStatus />
-        <Counter title={working > 0 ? `${working} ${working === 1 ? "agent" : "agents"} working` : "No agents working"}
-          icon={working > 0 ? <BusyRing className="size-3!" /> : <CircleDashed size={13} aria-hidden className="text-fg-tertiary" />}>
-          {working}
-        </Counter>
-        <Counter title={`${HOST}: the computer these agents run on`} icon={<Laptop size={13} aria-hidden />}>{HOST}</Counter>
-        <span role="status" className="flex h-6 min-w-0 items-center truncate px-1.5">
-          <StatusDot tone={ready ? "review" : starting ? "waiting" : "failed"} word={ready ? "Engine ready" : engine.message ?? (starting ? "Starting engine…" : "Engine unavailable")} />
-        </span>
+        <AgentLimits near />
+        {words && <span className="flex h-6 min-w-0 items-center truncate px-1.5"><StatusDot tone={starting ? "waiting" : "failed"} word={words} /></span>}
         {/* An engine that isn't there at all: the one thing to try, beside the word that says so. */}
         {!ready && !starting && health === "ok" && (
           <RestartEngine busy={!!state.restartingEngine?.busy} onRestart={() => store.askRestartEngine()}>Restart engine</RestartEngine>
@@ -525,16 +444,7 @@ export function StatusBar() {
         )}
       </span>
     </footer>
-  );
-}
-
-/** A counter at the status bar's right: an icon and a short figure or name, its words in its title and for readers. */
-function Counter({ title, icon, children }: { title: string; icon: React.ReactNode; children: React.ReactNode }) {
-  return (
-    <span className="flex h-6 shrink-0 items-center gap-1.5 px-1.5" title={title}>
-      {icon}<span aria-hidden className="tabular-nums">{children}</span><span className="sr-only">{title}</span>
-    </span>
-  );
+  </>;
 }
 
 /** The status bar's one way back to a working engine: quiet like the bar's other controls, but plainly a button. */

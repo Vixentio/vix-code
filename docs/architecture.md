@@ -43,7 +43,20 @@ Some parts of the webview are shared by every screen:
   Escape and when a scroll moves its button.
 - **The sidebar's tree** (`app/src/ui/Tree.tsx`, keys in `treeKeys.ts`). It follows WAI-ARIA's tree pattern:
   `role="tree"`, `treeitem`s holding their row and, when they have children, a `role="group"`. It has one tab stop
-  (a roving `tabindex`) and type-ahead. Each row's words are fitted by one rule (`app/src/model/treeText.ts`).
+  (a roving `tabindex`) and type-ahead. A request is one row, whatever works on it: its state's Cube and its title.
+- **A request's page** (`app/src/ui/ThreadView.tsx`). One conversation, whatever works on it: `Voice` is a name and its
+  words, `Asks` the question above the message box, `ChangeLine` the finished work (`model/oneChange.ts`: a count nobody
+  reported is left out). With one agent the conversation is that agent's. With several it is `RequestTalk`: the person's
+  messages (once each, however many agents got them), Vix Code's words, and a line when agents start, finish, fail or
+  stop, in time order (`model/requestTalk.ts`). Each agent's whole conversation stays in the panel.
+- **The panel on the right** (`RequestPanel.tsx`). Several agents' tasks in a few plain groups, the agents with their
+  program and place, and the files each changed (`model/requestTasks.ts`; `agentRow.ts` says what each is doing, from what
+  the engine reported). An agent opens in the panel's own place (`AgentPane.tsx`), and Back or Escape returns to the
+  tasks. `rightPanel.ts` keeps what it shows, for this window and this run only: there until it's hidden, and in a window
+  too narrow for both only when asked for. A request with one agent has no list; its Work button opens that agent's
+  views. `Split` keeps the conversation in place as the panel comes and goes, so its scroll, words and focus stay.
+- **Agents that changed the same lines** (`LaneConflicts.tsx`, `conflictTable` in `model/laneConflicts.ts`): in Review,
+  a table of files and agents, with the choice of who resolves it below.
 - **The windowed event list** (`app/src/ui/EventWindow.tsx`, arithmetic in `windowing.ts`). A lane's events are drawn
   whole up to 150 rows. Beyond that only the rows near the viewport (1,200 pixels either side), the newest 30 and the
   rows a list must keep (an open question, a panel in use) are in the DOM. The rest are gaps of their measured or
@@ -64,7 +77,7 @@ Some parts of the webview are shared by every screen:
   found by name (`goto.ts`: prefix, then word start, then contains; newest first; eight of a kind). With words
   typed, the section whose best row names them comes first, and what waits on the person stays on top.
 - **The keyboard registry** (`app/src/ui/shortcuts.ts`). Every shortcut is declared once, with its scope (the app,
-  lanes, Grid, Needs you, the composer, a diff). The command palette, the key chips beside buttons, the Keyboard
+  lanes, Needs you, the composer, a diff). The command palette, the key chips beside buttons, the Keyboard
   shortcuts sheet (`?`), Settings › General and the native menu bar (`src-tauri/src/menu.rs`, checked by
   `app/tests/shortcuts.test.ts`) read their keys from it. Single keys never act while a text field, a select
   or the terminal has focus, or while an input method composes. Sheets over the scrim keep the keyboard inside them
@@ -138,7 +151,7 @@ read the minor version: everything added after the base protocol is gated by a c
 `capabilities` (`features.rs`), including `hostV1`, `publishV1`, `moveV1`, `sideChatV1`, `forkV1`, `pauseV1`,
 `usageV1`, `botsV1`, `connectorReadsV1`, `attachmentsV1`, `attachmentSecretsV1`, `publishFollowUpV1`, `baseRefV1`,
 `publishBaseRefV1`, `updateBranchV1`, `syncBaseV1`, `laneConflictsV1`, `projectRunsV1`, `startProgressV1`, `restorePatchV1`, `agentLimitsV1`, `agentModelsV1`, `rawOutputV1`,
-`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
+`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `toolResultV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
 the engine's status: each is available, withheld by the platform, or missing because the engine is older. A Windows
 engine withholds hosting, Publish and Move to cloud (`notOnWindows`). Side chats, fork, pause, usage, bots and other
 lane features are never withheld by platform: a missing word is always an older engine, and the window says "Update
@@ -153,12 +166,32 @@ can't say, the menu is the fixed list; a remembered model stays chosen meanwhile
 the fixed list too. Cloud runs' models are the server's to decide (`CLOUD_MODELS`).
 
 **The agents' usage limits** (`app/src/model/limits.ts`, `limitsStore.ts`). One read of `agents.limits` feeds every
-place that shows a share: the status bar's meters, the Usage panel they open (`ui/UsagePanel.tsx`), Settings › AI accounts
+place that shows a share: the meters on Usage (and in the status bar near a limit), the panel they open (`ui/UsagePanel.tsx`), Settings › AI accounts
 and the menu-bar menu. All of them use the same functions for the words, the colour and which window is nearest its limit,
 and the same Used or Left choice (`comfort.json`'s `limitView`). Settings › AI accounts draws each
 sign-in with the panel's own `SignInGroup`. An answer is about the sign-in heard from last, so the
 store keeps what each sign-in said last for as long as the window is open. A plan and credits show only when an engine
 sends them; today's sends neither.
+
+**What each step did** (`app/src/model/toolResults.ts`, `toolRows.ts`, `app/src/ui/ToolRows.tsx`, engine `toolResultV1`).
+After a call's one line, `thread.activity` of kind `detail` may say what it did: `files` (each changed file with its
+lines), `search` (the pattern) or `output` (a command's exit code and the end of what it printed). It comes while the
+turn runs, before or after the call's `toolFinished`, and lands on the call's own item as `result`. An edit's row shows
+its own counts and opens to its own lines; without them it shows what the turn's checkpoint recorded, never both. A
+command that failed, or ended with a code other than 0, opens itself to its output; one that passed stays closed. An
+older engine sends none and an older window ignores them, so nothing asks for the capability. What each agent says:
+
+| | Edits, from the files on disk | Search pattern | Output | Exit code |
+|---|---|---|---|---|
+| Claude Code | yes | yes | yes, but not a background command's | only when it failed |
+| Codex | yes | it has no search tool | yes | yes |
+| Gemini CLI | yes | no | it runs no commands | no |
+| OpenCode | yes | yes | yes | yes |
+| Other ACP agents | yes | when they say it | when they say it | when they say it as OpenCode does |
+
+A sandboxed agent that asks for nothing (`security-notes.md` › Never ask) may not have its edits told apart: those rows
+use the turn's. A lane keeps about 1 MB of changes and output; past it the oldest go and their counts stay. All of it is
+in the window's memory only (`security-notes.md` › What a step did).
 
 **Subagents, and why not agent teams** (`app/src/model/agentWork.ts`, `app/src/ui/AgentWork.tsx`). Claude Code may start
 subagents in a lane. The guard decides each of their calls as it decides the agent's, and refuses one that would run in
@@ -348,7 +381,7 @@ select's list, the windowed list's gaps) are set through the CSSOM, never as a `
      the page offers **Start one agent now** (`startOne`) and Cancel; both end the run on this computer, and a late answer
      is dropped. A request that was planning when the app closed says so and offers both again.
    - *Cost:* what each planning run on this computer reported, one across projects included, is kept with the request
-     (`Request.planCosts`), shown by its plan, and counted once in Usage, the status bar and a goal's spending
+     (`Request.planCosts`), shown by its plan, and counted once in Usage and a goal's spending
      (`extrasOf` in `app/src/model/usage.ts`), as a coordinator's is. It goes with the request when that is removed.
 3. **Lanes.** `one_agent` starts at once. In Auto a plan of several agents starts at once too, and in Never ask after its
    native question; the page says "Started 3 agents" with what each was asked. In Always Ask the plan waits for Approve
@@ -362,8 +395,8 @@ select's list, the windowed list's gaps) are set through the CSSOM, never as a `
    `thread.filesWritten`, `thread.checkpoints` and others) arrive as `engine://notification` events. The store folds
    each into its lane's thread (`applyLaneNotification` in `app/src/model/request.ts`, `apply` in
    `app/src/model/thread.ts`), and the views
-   draw them (`app/src/ui/Events.tsx`, `ThreadView.tsx`, `RequestPlan.tsx`). Questions and plans to approve go to
-   Needs you (`app/src/attention.ts`, `app/src/ui/NeedsYou.tsx`); the person answers with `thread_answer` or
+   draw them (`app/src/ui/Events.tsx`, `ThreadView.tsx`, `RequestTalk.tsx`, `RequestPanel.tsx`). Questions and plans to approve show above the
+   request's message box (`Asks.tsx`) and on Needs you (`app/src/attention.ts`, `app/src/ui/NeedsYou.tsx`); the person answers with `thread_answer` or
    `thread_approve_plan`, and steers with `thread_steer`.
 5. **Review.** When the lanes finish, Review (`app/src/ui/Review.tsx`, `app/src/model/publication.ts`) shows the
    request's change (`thread_request_diff`) and the pull request's draft (what each lane's agent said at the end of its
@@ -481,8 +514,8 @@ The Usage page (`app/src/ui/Usage.tsx`, `app/src/usageStore.ts`, `app/src/model/
 each local lane used: the `usage` each lane carries in `requests_restore`'s list (engine `usageV1`), and a lane's
 calls (`thread_usage`) only for a request row the person opens. It shows how long agents worked and the cost an agent
 reported itself, named as reported, never a bill or an estimate. Local agents run on the person's own subscription or
-key, and Vix Code charges nothing for them. A team's Vix this month comes from the server. The status bar shows each
-agent's day on this computer from the same reads. Nothing on the page is written.
+key, and Vix Code charges nothing for them. A team's Vix this month comes from the server. The page starts with each
+agent's day on this computer and its own limits, from the same reads. Nothing on the page is written.
 
 The line under a lane's composer (`app/src/ui/TokenMeter.tsx`) says how full the conversation is, from `thread_usage`'s
 `context` (`contextUsageV1`): only when the lane's agent reported both the tokens in its context and its window. Without
@@ -529,13 +562,30 @@ when the lane opens and when a turn ends, and every ten seconds while the agent 
 - **Events.** Rust emits `engine://notification` and `engine://status` for the engine, `terminal://output` and
   `terminal://exit` for terminals, `tray://open` and `tray://hosting` for the menu-bar item, `menu://command` for the
   native menu bar, `updater://status` for updates, `preview://closed` when a preview window closes,
-  `windows://closed` when an extra window does, and
-  `work-presence` for presence.
+  `windows://closed` when an extra window does, `browser://state` when a page of the built-in browser changes,
+  `browser://tab` when a link of a browser tab opened another, and `work-presence` for presence.
 - **The engine.** `rpc.rs` speaks JSON-RPC 2.0 to the sidecar, one JSON object per line on stdio. Lines are bounded,
   and a malformed line is dropped on its own. The engine's own requests to Rust (`host.backendCall`) are handled as
   reverse requests, a bounded number at a time.
 - **The server.** `backend.rs` sends the webview's checked actions with the person's token. It also carries the
   engine's host calls, fenced to the hosting account.
+
+## Browser tabs
+
+The window's strip holds the page on screen, then the terminals, then the browser tabs (`app/src/model/terminalTabs.ts`:
+one order, one next and previous, one rule for where closing goes). A browser tab is a view (`{ kind: "browser", id }`)
+whose id is the lane its page has in Rust; `state.browser.pages` lists them. They aren't restored after a restart.
+
+- **The page is drawn by the system.** `src-tauri/src/browser_tabs.rs` moves its web view over the tab's area in the main
+  window. It isn't a window on top: this way there is one window with the keyboard, native questions stay above it, and the
+  page moves and resizes with the window. To Tauri it stays a window of its own with no permissions
+  (`docs/security-notes.md`, the lane browser).
+- **It covers what the window draws.** `app/src/ui/pagePlace.ts` asks the window what is on top at points across the area
+  whenever anything changes. When something is (a menu, a sheet, the palette), the page gives its place to a picture of
+  itself, and comes back when that is gone. Nothing that opens a menu needs to know about it. Something drawn with
+  `pointer-events: none` isn't seen, so it would stay under the page.
+- **The tabs' keys** work in the page too: Rust sees them first and sends the command the native menu would. A key the
+  person changed in Settings › Shortcuts isn't known there, so in a page those three keep their first keys.
 
 ## More than one window
 
@@ -628,7 +678,7 @@ that one alone. The rules are in `docs/security-notes.md` › Sessions from outs
 The window can run in a plain browser with no Rust core and no engine. `app/src/main.tsx` loads
 `app/src/preview/preview.ts` only when Vite serves the app in development outside Tauri; production builds drop it.
 The preview mocks Tauri's IPC (`mockIPC`), plays a scripted engine and answers server actions in the shapes the server
-uses. A scenario is chosen by address, for example `http://127.0.0.1:1420/?preview=lanes&view=grid`. The list of
+uses. A scenario is chosen by address, for example `http://127.0.0.1:1420/?preview=lanes`. The list of
 scenarios and their switches is the header comment of `preview.ts` and of each file in `app/src/preview/`.
 
 It is for looking at screens and their states (signed out, first run, a plan, lanes, Review, hosting, Bots, Usage,

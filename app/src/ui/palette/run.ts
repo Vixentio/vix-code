@@ -8,8 +8,9 @@ import { reviewable } from "../../model/publication.ts";
 import { checklistHidden } from "../../model/onboarding.ts";
 import { defaultTab, laneView } from "../../terminal/laneView.ts";
 import { laneFind } from "../laneFind.ts";
+import { rightPanel } from "../rightPanel.ts";
 import type { Store, View } from "../../store.ts";
-import { stepTab } from "../../model/terminalTabs.ts";
+import { stepTab, stripTabs } from "../../model/terminalTabs.ts";
 import { previousCheckpoint } from "../../model/turns.ts";
 import {
   adjacentRow, commandSpecs, currentRequest, laneWithTerminal, lastTerminal, openQuestion, pendingPlan, projectOfTerminal, questionAnswers,
@@ -42,7 +43,6 @@ export interface CommandUi {
     close(page: string): void;
   };
 }
-import { requestLayout } from "../../store.ts";
 
 export interface CommandContext extends CommandEnv {
   store: Store;
@@ -68,11 +68,6 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
     case "go-forward":
       store.goForward();
       return true;
-    case "toggle-grid":
-    case "show-split":
-      if (!request) return false;
-      store.setLayout(request.id, id === "show-split" || state.layouts[request.id] === "grid" ? "split" : "grid");
-      return true;
     case "next-lane":
     case "previous-lane": {
       const row = adjacentRow(state, id === "next-lane" ? 1 : -1);
@@ -93,6 +88,7 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
     case "side-chat":
       if (!request?.followed) return false;
       store.lanes.openSide(request.followed);
+      rightPanel.open(request.followed);
       return true;
     case "continue-with-agent":
       if (!request?.followed) return false;
@@ -116,13 +112,6 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
       store.show({ kind: "bots" });
       return true;
     case "find-in-lane":
-      // From Grid, show the followed lane in Split, then open its bar once it is on screen.
-      if (request && requestLayout(state, request.id) === "grid") {
-        store.setLayout(request.id, "split");
-        const later = typeof requestAnimationFrame === "function" ? requestAnimationFrame : (run: () => void) => setTimeout(run, 0);
-        later(() => later(() => { laneFind.open(); }));
-        return true;
-      }
       return laneFind.open();
     case "stop-all":
       if (!request) return false;
@@ -235,12 +224,11 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
       // terminal opened last, or a new one.
       const lane = laneWithTerminal(state);
       if (lane && request) {
-        // Grid and a review have no room for it: the lane shows in Split first.
-        if (requestLayout(state, request.id) === "grid") store.setLayout(request.id, "split");
+        // A review has no room for it.
         if (state.view.kind === "thread" && state.view.review) store.show({ kind: "thread", id: request.id });
         ui.terminals?.toggleLane(lane);
       } else if (state.view.kind === "terminal") {
-        store.show(store.besideTerminal());
+        store.show(store.besideTabs());
       } else {
         const project = projectOfTerminal(state);
         const last = lastTerminal(state, project);
@@ -252,17 +240,26 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
     case "new-terminal":
       ui.terminals?.open(projectOfTerminal(state));
       return true;
+    case "new-browser-tab":
+      // The key is left alone where there's no browser, and in a window of one page.
+      if (!state.browser?.support?.available || context.extra) return false;
+      store.browser.newPage();
+      return true;
     case "machine-terminal":
       ui.terminals?.machines?.();
       return true;
     case "close-terminal":
+      if (state.view.kind === "browser") {
+        void store.browser.closePage(state.view.id);
+        return true;
+      }
       if (state.view.kind !== "terminal") return false;
       if (state.view.id) ui.terminals?.close(state.view.id);
-      else store.show(store.besideTerminal());
+      else store.show(store.besideTabs());
       return true;
     case "next-tab":
     case "previous-tab": {
-      const next = stepTab<View>(state.view, store.besideTerminal(), (state.terminalPages ?? []).filter((each) => !ui.apart?.(each.id)), id === "next-tab" ? 1 : -1, (page) => ({ kind: "terminal", id: page }));
+      const next = stepTab<View>(state.view, store.besideTabs(), stripTabs(state).filter((tab) => tab.kind !== "terminal" || !ui.apart?.(tab.id)), id === "next-tab" ? 1 : -1);
       if (!next) return false;
       store.show(next);
       return true;
@@ -341,7 +338,7 @@ export function runTarget(target: PaletteTarget, context: CommandContext): boole
       store.show({ kind: "thread", id: target.requestId });
       return true;
     case "lane":
-      store.follow(target.requestId, target.threadId);
+      rightPanel.goTo(store, target.requestId, target.threadId);
       return true;
     case "asks":
       store.show({ kind: "asks" });

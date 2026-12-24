@@ -1,5 +1,6 @@
 // Saved commands (terminal/savedCommands.ts): the person's own, to run in a new terminal of the project's folder.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, DIALOG, FIELD, ICON_TRIGGER_SM, SCRIM, Select, MenuItem, SHEET_ACTIONS, SHEET_TEXT, SHEET_TITLE } from "@vixentio/ui";
 import { Bookmark, Pencil, Play, Plus, X } from "lucide-react";
 import { useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -111,8 +112,8 @@ function Sheet() {
                   </span>
                   <Button size="sm" disabled={!(one.project ?? here) || !state.projects.some((project) => project.id === (one.project ?? here))}
                     aria-label={`Run ${one.name}`} onClick={() => run(one)}><Play size={12} aria-hidden />Run</Button>
-                  <button type="button" className={ICON_TRIGGER_SM} aria-label={`Edit ${one.name}`} title="Edit" onClick={() => edit(one)}><Pencil size={13} aria-hidden /></button>
-                  <button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${one.name}`} title="Remove" onClick={() => { setEditing(null); setRemoving(one.id); }}><X size={13} aria-hidden /></button>
+                  <Tooltip content="Edit"><button type="button" className={ICON_TRIGGER_SM} aria-label={`Edit ${one.name}`} onClick={() => edit(one)}><Pencil size={13} aria-hidden /></button></Tooltip>
+                  <Tooltip content="Remove"><button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${one.name}`} onClick={() => { setEditing(null); setRemoving(one.id); }}><X size={13} aria-hidden /></button></Tooltip>
                 </>}
               </li>
             ))}

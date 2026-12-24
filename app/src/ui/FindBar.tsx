@@ -1,9 +1,10 @@
-// Find in a lane (⌘F): a small bar at the top right of the lane's output in Split, or of the thread of a single-agent
+// Find in a lane (⌘F): a small bar at the top right of an agent's page, or of the conversation of a single-agent
 // request. It searches the model (findInLane), not the page, because a long lane draws only the rows near the reader;
 // going to a match asks the list to draw that row (FIND_REVEAL), opens a fold the match is in, and paints the
 // matches in place with the CSS Custom Highlight API, so rows aren't re-rendered to show them. Only drawn rows with a
-// match are touched. ⌘G is Split and Grid, so the next match is Enter, ↓ or F3, the previous ⇧Enter, ↑ or ⇧F3.
+// match are touched. The next match is Enter, ↓ or F3, the previous ⇧Enter, ↑ or ⇧F3.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useWindow } from "@vixentio/ui/window";
 import { CaseSensitive, ChevronDown, ChevronUp, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -317,26 +318,26 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
         }} />
       <span role="status" aria-live="polite" className="min-w-16 pr-2 text-right font-mono text-[11px] text-fg-tertiary tabular-nums">{count}</span>
       <span aria-hidden="true" className="mx-0.5 h-4 w-px bg-hairline" />
-      <button type="button" aria-pressed={matchCase} aria-label="Match case" title="Match case"
+      <Tooltip><button type="button" aria-pressed={matchCase} aria-label="Match case"
         className="inline-flex size-7 items-center justify-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg aria-pressed:bg-selection aria-pressed:text-fg"
         onClick={() => { setMatchCase((on) => !on); setJump((n) => n + 1); }}>
         <CaseSensitive size={16} aria-hidden />
-      </button>
-      <button type="button" aria-label="Previous match" title="Previous match (⇧↩ or ⇧F3)" disabled={!matches.length}
+      </button></Tooltip>
+      <Tooltip shortcut="⇧↩ or ⇧F3"><button type="button" aria-label="Previous match" disabled={!matches.length}
         className="inline-flex size-7 items-center justify-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg disabled:opacity-50"
         onClick={() => step(-1)}>
         <ChevronUp size={16} aria-hidden />
-      </button>
-      <button type="button" aria-label="Next match" title="Next match (↩ or F3)" disabled={!matches.length}
+      </button></Tooltip>
+      <Tooltip shortcut="↩ or F3"><button type="button" aria-label="Next match" disabled={!matches.length}
         className="inline-flex size-7 items-center justify-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg disabled:opacity-50"
         onClick={() => step(1)}>
         <ChevronDown size={16} aria-hidden />
-      </button>
-      <button type="button" aria-label="Close find" title="Close (Esc)"
+      </button></Tooltip>
+      <Tooltip content="Close" shortcut="Esc"><button type="button" aria-label="Close find"
         className="inline-flex size-7 items-center justify-center rounded-control text-fg-secondary hover:bg-hover hover:text-fg"
         onClick={close}>
         <X size={14} aria-hidden />
-      </button>
+      </button></Tooltip>
     </search>
   );
 }

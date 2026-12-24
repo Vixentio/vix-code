@@ -11,8 +11,8 @@ import { Check, Copy, ImageOff, Square, SquareCheck } from "lucide-react";
 import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { inlineText, parseInline, parseMarkdown, shortAddress, splitCodeSpans, splitFences, type Block, type Inline } from "../model/markdown.ts";
+import { CodeBlock } from "./Code.tsx";
 import { Diagram } from "./Diagram.tsx";
-import type { Highlighted } from "./highlight.ts";
 import { MathText } from "./MathText.tsx";
 import "./markdown.css";
 
@@ -22,23 +22,6 @@ const HIGHLIGHTED_BLOCKS = 24;
 const DRAWN_DIAGRAMS = 12;
 /** An image's address is shown up to this long (a data address can be very long). */
 const SHOWN_ADDRESS = 200;
-
-type HighlightModule = typeof import("./highlight.ts");
-let highlighter: HighlightModule | null = null;
-let loading: Promise<HighlightModule> | null = null;
-
-/** The highlighter, loaded on first use into its own chunk; null until it's there. */
-function useHighlighter(wanted: boolean): HighlightModule | null {
-  const [module, setModule] = useState(highlighter);
-  useEffect(() => {
-    if (!wanted || module) return;
-    let live = true;
-    loading ??= import("./highlight.ts").then((loaded) => (highlighter = loaded));
-    loading.then((loaded) => live && setModule(loaded), () => { loading = null; });
-    return () => { live = false; };
-  }, [wanted, module]);
-  return module;
-}
 
 export function useCopy(text: string) {
   const win = useWindow();
@@ -109,57 +92,6 @@ function renderInline(nodes: Inline[], key: string, compact = false, known?: Rea
       }
     }
   });
-}
-
-function Pieces({ pieces }: { pieces: Highlighted[] }) {
-  return pieces.map((piece, index) => typeof piece === "string"
-    ? <Fragment key={index}>{piece}</Fragment>
-    : <span key={index} className={piece.classes.join(" ") || undefined}><Pieces pieces={piece.children} /></span>);
-}
-
-export function CodeBlock({ lang, value, highlight, note, action }: {
-  lang: string | null; value: string; highlight: boolean;
-  /** A line under the code, and a button beside Copy (ui/Diagram.tsx). */
-  note?: string; action?: ReactNode;
-}) {
-  const module = useHighlighter(highlight && !!lang);
-  const pieces = useMemo(() => module && highlight ? module.highlight(value, lang) : null, [module, highlight, value, lang]);
-  const { copied, copy } = useCopy(value);
-  return (
-    <div className="md-codeblock">
-      <div className="md-codeblock-bar">
-        <span className="md-lang">{lang ?? ""}</span>
-        <span className="flex">
-          {action}
-          <button type="button" className="md-copy" onClick={copy} aria-label={copied ? "Code copied" : "Copy code"}>
-            {copied ? <Check aria-hidden size={12} /> : <Copy aria-hidden size={12} />}
-            <span aria-hidden>{copied ? "Copied" : "Copy"}</span>
-          </button>
-        </span>
-      </div>
-      <pre><code>{pieces ? <Pieces pieces={pieces} /> : value}</code></pre>
-      {note && <p className="md-note">{note}</p>}
-    </div>
-  );
-}
-
-/** Code by line, each with its number and `lead` before it (the file view's authors). */
-export function CodeLines({ lang, value, lead }: { lang: string | null; value: string; lead: (line: number) => ReactNode }) {
-  const module = useHighlighter(!!lang);
-  const lines = useMemo(() => {
-    const pieces = module?.highlight(value, lang);
-    const cut: Highlighted[][] = module && pieces ? module.highlightedLines(pieces) : value.split("\n").map((line) => [line]);
-    return value.endsWith("\n") ? cut.slice(0, -1) : cut;
-  }, [module, value, lang]);
-  return (
-    <pre><code>{lines.map((line, index) => (
-      <span key={index} className="flex min-h-[1.5em]">
-        <span aria-hidden className="w-8 shrink-0 select-none pr-1 text-right text-fg-tertiary">{index + 1}</span>
-        {lead(index + 1)}
-        <span className="min-w-0 flex-1"><Pieces pieces={line} />{"\n"}</span>
-      </span>
-    ))}</code></pre>
-  );
 }
 
 const HEADINGS = { 1: "h3", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;

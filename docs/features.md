@@ -21,8 +21,13 @@ something hasn't been tried against the real service yet, this page says so.
 - **Agents side by side.** Write what you want. Vix Code decides whether it is one agent's work or has parts that can be
   done side by side, and starts an agent for each part. In Always Ask you approve the split first.
 - **Lanes.** Each agent works in a lane: its own copy of the project (a copy-on-write clone on macOS), so nothing is
-  written directly in your folder. Switch between **Split** and **Grid** as words, tool calls, checklists, subagents and
-  diffs stream in.
+  written directly in your folder.
+- **One conversation.** A request is one conversation, however many agents work on it. Its agents are a short list in it,
+  each one line: what it's called, what it's doing now and the lines it changed. Click one to open it on the right: its
+  own conversation, changes, files, git, activity, terminal, browser and raw output. Esc closes it.
+- **Questions where you write.** What an agent asks shows above the message box, one at a time: what it wants to run or
+  change, and why. Answer with A or D. When the agents finish, the conversation says what changed and offers **Review**, and
+  **Try it** where the project has a dev server.
 - **Race.** Run two or more agents on the same request and compare their diffs before keeping one.
 - **Goals.** A goal's tasks can go to a coordinator that starts, follows and steers their agents ([goals](goals.md)).
 - **Steering a lane.**
@@ -123,6 +128,11 @@ something hasn't been tried against the real service yet, this page says so.
 - **The lane browser (macOS).** Each lane has a built-in native browser, for you and for Claude Code lanes (through
   `vixentio_web_*` tools under the guard), with optional sign-in profiles per lane, and a separate preview window for the
   lane's dev server.
+- **Browser tabs (macOS).** New browser tab, in the arrow beside the tab strip's + (or ⇧⌘B), opens a page as a tab beside
+  your requests and terminals. An empty one takes an address and lists the dev servers running now. A link that opens a
+  new window opens another tab. The button at the end of the address row gives the page a window of its own. Tabs keep no
+  sign-ins and don't come back after a restart. Agents can't use them, and Pick an element stays in a lane's browser,
+  where there is a message to add to.
 - **Pick an element (macOS).** Captures up to four elements, each with a cropped image, computed styles, its React
   component and source line (for dev builds inside the lane's copy) and your note.
 - **Terminal.** Your own shell, two ways (⌃\`). In a lane it opens in that agent's copy of the project. The arrow beside
@@ -214,7 +224,7 @@ Choose **Use without an account** and these work:
 
 - Local coding agents on your own subscriptions or keys, in one repository or up to four at once
 - Splitting a request between agents, worked out by Claude Code on this Mac when the request is Claude Code's
-- Split and Grid, coordinated goals, Race, steering, queues, side chats, fork, pause, Stop, Resume and Rewind
+- One conversation for a request, coordinated goals, Race, steering, queues, side chats, fork, pause, Stop, Resume and Rewind
 - Attachments, voice input, the lane browser, the preview window and Pick an element
 - Unified and split diffs, reverting a file or hunk, batched comments, AI review, Publish, the pull request page and pull
   requests that build on each other, through your own `git` and `gh`
@@ -262,7 +272,7 @@ version is out ([agent updates](security-notes.md#agent-updates)).
 
 - **macOS on Apple silicon.** Public releases (`Vix-Code-macOS-arm64.dmg`) are for Apple silicon (arm64) Macs on macOS 14
   or newer. Release builds don't support Intel Macs.
-- **On macOS only.** More than one window; the lane browser, the preview window and Pick an element; copy-on-write lane
+- **On macOS only.** More than one window; the lane browser, browser tabs, the preview window and Pick an element; copy-on-write lane
   clones and `sandbox-exec`; Launch at login; the lid-closed keep-awake helper; Hosting, Publish and Move to cloud. Voice
   input needs macOS 26.
 - **Linux.** There is no Linux release. In the code, the engine starts agents under `bwrap` there.

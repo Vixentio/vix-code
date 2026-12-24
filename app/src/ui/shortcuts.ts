@@ -12,8 +12,6 @@ export type ShortcutId =
   | "newRequest"
   | "settings"
   | "searchSessions"
-  | "grid"
-  | "back"
   | "toggleSidebar"
   | "goBack"
   | "goForward"
@@ -54,19 +52,19 @@ export type ShortcutId =
   | "bigTerminal"
   | "terminal"
   | "newTerminal"
+  | "newBrowserTab"
   | "nextTab"
   | "previousTab"
   | "closeTerminal"
   | "findInTerminal";
 
 /** Where a shortcut works. Two shortcuts of one scope never share keys. */
-export type ShortcutScope = "app" | "lanes" | "terminal" | "grid" | "needsYou" | "composer" | "diff";
+export type ShortcutScope = "app" | "lanes" | "terminal" | "needsYou" | "composer" | "diff";
 
 export const SCOPE_LABELS: Record<ShortcutScope, string> = {
   app: "Everywhere",
   lanes: "A request",
   terminal: "A terminal",
-  grid: "Grid",
   needsYou: "Needs you",
   composer: "Writing to an agent",
   diff: "A diff",
@@ -113,8 +111,6 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   palette: { label: "Command palette", scope: "app", key: "k", mod: true, keys: ["⌘", "K"], accelerator: "CmdOrCtrl+K" },
   newRequest: { label: "New request", scope: "app", key: "n", mod: true, keys: ["⌘", "N"], accelerator: "CmdOrCtrl+N" },
   settings: { label: "Settings", scope: "app", key: ",", mod: true, keys: ["⌘", ","], accelerator: "CmdOrCtrl+," },
-  grid: { label: "Switch Split and Grid", scope: "app", key: "g", mod: true, keys: ["⌘", "G"], accelerator: "CmdOrCtrl+G",
-    where: "A request with two or more agents" },
   toggleSidebar: { label: "Show or hide the sidebar", scope: "app", key: "s", mod: true, ctrl: true, keys: ["⌃", "⌘", "S"],
     accelerator: "Ctrl+Cmd+S" },
   searchSessions: { label: "Search sessions", scope: "app", key: "f", mod: true, shift: true, keys: ["⇧", "⌘", "F"] },
@@ -133,14 +129,13 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   goNeedsYou: { label: "Go to Needs you", scope: "app", key: "i", after: "g", keys: ["G", "I"] },
   goTeamWork: { label: "Go to Team work", scope: "app", key: "t", after: "g", keys: ["G", "T"], where: "Signed in" },
   goBots: { label: "Go to Bots", scope: "app", key: "b", after: "g", keys: ["G", "B"], where: "Signed in" },
-  nextLane: { label: "Follow the next lane", scope: "lanes", key: "j", keys: ["J"] },
-  previousLane: { label: "Follow the previous lane", scope: "lanes", key: "k", keys: ["K"] },
+  nextLane: { label: "Next request, or the next agent while one is open", scope: "lanes", key: "j", keys: ["J"] },
+  previousLane: { label: "Previous request, or the previous agent while one is open", scope: "lanes", key: "k", keys: ["K"] },
   stopLane: { label: "Stop the followed lane’s agent", scope: "lanes", key: ".", keys: ["."], where: "While it works" },
   resumeLane: { label: "Resume the followed lane’s agent", scope: "lanes", key: ">", code: "Period", shift: true, keys: ["⇧", "."],
     where: "Once it stopped" },
   answerFirst: { label: "Allow or approve what's asked", scope: "lanes", key: "a", keys: ["A"], where: "A question or a plan" },
   answerSecond: { label: "Deny what's asked", scope: "lanes", key: "d", keys: ["D"], where: "A question" },
-  back: { label: "Back to Split", scope: "grid", key: "Escape", keys: ["Esc"], where: "Grid" },
   inboxNext: { label: "Next item", scope: "needsYou", key: "j", keys: ["J"], where: "Needs you" },
   inboxPrevious: { label: "Previous item", scope: "needsYou", key: "k", keys: ["K"], where: "Needs you" },
   inboxAct: { label: "Allow, approve or take the item’s action", scope: "needsYou", key: "a", keys: ["A"], where: "Needs you" },
@@ -168,12 +163,14 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
     accelerator: "Ctrl+Backquote", where: "The lane’s, or your project folder’s" },
   newTerminal: { label: "New terminal in the project folder", scope: "app", key: "~", code: "Backquote", only: "ctrl", shift: true,
     keys: ["⌃", "⇧", "`"], accelerator: "Ctrl+Shift+Backquote" },
+  newBrowserTab: { label: "New browser tab", scope: "app", key: "b", mod: true, shift: true, keys: ["⇧", "⌘", "B"], accelerator: "CmdOrCtrl+Shift+B",
+    where: "On a Mac" },
   nextTab: { label: "Next tab", scope: "app", key: "}", code: "BracketRight", mod: true, shift: true, keys: ["⇧", "⌘", "]"],
-    where: "Beside a terminal tab" },
+    where: "Beside a terminal or browser tab" },
   previousTab: { label: "Previous tab", scope: "app", key: "{", code: "BracketLeft", mod: true, shift: true, keys: ["⇧", "⌘", "["],
-    where: "Beside a terminal tab" },
-  closeTerminal: { label: "Close the terminal tab", scope: "terminal", key: "w", only: "meta", keys: ["⌘", "W"],
-    where: "A terminal tab beside the requests" },
+    where: "Beside a terminal or browser tab" },
+  closeTerminal: { label: "Close the terminal or browser tab", scope: "terminal", key: "w", only: "meta", keys: ["⌘", "W"],
+    where: "A terminal or browser tab beside the requests" },
   findInTerminal: { label: "Find in the terminal", scope: "terminal", key: "f", only: "meta", keys: ["⌘", "F"], where: "While you type in it" },
 };
 
@@ -182,19 +179,19 @@ export const MENU_SHORTCUT_COMMANDS: Readonly<Record<string, ShortcutId>> = {
   palette: "palette",
   "new-request": "newRequest",
   settings: "settings",
-  "toggle-grid": "grid",
   "toggle-sidebar": "toggleSidebar",
   "open-window": "openWindow",
   "raw-view": "rawView",
   terminal: "terminal",
   "new-terminal": "newTerminal",
+  "new-browser-tab": "newBrowserTab",
   "zoom-in": "zoomIn",
   "zoom-out": "zoomOut",
   "zoom-reset": "zoomReset",
 };
 
 /** The keys of the window's own tabs. They work while someone types in a terminal, and never behind a sheet. */
-export const TAB_KEYS: ReadonlySet<ShortcutId> = new Set(["terminal", "newTerminal", "nextTab", "previousTab", "closeTerminal"]);
+export const TAB_KEYS: ReadonlySet<ShortcutId> = new Set(["terminal", "newTerminal", "newBrowserTab", "nextTab", "previousTab", "closeTerminal"]);
 
 /** Active user overrides for shortcuts, updated via `setShortcutOverrides`. */
 let activeOverrides: Partial<Record<ShortcutId, ShortcutBinding>> = {};
@@ -263,12 +260,12 @@ export function shortcutWhere(id: ShortcutId, engine: { pause?: boolean } = {}):
 /** The order Settings › Shortcuts and the sheet list them in. */
 export const SHORTCUT_ORDER: readonly ShortcutId[] = [
   "palette", "newRequest", "settings", "searchSessions", "toggleSidebar", "openWindow", "goBack", "goForward", "zoomIn", "zoomOut", "zoomReset",
-  "grid", "openEditor", "rawView", "shortcuts", "leave", "goNeedsYou", "goTeamWork",
-  "goBots", "nextLane", "previousLane", "stopLane", "resumeLane", "answerFirst", "answerSecond", "back", "inboxNext",
+  "openEditor", "rawView", "shortcuts", "leave", "goNeedsYou", "goTeamWork",
+  "goBots", "nextLane", "previousLane", "stopLane", "resumeLane", "answerFirst", "answerSecond", "inboxNext",
   "inboxPrevious", "inboxAct", "inboxDeny", "inboxReply", "inboxOpen", "inboxDone", "send", "queue", "promptHistory", "voice", "lineNext",
   "linePrevious", "lineComment", "changeNext", "changePrevious",
   "findInLane", "bigTerminal",
-  "terminal", "newTerminal", "nextTab", "previousTab", "closeTerminal", "findInTerminal",
+  "terminal", "newTerminal", "newBrowserTab", "nextTab", "previousTab", "closeTerminal", "findInTerminal",
 ];
 
 export function bindingText(binding: Pick<ShortcutBinding, "keys" | "after">): string {

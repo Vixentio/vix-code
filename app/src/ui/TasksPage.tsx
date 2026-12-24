@@ -12,6 +12,7 @@ import { checkMessage, watchPulls, type FailedCheck, type PullSnapshot } from ".
 import type { StateWord } from "../model/words.ts";
 import { ProductMark } from "./AgentMarks.tsx";
 import { InlineMarkdown } from "./Markdown.tsx";
+import { RowsLoading } from "./PageLoading.tsx";
 import { EmptyTable, FilterMenu, Glyph, PageHeader, PageTabs, ROW, ROW_BUTTON, SearchField, TD, Th } from "./PageTable.tsx";
 import {
   filterTasks, projectPullRows, pullRequestRows, requestRows, TASK_STATES, TASKS_TABS, taskProjects, type TaskOpen, type TaskRow, type TaskState, type TasksTab,
@@ -158,7 +159,7 @@ export function TasksPage({ tab = "pulls" }: { tab?: TasksTab }) {
             showAll={() => { setStatus("done"); store.show({ kind: "tasks", tab: "requests" }); }} />
         ) : scope !== "here" ? (lists.value
           ? <PullTable rows={rows} open={open} empty={all.length === 0} filtered={filtered} clear={clear} signedIn={signedIn} signedOut={false} nothing={(lists.value.gitlab ? MERGES_EMPTY : PULLS_EMPTY)[scope]} />
-          : !lists.error && <p role="status" className="px-6 py-6 text-xs text-fg-secondary">Reading the pull requests…</p>
+          : !lists.error && <RowsLoading label="Reading the pull requests…" />
         ) : tab === "pulls"
           ? <PullTable signedOut={signedOut} rows={rows} open={open} empty={all.length === 0} filtered={filtered} clear={clear} signedIn={signedIn} />
           : <RequestTable rows={rows} open={open} empty={all.length === 0} filtered={filtered} clear={clear} newRequest={() => store.show({ kind: "new" })} />}

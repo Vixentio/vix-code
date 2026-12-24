@@ -101,7 +101,7 @@ test("clashes name the other command and are refused until resolved", () => {
   assert.equal(laneClash.ok, false);
   if (!laneClash.ok) {
     assert.equal(laneClash.clashWith, "previousLane");
-    assert.match(laneClash.message, /Follow the previous lane/);
+    assert.match(laneClash.message, /Previous request/);
   }
 
   // Binding a lane key to `g` clashes with the G-prefixed sequence (Go to Needs you).
@@ -185,7 +185,7 @@ test("comfort file is versioned, validates fields, and falls back to defaults on
       palette: cmdC, // reserved -> dropped
       newRequest: cmdShiftP, // valid -> kept
       settings: cmdShiftP, // clashes with newRequest -> dropped
-      grid: cmdN, // valid once newRequest moved off ⌘N -> kept
+      toggleSidebar: cmdN, // valid once newRequest moved off ⌘N -> kept
       madeUpCommand: cmdShiftP, // unknown id -> dropped
     },
   }));
@@ -196,7 +196,7 @@ test("comfort file is versioned, validates fields, and falls back to defaults on
   assert.equal(mixed.shortcuts.palette, undefined);
   assert.equal(mixed.shortcuts.settings, undefined);
   assert.deepEqual(mixed.shortcuts.newRequest?.keys, ["⇧", "⌘", "P"]);
-  assert.deepEqual(mixed.shortcuts.grid?.keys, ["⌘", "N"]);
+  assert.deepEqual(mixed.shortcuts.toggleSidebar?.keys, ["⌘", "N"]);
 
   // Round-trip serialization preserves valid comfort settings.
   const roundTripped = parseComfort(serializeComfort(mixed));

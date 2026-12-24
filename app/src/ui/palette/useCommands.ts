@@ -16,7 +16,7 @@ import { runCommand, type CommandContext } from "./run.ts";
 const GLOBAL_KEYS: readonly ShortcutId[] = [
   "palette", "newRequest", "settings", "searchSessions", "toggleSidebar", "openWindow", "zoomIn", "zoomOut", "zoomReset", "openEditor", "rawView", "shortcuts", "stopLane", "resumeLane", "goNeedsYou",
   "goTeamWork", "goBots",
-  "findInLane", "goBack", "goForward", "bigTerminal", "terminal", "newTerminal", "nextTab", "previousTab", "closeTerminal",
+  "findInLane", "goBack", "goForward", "bigTerminal", "terminal", "newTerminal", "newBrowserTab", "nextTab", "previousTab", "closeTerminal",
 ];
 const COMMAND_FOR: Partial<Record<ShortcutId, CommandId>> = {
   openEditor: "open-editor",
@@ -41,6 +41,7 @@ const COMMAND_FOR: Partial<Record<ShortcutId, CommandId>> = {
   bigTerminal: "big-terminal",
   terminal: "terminal",
   newTerminal: "new-terminal",
+  newBrowserTab: "new-browser-tab",
   nextTab: "next-tab",
   previousTab: "previous-tab",
   closeTerminal: "close-terminal",
@@ -59,14 +60,14 @@ function sendMenu(menu: ReturnType<typeof menuState>) {
   const key = JSON.stringify(menu);
   if (key === sent) return;
   sent = key;
-  void nativeMenu.setState(menu.enabled, menu.checked);
+  void nativeMenu.setState(menu.enabled);
 }
 
 // Development preview only (`?preview=lanes&palette=1&q=vat`): opens the palette on load.
 const previewParams = import.meta.env.DEV ? new URLSearchParams(location.search) : null;
 
-export function useCommands({ sidebarHidden, setSidebarHidden, showProjects }: {
-  sidebarHidden: boolean; setSidebarHidden: (hidden: boolean) => void; showProjects: () => void;
+export function useCommands({ sidebarHidden, setSidebarHidden, showSidebar }: {
+  sidebarHidden: boolean; setSidebarHidden: (hidden: boolean) => void; showSidebar: () => void;
 }) {
   const win = useWindow();
   const [state, store] = useStore();
@@ -84,7 +85,7 @@ export function useCommands({ sidebarHidden, setSidebarHidden, showProjects }: {
     ui: {
       toggleSidebar: () => setSidebarHidden(!sidebarHidden),
       revealChecklist() {
-        showProjects();
+        showSidebar();
         // The tree may be scrolled down to the current request, well past the restored row.
         win.requestAnimationFrame(() => win.document.querySelector<HTMLButtonElement>("[data-getting-started]")?.focus());
       },
@@ -95,7 +96,7 @@ export function useCommands({ sidebarHidden, setSidebarHidden, showProjects }: {
       pressApprove: () => pressApprove(win.document),
       terminals: terminalActions(store),
     },
-  }), [env, state, store, sidebarHidden, setSidebarHidden, showProjects, win, windows, own]);
+  }), [env, state, store, sidebarHidden, setSidebarHidden, showSidebar, win, windows, own]);
 
   // Handlers read the latest context without re-subscribing on every state change.
   const latest = useRef(context);

@@ -3,6 +3,7 @@
 // closing a tab with a program running), find in their text and links that open on a click. What may open and where is
 // decided by the Rust core; this draws it. xterm.js is loaded only with these.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import "./terminal.css";
 
 import { Button, ICON_TRIGGER_SM, windowOf } from "@vixentio/ui";
@@ -23,7 +24,7 @@ import { programList, type LaneTerminals, type TerminalTab } from "../terminal/s
 import { matchesShortcut, type ShortcutId } from "./shortcuts.ts";
 
 const TERMINAL_APP_KEYS: readonly ShortcutId[] = [
-  "terminal", "newTerminal", "nextTab", "previousTab", "closeTerminal", "findInTerminal", "palette", "zoomIn", "zoomOut", "zoomReset",
+  "terminal", "newTerminal", "newBrowserTab", "nextTab", "previousTab", "closeTerminal", "findInTerminal", "palette", "zoomIn", "zoomOut", "zoomReset",
 ];
 
 /** Whether the page is drawn light now: the tokens read `data-theme`, which main.tsx keeps in step with the system. */
@@ -439,15 +440,15 @@ function FindInTerminal({ target, onClose }: { target: () => Terminal | undefine
         {!text ? "" : at?.of ? `${at.shown + 1} of ${at.of}` : at?.problem ?? "None"}
       </span>
       {([["matchCase", "Match case", CaseSensitive], ["pattern", "Regular expression", Regex]] as const).map(([key, label, Icon]) => (
-        <button key={key} type="button" aria-pressed={options[key]} aria-label={label} title={label}
+        <Tooltip key={key}><button type="button" aria-pressed={options[key]} aria-label={label}
           className={`${ICON_TRIGGER_SM} aria-pressed:bg-selection aria-pressed:text-fg`}
           onClick={() => { const next = { ...options, [key]: !options[key] }; setOptions(next); void go(text, 0, next); input.current?.focus(); }}>
           <Icon size={14} aria-hidden />
-        </button>
+        </button></Tooltip>
       ))}
-      <button type="button" className={ICON_TRIGGER_SM} aria-label="Match above" title="Match above (↩)" disabled={!at?.of} onClick={() => void go(text, -1)}><ChevronUp size={14} aria-hidden /></button>
-      <button type="button" className={ICON_TRIGGER_SM} aria-label="Match below" title="Match below (⇧↩)" disabled={!at?.of} onClick={() => void go(text, 1)}><ChevronDown size={14} aria-hidden /></button>
-      <button type="button" className={ICON_TRIGGER_SM} aria-label="Close find" title="Close (Esc)" onClick={onClose}><X size={13} aria-hidden /></button>
+      <Tooltip shortcut="↩"><button type="button" className={ICON_TRIGGER_SM} aria-label="Match above" disabled={!at?.of} onClick={() => void go(text, -1)}><ChevronUp size={14} aria-hidden /></button></Tooltip>
+      <Tooltip shortcut="⇧↩"><button type="button" className={ICON_TRIGGER_SM} aria-label="Match below" disabled={!at?.of} onClick={() => void go(text, 1)}><ChevronDown size={14} aria-hidden /></button></Tooltip>
+      <Tooltip content="Close" shortcut="Esc"><button type="button" className={ICON_TRIGGER_SM} aria-label="Close find" onClick={onClose}><X size={13} aria-hidden /></button></Tooltip>
     </search>
   );
 }

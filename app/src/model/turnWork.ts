@@ -3,6 +3,7 @@
 // Pure: the list (ui/Events.tsx) asks where each line goes and which rows it folds.
 
 import { rowKey, type LaneRow } from "./findInLane.ts";
+import { rowTools } from "./toolRows.ts";
 import type { Invocation } from "./usage.ts";
 
 /** One turn's work: where its line goes, the rows it folds and what the line can honestly say. */
@@ -73,13 +74,12 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     };
     for (const row of span) {
       if (row.kind === "turn") { turn = row.number; turnAt = row.at ?? null; continue; }
-      if (row.kind === "reads") {
-        folds.push(rowKey(row));
-        steps += row.tools.length;
-        for (const tool of row.tools) { seen(tool.at, tool.durationMs); if (typeof tool.succeeded !== "boolean" && tool.durationMs === undefined) unfinished = true; }
-      } else {
-        if (row.kind === "tool") { folds.push(rowKey(row)); steps += 1; seen(row.at, row.durationMs); if (typeof row.succeeded !== "boolean" && row.durationMs === undefined) unfinished = true; }
-        else seen(row.at);
+      if (row.kind !== "reads" && row.kind !== "tool") { seen(row.at); continue; }
+      folds.push(rowKey(row));
+      for (const tool of row.kind === "reads" ? row.tools : rowTools(row)) {
+        steps += 1;
+        seen(tool.at, tool.durationMs);
+        if (typeof tool.succeeded !== "boolean" && tool.durationMs === undefined) unfinished = true;
       }
     }
     const running = active && closedBy === "end";

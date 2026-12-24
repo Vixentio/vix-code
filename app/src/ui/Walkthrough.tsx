@@ -3,6 +3,7 @@
 // it when the person asks, on the person's own usage, and only for the diff it read: once the change moves on, it says
 // it was written for an earlier version.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useWindow } from "@vixentio/ui/window";
 import { Button, FIELD, StatusDot } from "@vixentio/ui";
 import { ArrowLeft, Check, ChevronLeft, ChevronRight, Copy, ListOrdered, RotateCw, X } from "lucide-react";
@@ -127,7 +128,7 @@ export function Walkthrough({ target, reader, run, lanes, first = null }: { targ
           {!editing && <Button size="sm" variant="quiet" disabled={stale} title={stale ? "Written for an earlier version of the change" : "Edit it, then copy it for a pull request’s description"}
             onClick={() => setEditing(true)}><Copy size={12} aria-hidden /><span className="@max-[500px]:sr-only">Copy as Markdown</span></Button>}
           {!stale && !busy && <Button size="sm" variant="plain" disabled={!!blocked} title={blocked ?? "Write it again"} onClick={start}><RotateCw size={12} aria-hidden /><span className="@max-[620px]:sr-only">Write it again</span></Button>}
-          {!busy && <button type="button" className={ICON_BUTTON} aria-label="Clear the walkthrough" title="Clear the walkthrough" onClick={() => store.walkthroughs.clear(target)}><X size={13} aria-hidden /></button>}
+          {!busy && <Tooltip><button type="button" className={ICON_BUTTON} aria-label="Clear the walkthrough" onClick={() => store.walkthroughs.clear(target)}><X size={13} aria-hidden /></button></Tooltip>}
         </span>
       </div>
       {progress}{ended}
@@ -223,10 +224,10 @@ function Story({ written, lanes, turn, first }: { written: Written; lanes: reado
     <div className="flex h-9 shrink-0 items-center gap-2 border-y border-hairline bg-surface-chrome pr-2 pl-4 text-xs">
       <span aria-live="polite" className="font-medium text-fg tabular-nums">{step ? `Step ${step.number} of ${steps.length}` : "Not explained"}</span>
       <div className="ml-auto flex">
-        <button type="button" className={ICON_BUTTON} aria-disabled={at === 0} aria-label="Previous step" title="Previous step"
-          onClick={() => at > 0 && open(entries[at - 1]!)}><ChevronLeft size={15} aria-hidden /></button>
-        <button type="button" className={ICON_BUTTON} aria-disabled={at >= entries.length - 1} aria-label="Next step" title="Next step"
-          onClick={() => at < entries.length - 1 && open(entries[at + 1]!)}><ChevronRight size={15} aria-hidden /></button>
+        <Tooltip><button type="button" className={ICON_BUTTON} aria-disabled={at === 0} aria-label="Previous step"
+          onClick={() => at > 0 && open(entries[at - 1]!)}><ChevronLeft size={15} aria-hidden /></button></Tooltip>
+        <Tooltip><button type="button" className={ICON_BUTTON} aria-disabled={at >= entries.length - 1} aria-label="Next step"
+          onClick={() => at < entries.length - 1 && open(entries[at + 1]!)}><ChevronRight size={15} aria-hidden /></button></Tooltip>
       </div>
     </div>
     <div ref={scroll} className="selectable min-h-0 flex-1 overflow-auto">

@@ -1,4 +1,4 @@
-// Activity, the sidebar's list (ActivityList.tsx): what waits on the person, bots that wrote since they were last
+// The list of the Needs you page (NeedsYou.tsx): what waits on the person, bots that wrote since they were last
 // opened, and finished work to review. Built from what Needs you already computes (inboxItems) and the bots' unread
 // counts; pure, for the tests.
 
@@ -41,6 +41,9 @@ export function activitySections(items: readonly InboxItem[], bots: readonly Loc
   };
   return ACTIVITY_GROUPS.flatMap(({ id, label }) => rows[id].length ? [{ group: id, label, rows: newestFirst(rows[id]) }] : []);
 }
+
+/** How much waits on the person: the sidebar's count, the page's first group. */
+export const waitingOnYou = (items: readonly InboxItem[]) => items.filter((item) => item.group !== "reviews").length;
 
 /** What Mark as seen takes off: finished work and stops (as `e` does on Needs you), and bots' news. Questions, plans and
  *  this Mac's asks stay until they're answered. */

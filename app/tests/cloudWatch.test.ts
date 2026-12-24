@@ -5,7 +5,7 @@ import { newThread, type Thread } from "../src/model/thread.ts";
 import { cloudThread, runStateWord, watchCloud, type VisibilityTarget } from "../src/model/cloudWatch.ts";
 import { createStore, type Ports } from "../src/store.ts";
 import { laneFacts, requestTree } from "../src/ui/selectors.ts";
-import { laneSummary } from "../src/ui/grid/summary.ts";
+import { laneSummary } from "../src/ui/laneSummary.ts";
 
 const SHARE = "11111111-1111-4111-8111-111111111111";
 const PROJECT = "22222222-2222-4222-8222-222222222222";

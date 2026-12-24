@@ -7,15 +7,14 @@ import { useComfort } from "../comfortStore.ts";
 import { agentDayWords, dollarWords, durationWords, usedToday } from "../model/usage.ts";
 import { hostedFinished } from "../model/host.ts";
 import { isRunning } from "../model/thread.ts";
-import { agentName } from "../model/agents.ts";
+import { agentName, agentVoice } from "../model/agents.ts";
 import { meterWords, nextReset, statusMeters, windowName, windowWords } from "../model/limits.ts";
 import { limits } from "./limitsRead.ts";
-import { ProductMark } from "./AgentMarks.tsx";
 import { LimitBar, TONE_INK, UsagePanel } from "./UsagePanel.tsx";
 import { usage } from "./usageRead.ts";
 import { useStore } from "./useStore.ts";
 
-// The status bar's meters for each agent's own subscription limits (engine `agentLimitsV1`, model/limits.ts): one per
+// The meters (Usage, and the status bar near a limit) for each agent's own subscription limits (engine `agentLimitsV1`, model/limits.ts): one per
 // agent that reported a window, its window nearest the limit, the share used and the reset in its title, the warning
 // colour near the limit. Only what the agent reported; an agent that reported nothing draws nothing here (Settings ›
 // AI accounts says "Not reported").
@@ -53,9 +52,10 @@ export function useLimits() {
   return { ...read, now: Date.now() };
 }
 
-/** The meters are one button: it opens the usage panel over them (UsagePanel.tsx). An agent that reported nothing draws
- *  nothing here; while none has, a small gauge keeps the panel in reach. */
-export function AgentLimits() {
+/** The meters are one button: it opens the usage panel beside them (UsagePanel.tsx). An agent that reported nothing draws
+ *  nothing here; while none has, a small gauge keeps the panel in reach. `near`: only the windows at or near their limit
+ *  (the status bar, which is quiet otherwise; Usage has them all). */
+export function AgentLimits({ near = false }: { near?: boolean }) {
   const [state] = useStore();
   const win = useWindow();
   const read = useLimits();
@@ -73,7 +73,8 @@ export function AgentLimits() {
     win.addEventListener("pointerdown", away, true);
     return () => { clearInterval(timer); win.removeEventListener("pointerdown", away, true); };
   }, [open, win]);
-  const meters = statusMeters(read.reads, read.now);
+  const meters = statusMeters(read.reads, read.now).filter((meter) => !near || meter.tone !== "ok");
+  if (near && !meters.length && !open) return null;
   if (read.engine === null || read.engine === "older" || !meters.length && !read.reads.length && !open) return null;
   return (
     <span ref={root} className="flex shrink-0 items-center"
@@ -86,14 +87,14 @@ export function AgentLimits() {
           else if (!open) win.requestAnimationFrame(() => win.document.getElementById(id)?.focus());
         }}>
         <span className="sr-only">Usage limits{meters.length ? ", as the agents reported them: " : ""}</span>
-        {!meters.length && <Gauge aria-hidden size={13} className="text-fg-tertiary" />}
+        {!meters.length && <span aria-hidden className="flex items-center gap-1.5"><Gauge size={13} className="text-fg-tertiary" />Limits</span>}
         {meters.map(({ agent, window, tone }) => {
           const words = `${agentName(agent, state.agents)} · ${windowName(window)} · ${windowWords(window, read.now, view)}`;
           return (
-            // As the references draw it: the agent's mark, the window, a thin meter and the share.
+            // The agent by name, the window, a thin meter and the share.
             <span key={agent} title={words} className={`flex items-center gap-1.5 ${TONE_INK[tone]}`}>
-              <ProductMark kind={agent} size={13} />
               <span className="sr-only">{words}. </span>
+              <span aria-hidden>{agentVoice(agent, state.agents)}</span>
               <span aria-hidden>{windowName(window)}</span>
               <LimitBar window={window} view={view} size="vix-meter--short" />
               {window.usedPercent !== null && <span aria-hidden className="tabular-nums">{meterWords(window.usedPercent, view)}</span>}
@@ -136,14 +137,14 @@ export function AgentsToday() {
   if (!days.length) return null;
   return (
     <span role="group" aria-label="Agents today on this computer" className="flex min-w-0 shrink items-center gap-3 overflow-hidden">
-      {/* The status bar's left starts with a muted "Used", then each agent. */}
+      {/* The line starts with a muted "Used", then each agent. */}
       <span aria-hidden className="shrink-0 text-fg-tertiary">Used</span>
       {days.map((day) => (
-        // The agent is its mark (its name in the title and the group's words): then the time it worked and the cost it
+        // The agent, then the time it worked and the cost it
         // reported, today on this computer.
         <span key={day.agent} className="flex min-w-0 shrink items-center gap-1.5" title={`${agentDayWords(day)}, today on this computer`}>
-          <ProductMark kind={day.agent} size={13} />
           <span className="sr-only">{agentDayWords(day)}</span>
+          <span aria-hidden>{agentVoice(day.agent, state.agents)}</span>
           <span aria-hidden className="truncate tabular-nums">
             {[day.activeMs !== null ? durationWords(day.activeMs) : null, day.costUSD !== null ? dollarWords(day.costUSD) : null].filter(Boolean).join(" · ")}
           </span>

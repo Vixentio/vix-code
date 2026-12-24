@@ -77,10 +77,10 @@ function ChecklistRow({ list, store }: { list: Checklist; store: Store }) {
 
   const words = list.complete ? "Getting started, complete" : `Getting started, ${list.done} of ${list.total} done`;
   return (
-    <div className={`mt-1 ${open ? `${OBJECT} p-0.5` : ""}`}>
+    <div className={`mb-0.5 flex flex-col-reverse ${open ? `${OBJECT} p-0.5` : ""}`}>
       <div className="flex items-center gap-1">
         <button type="button" data-getting-started aria-expanded={open} aria-controls={listID} aria-label={words} title={words}
-          className="tree-row min-h-8! min-w-0 flex-1 rounded-card! pr-1.5! text-fg-secondary hover:text-fg" onClick={() => setOpen(!open)}>
+          className="tree-row min-w-0 flex-1 pr-1.5! text-fg-secondary hover:text-fg" onClick={() => setOpen(!open)}>
           {list.complete ? <CircleCheck aria-hidden size={14} className="shrink-0" /> : <Progress done={list.done} total={list.total} />}
           <span className="min-w-0 truncate">Getting started</span>
           {list.complete
@@ -93,7 +93,7 @@ function ChecklistRow({ list, store }: { list: Checklist; store: Store }) {
           Hide
         </button>
       </div>
-      <ol id={listID} hidden={!open} aria-label="Getting started" className="pt-0.5">
+      <ol id={listID} hidden={!open} aria-label="Getting started" className="max-h-[50vh] overflow-y-auto pb-0.5">
         {list.steps.map((step) => <Step key={step.id} step={step} store={store} />)}
       </ol>
     </div>

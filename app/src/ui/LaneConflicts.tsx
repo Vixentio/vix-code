@@ -1,7 +1,8 @@
 import { Button } from "@vixentio/ui";
+import { GitMergeConflict } from "lucide-react";
 
 import { joinsLanesHere } from "../model/engineFeatures.ts";
-import { conflictWords, joinWords, laneLabel } from "../model/laneConflicts.ts";
+import { conflictTable, conflictWords, joinWords, laneLabel } from "../model/laneConflicts.ts";
 import type { Publication } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
 import { MergeRow } from "./BaseSync.tsx";
@@ -43,27 +44,58 @@ export function LaneJoins({ request, publication, locked }: Props) {
   );
 }
 
-/** Under a check that found two agents changed the same lines: whose copy the other one's change goes into. */
+const HEAD = "h-8 px-2.5 text-left align-middle text-xs font-normal text-fg-secondary";
+const CELL = "border-t border-hairline px-2.5 py-1.5 align-top";
+
+/** Under a check that found agents changed the same lines: which files and which agents, then the choice of whose copy
+ *  the other one's change goes into. */
 export function LaneConflictChoices({ request, locked }: Omit<Props, "publication">) {
   const [state, store] = useStore();
   const { id } = request;
   const { found, busy } = state.laneConflicts[id] ?? { moved: 0 };
   if (!found?.conflicts.length) return null;
   const off = locked || (!!busy && busy.kind !== "looking");
+  const { agents, rows } = conflictTable(request, found.conflicts);
   return (
-    <div className="mt-2 flex flex-col gap-3">
-      <p className="text-xs text-fg-secondary">Choose the agent that resolves it. The other agent’s change goes into its copy, with both versions marked.</p>
+    <div className="mt-3 flex min-w-0 flex-col gap-3">
+      <div className="overflow-x-auto rounded-row border border-hairline" tabIndex={0} role="group" aria-label="Files more than one agent changed">
+        <table className="w-full border-collapse text-xs">
+          <thead><tr>
+            <th scope="col" className={HEAD}>File</th>
+            {agents.map((agent) => <th key={agent} scope="col" className={`${HEAD} font-medium! text-fg!`}>{laneLabel(request, agent)}</th>)}
+          </tr></thead>
+          <tbody>
+            {rows.map(({ file, cells }) => (
+              <tr key={file}>
+                <th scope="row" className={`${CELL} selectable text-left font-mono font-normal break-all`}>{file}</th>
+                {cells.map((cell, at) => (
+                  <td key={agents[at]} className={`${CELL} whitespace-nowrap`}>
+                    {cell === "same lines" ? <span className="flex items-center gap-1.5"><GitMergeConflict size={13} aria-hidden className="shrink-0" />Same lines</span>
+                      : cell ? <span className="text-fg-secondary">Changed</span> : <span className="sr-only">Nothing here</span>}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
       {found.conflicts.map((conflict) => {
         const [earlier, later] = conflict.threads;
         return (
-          <MergeRow key={conflict.threads.join()} words={[conflictWords(request, conflict), "", ""]} files={conflict.files} label="Files both changed">
-            {conflict.resolvers.map((into) => (
-              <Button key={into} size="sm" disabled={off} className="max-w-full"
-                onClick={() => void store.laneConflicts.join(id, into, into === earlier ? later : earlier)}>
-                {busy?.kind === "joining" && busy.into === into ? "Merging…" : <>Resolve in <span className="max-w-40 truncate">{laneLabel(request, into)}’s copy</span></>}
-              </Button>
-            ))}
-          </MergeRow>
+          <div key={conflict.threads.join()} role="group" aria-label={conflictWords(request, conflict)} className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <p className="min-w-0 flex-1 basis-56 text-xs text-fg-secondary">
+              {found.conflicts.length > 1 && <span className="block font-medium text-fg">{laneLabel(request, earlier)} and {laneLabel(request, later)}</span>}
+              Choose the agent that resolves it. The other agent’s change goes into its copy, with both versions marked.
+            </p>
+            <span className="flex max-w-full flex-wrap gap-2">
+              {conflict.resolvers.map((into) => (
+                <Button key={into} size="sm" disabled={off} className="max-w-full"
+                  onClick={() => void store.laneConflicts.join(id, into, into === earlier ? later : earlier)}>
+                  {busy?.kind === "joining" && busy.into === into ? "Merging…" : <><span className="max-w-40 truncate">{laneLabel(request, into)}</span> resolves it</>}
+                </Button>
+              ))}
+            </span>
+          </div>
         );
       })}
     </div>

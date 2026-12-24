@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="824" alt="Vix Code. All your coding agents, side by side. Each one in its own copy of your project, on your Mac.">
+    <img src="docs/images/hero-light.webp" width="824" alt="Vix Code. All your coding agents, in one conversation. Each one in its own copy of your project, on your Mac.">
   </picture>
 </h1>
 
@@ -31,7 +31,7 @@
 </p>
 <p align="center">
   <a href="docs/features.md#review-and-publish"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/merge-dark.webp"><img src="docs/images/merge-light.webp" width="408" alt="From request to merged. A pull request's checks, reviews and replies on one page."></picture></a>
-  <a href="docs/features.md#browser-and-terminal"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img src="docs/images/browser-light.webp" width="408" alt="A browser in every lane. See what an agent builds and point at what to fix."></picture></a>
+  <a href="docs/features.md#browser-and-terminal"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img src="docs/images/browser-light.webp" width="408" alt="A browser built in. See what an agent builds and point at what to fix."></picture></a>
 </p>
 <p align="center">
   <a href="docs/features.md#bots-and-connected-apps"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/bots-dark.webp"><img src="docs/images/bots-light.webp" width="408" alt="Bots that keep watch. They read on a schedule and write to you when there is news. This one drafted a mail reply, not sent."></picture></a>

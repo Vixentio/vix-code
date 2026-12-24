@@ -1,7 +1,6 @@
 .split {
-  /* The tree holds cards (a bot's face, a request's branch, an agent's model and age), so it is the references' width:
-     256 px up to about 1440 wide (one width, so its rows' word budgets hold), a little wider on a large display. */
-  --tree: clamp(256px, 18vw, 296px);
+  /* The sidebar: one line a row, so it stays narrow; a little wider on a large display. */
+  --tree: clamp(236px, 16vw, 280px);
   letter-spacing: -0.1px;
 }
 .split .lucide { flex-shrink: 0; stroke-width: 1.65; }
@@ -32,11 +31,11 @@
 .split .tree-row {
   display: flex;
   width: 100%;
-  min-height: 34px;
+  min-height: 30px;
   padding-inline: 8px;
   align-items: center;
   text-align: left;
-  gap: 8px;
+  gap: 9px;
   white-space: nowrap;
   border-radius: var(--radius-row);
 }
@@ -57,12 +56,11 @@
   background: var(--vx-selection);
 }
 .split .tree-item[aria-disabled="true"] > .tree-row { color: var(--vx-text-tertiary); cursor: default; }
-/* A status line cut to fit, whole while its item has keyboard focus (TreeLine.tsx). */
-.split .tree-line-whole { display: none; }
-.split .tree-item:focus-visible > .tree-row .tree-line-clip { display: none; }
-.split .tree-item:focus-visible > .tree-row .tree-line-whole { display: inline; }
 .split .message:not(:first-child) { margin-top: 18px; }
 .split .message:not(:last-child) { margin-bottom: 10px; }
+/* A voice's name belongs to the line under it. */
+.split .message.said-by { margin-bottom: 0; }
+.split .said-by + li { margin-top: 0; }
 
 .split .ui-rszc {
   --ui-rszc-line: var(--vx-hairline);

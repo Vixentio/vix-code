@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { folders } from "../ipc.ts";
 import { parseFolder, readiness, type Before, type Finding, type FolderState } from "../model/readiness.ts";
 import type { StartPoint } from "../model/startPoint.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 
@@ -50,7 +51,7 @@ export function BeforeStart({ findings, startFrom }: { findings: readonly Findin
   if (!findings.length) return null;
   const press = ({ press: next }: Finding) => {
     if (next.does === "startFrom") return startFrom(next.point);
-    if (next.does === "open") { store.links.hold(); store.follow(next.request, next.thread); }
+    if (next.does === "open") { store.links.hold(); rightPanel.goTo(store, next.request, next.thread); }
     else if (next.does === "describe") {
       const field = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Request"]');
       field?.focus();

@@ -7,6 +7,7 @@ import { ACCOUNT_TEMPLATES, TEMPLATES, WAITING_TEMPLATES } from "../src/model/lo
 import { summariseRequest, visiblePublication } from "../src/model/request.ts";
 import { createStore, type Ports } from "../src/store.ts";
 import { HOST, INBOX_GROUPS, inboxItems } from "../src/ui/selectors.ts";
+import { rightPanel } from "../src/ui/rightPanel.ts";
 import { fuzzyMatch, rankText } from "../src/ui/palette/fuzzy.ts";
 import {
   COMMAND_IDS, commandSpecs, menuState, paletteItems, rankPalette, type CommandEnv, type PaletteItem,
@@ -132,8 +133,8 @@ test("fuzzy matching prefers substrings, word starts and early matches", () => {
 });
 
 test("ranking counts the label first; other words only as whole substrings", () => {
-  assert.ok(rankText("grid", "Show Grid")! > rankText("grid", "Settings", "grid")!);
-  assert.equal(rankText("vat", "Show Grid", "view layout split grid"), null);
+  assert.ok(rankText("pin", "Pin to top")! > rankText("pin", "Settings", "pin")!);
+  assert.equal(rankText("vat", "Go back", "history previous place"), null);
   assert.notEqual(rankText("acme", "Refund API", "acme"), null);
   assert.equal(rankText("", "anything"), 0);
 });
@@ -162,7 +163,7 @@ test("signed out, there is nothing to find, and only help runs", () => {
   const store = createStore(ports());
   const env: CommandEnv = { state: store.get(), sidebarHidden: false };
   assert.deepEqual(paletteItems(env), []);
-  assert.deepEqual(menuState(env), { enabled: ["send-feedback", "export-diagnostics"], checked: [] });
+  assert.deepEqual(menuState(env), { enabled: ["send-feedback", "export-diagnostics"] });
 });
 
 test("commands say why they can't run without a request", async () => {
@@ -173,10 +174,8 @@ test("commands say why they can't run without a request", async () => {
   assert.equal(specs["stop-all"].disabled, "Open a request first");
   assert.equal(specs["answer-first"].disabled, "Open a request first");
   assert.equal(specs.publish.disabled, "Open a request first");
-  assert.equal(specs["toggle-grid"].disabled, "Open a request first");
-  assert.equal(specs["next-lane"].disabled, "No next lane");
+  assert.equal(specs["next-lane"].disabled, "This is the last one");
   assert.equal(specs["sign-out"].disabled, undefined);
-  assert.deepEqual(menuState(context(store)).checked, []);
 });
 
 test("the open question is answered with its own answers, A first and D the no", async () => {
@@ -204,26 +203,18 @@ test("Stop lane stops the followed lane; Stop all stops every running lane", asy
   assert.deepEqual(fake.calls.filter((call) => call.startsWith("stop")), ["stop t3", "stop t4"]);
 });
 
-test("Grid switches and the menu checks the current view", async () => {
-  const { store, id } = await runningPlan();
-  assert.deepEqual(menuState(context(store)).checked, ["show-split"]);
-  assert.ok(menuState(context(store)).enabled.includes("show-split"));
-  assert.equal(commandSpecs(context(store))["toggle-grid"].label, "Show Grid");
-  assert.equal(runCommand("toggle-grid", context(store)), true);
-  assert.equal(store.get().layouts[id], "grid");
-  assert.deepEqual(menuState(context(store)).checked, ["toggle-grid"]);
-  assert.equal(runCommand("toggle-grid", context(store)), true);
-  assert.equal(store.get().layouts[id], "split");
-  assert.equal(commandSpecs(context(store))["show-split"].disabled, "Already in Split");
-});
-
-test("j / k order: next and previous lanes follow the tree", async () => {
+test("j / k go from request to request, and from agent to agent while one is open on the right", async () => {
   const { store } = await runningPlan();
+  const open = () => store.get().requests[store.get().order[0]!]!;
+  assert.equal(commandSpecs(context(store))["next-lane"].disabled, "This is the last one", "the only request");
+  rightPanel.open(open().followed!);
+  try {
   const specs = commandSpecs(context(store));
   assert.equal(specs["next-lane"].disabled, undefined);
   assert.equal(runCommand("next-lane", context(store)), true);
   const request = store.get().requests[store.get().order[0]!]!;
   assert.equal(request.followed, "t4");
+  } finally { rightPanel.close(open().lanes); }
 });
 
 test("plans: a lane's plan is approved directly, the request's plan through its own Approve button", async () => {

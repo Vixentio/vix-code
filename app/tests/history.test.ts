@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { EMPTY_HISTORY, HISTORY_LIMIT, placeExists, placeKey, recordVisit, stepBack, stepForward, type Place, type Places, type ViewHistory } from "../src/model/history.ts";
-import { createStore, requestLayout, type Ports, type View } from "../src/store.ts";
+import { createStore, type Ports, type View } from "../src/store.ts";
 
 const places: Places = {
   requests: { a: {}, b: {}, c: {} },
@@ -202,7 +202,7 @@ const planned = {
   ],
 };
 
-test("going back into Review shows it in Split, as opening it does", async () => {
+test("going back into Review shows it again", async () => {
   const store = createStore(ports({
     planRequest: async () => ({ interactionId: "plan-1", model: null, promptVersion: null, redactedSecrets: 0, proposal: planned }),
   }));
@@ -211,11 +211,8 @@ test("going back into Review shows it in Split, as opening it does", async () =>
   await store.approveRequest(id);
   store.show({ kind: "thread", id, review: true });
   store.show({ kind: "usage" });
-  store.setLayout(id, "grid");
-  assert.equal(requestLayout(store.get(), id), "grid");
   store.goBack();
   assert.deepEqual(store.get().view, { kind: "thread", id, review: true });
-  assert.equal(requestLayout(store.get(), id), "split");
 });
 
 test("opening the window where it was is not a step, and signing out forgets the record", async () => {

@@ -29,9 +29,9 @@ export function toggleLaneTerminal(lane: string, move = true) {
   if (now === "shown" && move) return terminalScreen.focus(lane);
   if (now === null) {
     before = frontWindow().document.activeElement;
-    return laneView.takeTheWheel(lane, { fallback: defaultTab(false), hidden: rightPanel.hidden() });
+    return laneView.takeTheWheel(lane, { fallback: defaultTab(false), hidden: !rightPanel.isOpen([{ threadId: lane }]) });
   }
-  if (laneView.leaveTerminal(lane, defaultTab(false))) rightPanel.set(true);
+  if (laneView.leaveTerminal(lane, defaultTab(false))) rightPanel.close([{ threadId: lane }]);
   giveBack();
 }
 

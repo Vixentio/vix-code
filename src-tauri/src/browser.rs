@@ -1,9 +1,10 @@
 //! The lane browser (macOS): a browser of each lane's own, for the person to see what they made and for the lane's
 //! agent to drive (`docs/security-notes.md` › The lane browser; rules in `browser_policy.rs`).
 //!
-//! A page is untrusted content, so it never goes into the main window: each tab is a native window of its own,
+//! A page is untrusted content, so it never goes into the main window's page: each tab is a native window of its own,
 //! labelled `browser-<lane>-<tab>`, that no capability file names, and a lane's tabs are merged into one native tabbed
-//! window. As with the preview window (`preview_window.rs`), Tauri decides IPC by the page's URL, and a remote URL
+//! window. (A browser tab of the main window's strip is such a window too, never shown: `browser_tabs.rs` draws its web
+//! view over the tab.) As with the preview window (`preview_window.rs`), Tauri decides IPC by the page's URL, and a remote URL
 //! reaches no app command, plugin command or event; so a tab never shows the app's own origin, and the navigation rule
 //! holds in every frame. The browser's controls (tabs, address, back, forward, reload, console, the agent's banner
 //! and Stop) are the main window's, each a command naming the lane; the tab windows have only their native title bar.
@@ -630,6 +631,31 @@ fn emit(app: &AppHandle, browsers: &Browsers, thread: Uuid) {
     let _ = app.emit_to("main", "browser://state", json!({ "thread": thread, "lane": view }));
 }
 
+/// The window of a lane's only tab, for a page in the main window's strip (`browser_tabs.rs`).
+pub(crate) fn first_window(app: &AppHandle, thread: Uuid) -> Option<tauri::WebviewWindow> {
+    let (tab, _) = browsers(app).tab_ids(thread).into_iter().next()?;
+    app.get_webview_window(&label(thread, tab))
+}
+
+pub(crate) fn view(app: &AppHandle, thread: Uuid) -> LaneView {
+    browsers(app).view(thread)
+}
+
+/// Whether the lane's browser was used already.
+pub(crate) fn known(app: &AppHandle, thread: Uuid) -> bool {
+    browsers(app).lanes.lock().unwrap().contains_key(&thread)
+}
+
+/// Opens the one page of a tab in the main window's strip.
+pub(crate) fn open_page(app: &AppHandle, thread: Uuid, url: Url) -> Result<(), Failure> {
+    open_tab(app, thread, url, true, false).map(|_| ())
+}
+
+/// A strip tab's lane, once its page closed: nothing asks for it again.
+pub(crate) fn forget_lane(app: &AppHandle, thread: Uuid) {
+    browsers(app).lanes.lock().unwrap().remove(&thread);
+}
+
 fn browsers(app: &AppHandle) -> Arc<Browsers> {
     app.state::<Arc<Browsers>>().inner().clone()
 }
@@ -729,11 +755,14 @@ fn build_tab(
     let opener = app.clone();
     let loads = browsers.clone();
     let titles = browsers.clone();
+    // A tab of the main window's strip: its page is drawn there, and this window never shows.
+    let inside = crate::browser_tabs::is_inside(app, thread);
     let mut builder = tauri::WebviewWindowBuilder::new(app, label(thread, id), tauri::WebviewUrl::External(start))
         .title(native_title("", false))
         .inner_size(OPENS_AT.0, OPENS_AT.1)
         .min_inner_size(360.0, 280.0)
-        .focused(focus)
+        .focused(focus && !inside)
+        .visible(!inside)
         .on_navigation(move |url| {
             let agent = navigation.agent_origins(thread);
             let allowed = navigation_allowed(url, &rules, agent.as_ref());
@@ -742,11 +771,16 @@ fn build_tab(
             }
             allowed
         })
-        // A page's new window becomes a tab of the lane's browser when it may go there; never a window of its own.
+        // A page's new window becomes a tab of the lane's browser (or of the main window's strip, from a page there) when it
+        // may go there; never a window of its own.
         .on_new_window(move |url, _| {
             let app = opener.clone();
             let agent = browsers_of(&app).agent_origins(thread);
             if navigation_allowed(&url, &preview_window::own_origins(&app), agent.as_ref()) && url.scheme() != "about" {
+                if crate::browser_tabs::is_inside(&app, thread) {
+                    crate::browser_tabs::opened_by_page(&app, thread, url);
+                    return tauri::webview::NewWindowResponse::Deny;
+                }
                 tauri::async_runtime::spawn(async move {
                     let _ = open_tab(&app, thread, url, agent.is_none(), agent.is_some());
                 });
@@ -908,6 +942,10 @@ pub(crate) async fn browser_reload(app: AppHandle, thread: Uuid, tab: u64) -> Re
 #[tauri::command]
 pub(crate) async fn browser_show(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
     let window = tab_window(&app, thread, tab)?;
+    // Its page is in the main window's strip: there is no window to bring forward.
+    if crate::browser_tabs::is_inside(&app, thread) {
+        return Ok(browsers(&app).view(thread));
+    }
     let _ = window.unminimize();
     let _ = window.show();
     let _ = window.set_focus();
@@ -1772,7 +1810,7 @@ where
 }
 
 #[cfg(target_os = "macos")]
-async fn viewport_picture(window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
+pub(crate) async fn viewport_picture(window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
     let (send, answer) = oneshot::channel();
     window
         .with_webview(move |webview| {
@@ -1785,7 +1823,7 @@ async fn viewport_picture(window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64
 }
 
 #[cfg(not(target_os = "macos"))]
-async fn viewport_picture(_window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
+pub(crate) async fn viewport_picture(_window: &tauri::WebviewWindow) -> Option<(Vec<u8>, u64, u64)> {
     None
 }
 

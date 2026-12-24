@@ -1,5 +1,7 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useWindow } from "@vixentio/ui/window";
 import { Button, ICON_TRIGGER, Segmented, SwitchTrack } from "@vixentio/ui";
+import { Breadcrumb } from "@vixentio/ui/affect/breadcrumb-clean";
 import { ChevronLeft, FileCode, Folder, Pencil, RefreshCw, Search } from "lucide-react";
 import { useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 
@@ -12,12 +14,21 @@ import { QUEUED_TEXT_LIMIT } from "../model/queue.ts";
 import type { Thread } from "../model/thread.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { TextFileEditor } from "./FileEditor.tsx";
+import { FilePath } from "./FilePath.tsx";
 import { AuthorMark, useLineAuthors } from "./LineAuthors.tsx";
-import { CodeBlock, CodeLines, Markdown } from "./Markdown.tsx";
+import { CodeBlock } from "./Code.tsx";
+import { codeLang } from "./codeColour.ts";
+import { Markdown } from "./Markdown.tsx";
 import { useStore } from "./useStore.ts";
 
 const bar = "flex shrink-0 flex-wrap items-center gap-2 border-b border-hairline px-3 py-2 text-xs";
-const pathClass = "min-w-0 flex-1 truncate font-mono text-xs";
+
+/** A path's folders, each opening it when `go` is given, then its own name. */
+const crumbs = (path: string, go?: (folder: string) => void) => {
+  const names = path.split("/");
+  return names.map((label, index) => ({ label, onClick: go && index < names.length - 1 ? () => go(names.slice(0, index + 1).join("/")) : undefined }));
+};
+const moreFolders = (count: number) => `Show ${count} more ${count === 1 ? "folder" : "folders"}`;
 
 export function FilesPanel({ thread, gone }: { thread: Thread; gone: boolean }) {
   const pending = edits.get(thread.id);
@@ -55,10 +66,10 @@ export function FilesPanel({ thread, gone }: { thread: Thread; gone: boolean }) 
           options={[{ label: "Lane copy", value: "lane" }, { label: "Project folder", value: "project" }]}
           onChange={choice => { go(""); setProject(choice === "project"); setIgnored(false); }} />}
       <span className="min-w-16 flex-1 truncate text-fg-secondary" title={thread.projectName}>{thread.projectName}</span>
-      {!path && <button className={ICON_TRIGGER} aria-label="Refresh files" onClick={() => reload(n => n + 1)}><RefreshCw size={14} /></button>}
+      {!path && <Tooltip><button className={ICON_TRIGGER} aria-label="Refresh files" onClick={() => reload(n => n + 1)}><RefreshCw size={14} /></button></Tooltip>}
     </div>
     {path ? <FileView key={path} thread={thread} project={project} path={path} quick={!!quick}
-      back={() => { setPath(null); reload(n => n + 1); }} /> : <>
+      back={folder => { setPath(null); reload(n => n + 1); if (folder !== undefined) go(folder); }} /> : <>
       <div className="space-y-2 px-3 py-2">
         <label className="flex items-center gap-2 rounded-control bg-surface-raised px-2 py-1.5 text-fg-tertiary">
           <Search size={14} /><input className="min-w-0 flex-1 text-fg outline-none" type="search" placeholder="Filter by name" aria-label="Filter by name"
@@ -67,9 +78,10 @@ export function FilesPanel({ thread, gone }: { thread: Thread; gone: boolean }) 
         <button role="switch" aria-checked={ignored} className="flex items-center gap-2 text-xs text-fg-secondary"
           onClick={() => setIgnored(!ignored)}><SwitchTrack on={ignored} />Show ignored</button>
       </div>
-      {folder && !filter && <button className={bar + " hover:bg-hover"} onClick={() => go(folder.split("/").slice(0, -1).join("/"))}>
-        <ChevronLeft size={14} />Up <span className={pathClass + " text-left"}>{folder}</span>
-      </button>}
+      {folder && !filter && <div className={bar}>
+        <Tooltip><button className={ICON_TRIGGER} aria-label="Up one folder" onClick={() => go(folder.split("/").slice(0, -1).join("/"))}><ChevronLeft size={16} /></button></Tooltip>
+        <Breadcrumb className="flex-1" label="Folder" moreLabel={moreFolders} items={[{ label: "All files", onClick: () => go("") }, ...crumbs(folder, go)]} />
+      </div>}
       {error && <p role="alert" className="p-3 text-warning">{error}</p>}
       {files && files.length > 200000 && <p className="px-3 text-xs text-warning">Showing part of this repository.</p>}
       {!rows.length && !error && <p className="p-3 text-fg-secondary">{files ? "No matching files." : "Reading files…"}</p>}
@@ -78,8 +90,8 @@ export function FilesPanel({ thread, gone }: { thread: Thread; gone: boolean }) 
           const Icon = row.directory ? Folder : FileCode;
           return <button key={row.path} className="flex h-7 w-full items-center gap-2 rounded-row px-2 text-left hover:bg-hover"
             title={row.path} onClick={() => row.directory ? go(row.path) : setPath(row.path)}>
-            <Icon size={14} className="text-fg-tertiary" />
-            <span className={pathClass}>{filter ? row.path : row.path.split("/").at(-1)}</span>
+            <Icon size={14} className="shrink-0 text-fg-tertiary" />
+            {filter ? <FilePath path={row.path} className="flex-1" /> : <span className="min-w-0 flex-1 truncate">{row.path.split("/").at(-1)}</span>}
             {row.changed && <span className="text-[11px] text-warning">Changed</span>}
           </button>;
         })}
@@ -90,7 +102,7 @@ export function FilesPanel({ thread, gone }: { thread: Thread; gone: boolean }) 
 }
 
 function FileView({ thread, project, path, quick, back }: {
-  thread: Thread; project: boolean; path: string; quick: boolean; back(): void;
+  thread: Thread; project: boolean; path: string; quick: boolean; back(folder?: string): void;
 }) {
   const [, store] = useStore();
   const lane = project ? null : thread.id;
@@ -112,6 +124,8 @@ function FileView({ thread, project, path, quick, back }: {
   const markdown = /\.(md|markdown)$/i.test(path);
   const shown = useMemo(() => text ? numbered(text.text) : null, [text]);
   const authorship = useLineAuthors(project || (markdown && !raw) ? undefined : thread, path, {}, shown, thread.task?.status);
+  const authors = authorship.authors;
+  const lead = useMemo(() => authors && ((line: number) => <AuthorMark authors={authors} line={line} />), [authors]);
   useEffect(() => {
     if (edits.has(thread.id)) return;
     fail("");
@@ -171,8 +185,8 @@ function FileView({ thread, project, path, quick, back }: {
   });
   return <>
     <div className={bar}>
-      <button aria-label="Back to files" className={ICON_TRIGGER} disabled={!!dirty || busy} onClick={back}><ChevronLeft size={16} /></button>
-      <code title={path} className={pathClass}>{path}</code>
+      <Tooltip><button aria-label="Back to files" className={ICON_TRIGGER} disabled={!!dirty || busy} onClick={() => back()}><ChevronLeft size={16} /></button></Tooltip>
+      <Breadcrumb className="flex-1" label="File" moreLabel={moreFolders} items={crumbs(path, dirty || busy ? undefined : back)} />
       {text && !editing && <Button size="sm" variant="quiet" onClick={() => edit(true)}><Pencil size={13} />Quick edit</Button>}
     </div>
     {text && editing ? (
@@ -182,6 +196,7 @@ function FileView({ thread, project, path, quick, back }: {
         busy={busy}
         undo={undo}
         label="Quick edit"
+        lang={codeLang(path)}
         onChange={change}
         onSave={(original, value) => void save(original, value)}
         onUndo={() => (dirty ? change(text.text) : void save(text, undo!))}
@@ -196,9 +211,7 @@ function FileView({ thread, project, path, quick, back }: {
         {text && authorship.offered && <Button size="sm" variant="quiet" aria-pressed={authorship.on} className="aria-pressed:bg-selection aria-pressed:text-accent" onClick={authorship.toggle}>Who wrote each line</Button>}
       </div>}
       <div className="selectable min-h-0 flex-1 overflow-auto p-3" ref={content}>
-        {text && (markdown && !raw ? <Markdown text={text.text} /> : <div className="md [&_pre]:whitespace-pre-wrap! [&_pre]:wrap-anywhere!">{authorship.authors
-          ? <CodeLines value={text.text} lang={path.split(".").at(-1) ?? null} lead={(line) => <AuthorMark authors={authorship.authors!} line={line} />} />
-          : <CodeBlock value={text.text} lang={path.split(".").at(-1) ?? null} highlight />}</div>)}
+        {text && (markdown && !raw ? <Markdown text={text.text} /> : <CodeBlock value={text.text} lang={codeLang(path)} title={path.split("/").at(-1)} label={path} highlight numbers wrap lead={lead} />)}
         {file?.kind === "image" && <img src={file.src} alt={path} className="mx-auto max-w-full" />}
         {file?.kind === "pdf" && <><p className="text-xs text-fg-secondary">Preview · up to three pages</p>
           {file.pages.map((src, i) => <img key={i} className="mt-3 w-full" alt={`Page ${i + 1}`} src={src} />)}</>}

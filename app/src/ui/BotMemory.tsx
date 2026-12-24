@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, FIELD, ICON_TRIGGER_SM, SwitchTrack } from "@vixentio/ui";
 import { X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
@@ -68,8 +69,8 @@ export function MemoryTab({ bot }: { bot: LocalBot }) {
                   <p className="text-[13px] leading-5 break-words text-fg">{line.text}</p>
                   <p className="mt-0.5 text-xs text-fg-tertiary">{memoryLineSource(line, now)}</p>
                 </div>
-                <button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label={`Remove the note: ${line.text}`} title="Remove" disabled={memory.busy}
-                  onClick={() => void store.localBots.forget(bot.id, line.id)}><X size={13} aria-hidden /></button>
+                <Tooltip content="Remove"><button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label={`Remove the note: ${line.text}`} disabled={memory.busy}
+                  onClick={() => void store.localBots.forget(bot.id, line.id)}><X size={13} aria-hidden /></button></Tooltip>
               </li>
             ))}
           </ul>

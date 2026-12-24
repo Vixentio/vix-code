@@ -25,6 +25,7 @@ import { restoredWork } from "./agentWork.ts";
 import { keptUsage, reviewCostsOf } from "./usage.ts";
 import { archivedOf } from "./workspaces.ts";
 import { delivered } from "./pushOnly.ts";
+import { withoutResult } from "./toolResults.ts";
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -40,23 +41,28 @@ export const ENGINE_STOPPED_BEFORE_START = "The engine stopped before the agent 
 export interface Snapshot {
   version: typeof SNAPSHOT_VERSION;
   requests: Request[];
-  layouts: Record<string, "split" | "grid">;
+  /** Always empty: how agents were laid out in earlier versions. Rust's file keeps the key. */
+  layouts: Record<string, never>;
   /** The request on screen, opened again on launch. */
   selected: string | null;
 }
 
-/** What the window keeps across a restart: every request in the tree's order, its layout and the one on screen. */
+/** What each call did (its changes, its output) stays in the window: never written with the request. */
+function withoutResults(request: Request): Request {
+  return { ...request, lanes: request.lanes.map((lane) => (lane.thread?.items.some((item) => item.kind === "tool" && item.result)
+    ? { ...lane, thread: { ...lane.thread, items: lane.thread.items.map(withoutResult) } } : lane)) };
+}
+
+/** What the window keeps across a restart: every request in the tree's order, and the one on screen. */
 export function snapshotOf(state: {
   requests: Record<string, Request>;
   order: readonly string[];
-  layouts: Record<string, "split" | "grid">;
   view: { kind: string; id?: string };
 }): Snapshot {
-  const requests = state.order.flatMap((id) => (state.requests[id] ? [state.requests[id]] : []));
+  const requests = state.order.flatMap((id) => (state.requests[id] ? [withoutResults(state.requests[id])] : []));
   const known = new Set(requests.map((request) => request.id));
-  const layouts = Object.fromEntries(Object.entries(state.layouts).filter(([id]) => known.has(id)));
   const selected = state.view.kind === "thread" && state.view.id && known.has(state.view.id) ? state.view.id : null;
-  return { version: SNAPSHOT_VERSION, requests, layouts, selected };
+  return { version: SNAPSHOT_VERSION, requests, layouts: {}, selected };
 }
 
 /** A lane as the engine lists it (`thread.list`). */
@@ -178,7 +184,7 @@ export function savedItems(value: unknown): ChatItem[] {
     const entry = object(item);
     return !!entry && ITEM_KINDS.has(String(entry.kind)) && typeof entry.id === "string";
   }).map((item): ChatItem => {
-    const { at, durationMs, ...rest } = item as ChatItem & { durationMs?: unknown };
+    const { at, durationMs, ...rest } = withoutResult(item) as ChatItem & { durationMs?: unknown };
     // A message's attachments come back only well formed (model/attachments.ts).
     if (rest.kind === "you") {
       const { attachments, from, ...words } = rest;

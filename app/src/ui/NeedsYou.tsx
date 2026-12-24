@@ -2,20 +2,29 @@ import { Button, StateGlyph } from "@vixentio/ui";
 import { Inbox } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 
-import { shortAge } from "../model/localBots.ts";
+import { oneAgent } from "../model/coordinator.ts";
+import { shortAge, type LocalBot } from "../model/localBots.ts";
+import { plainLine } from "../model/markdown.ts";
+import { oneChange } from "../model/oneChange.ts";
 import { cloudReviewLanes, reviewable } from "../model/publication.ts";
+import { laneStage, needsYouItems } from "../model/request.ts";
+import { originLabel, originOf } from "../model/slack.ts";
+import { remotePage } from "../remote/live.ts";
+import type { State, Store } from "../store.ts";
+import { activityClearable, activitySections, type ActivityRow } from "./activity.ts";
+import { AskRow, Question } from "./Asks.tsx";
+import { LocalFace } from "./BotHome.tsx";
+import { ChangeLine } from "./ChangeLine.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { HostedActions, HostRequestCard } from "./HostRequestCard.tsx";
 import { InlineMarkdown } from "./Markdown.tsx";
 import { MoveRequests } from "./Move.tsx";
 import { NightCard } from "./NightShift.tsx";
-import { INBOX_GROUPS, inboxArrivalFocus, inboxCurrentId, inboxGlyph, inboxItems, inboxRefocus, targetWork, type InboxItem, type InboxTarget } from "./selectors.ts";
-import { remotePage } from "../remote/live.ts";
-import type { Store } from "../store.ts";
+import { rightPanel } from "./rightPanel.ts";
+import { inboxArrivalFocus, inboxCurrentId, inboxGlyph, inboxRefocus, targetWork, type InboxItem, type InboxTarget } from "./selectors.ts";
 import { isTypingTarget, shortcutFor, type ShortcutId } from "./shortcuts.ts";
-import { originLabel, originOf } from "../model/slack.ts";
 import { OpenThread, SlackIcon } from "./SlackOrigin.tsx";
-import { useRemoteWaiting } from "./remoteWaiting.ts";
+import { useInbox } from "./useInbox.ts";
 import { useStore } from "./useStore.ts";
 
 const INBOX_KEYS: readonly ShortcutId[] = ["inboxNext", "inboxPrevious", "inboxAct", "inboxDeny", "inboxReply", "inboxOpen", "inboxDone"];
@@ -23,20 +32,14 @@ const INBOX_KEYS: readonly ShortcutId[] = ["inboxNext", "inboxPrevious", "inboxA
  * teammates' asks stay until they're answered. */
 const DONE_GROUPS = new Set(["reviews", "stopped"]);
 
-/** A summary's Markdown (its `code` spans, mostly), as the question card shows it, on one line. */
-function Asked({ text }: { text: string }) {
-  return <InlineMarkdown compact text={text} />;
-}
-
 /**
- * Opens what an ask is about in the work area: its lane (its review for a finished change) or the hosted run. A
- * teammate's ask of this Mac and a move open their card in place on this page instead: false for those. Activity's
- * list (ActivityList.tsx) opens its rows the same way.
+ * Opens what an ask is about in the work area: its request (its review for a finished change) or the hosted run. A
+ * teammate's ask of this Mac and a move have their card on the Needs you page instead: false for those.
  */
 export function openInboxTarget(store: Store, target: InboxTarget): boolean {
   if (target.kind === "incoming" || target.kind === "move") return false;
   if (target.kind === "night") {
-    // The report opens in place, where the row is; a queue that waits for Continue opens its page.
+    // The report is on the page itself; a queue that waits for Continue opens its page.
     if (target.paused) store.show({ kind: "tasks", tab: "night" });
     return target.paused;
   }
@@ -68,7 +71,10 @@ export function openInboxTarget(store: Store, target: InboxTarget): boolean {
     store.show({ kind: "hosted", id: target.task });
     return true;
   }
-  if (target.thread) store.follow(target.request, target.thread);
+  const lane = store.get().requests[target.request]?.lanes.find((each) => each.threadId === target.thread);
+  // A stopped agent says why in its own work; what it asks is over the request's message box.
+  if (target.thread && lane && laneStage(lane, []) === "failed") rightPanel.goTo(store, target.request, target.thread);
+  else if (target.thread) store.follow(target.request, target.thread);
   else store.show({ kind: "thread", id: target.request });
   if (!target.review) return true;
   const request = store.get().requests[target.request];
@@ -94,32 +100,46 @@ export function answerInbox(store: Store, item: InboxItem, answer: "allowOnce" |
   return null;
 }
 
+/** The permission question an ask is about, as its request asks it; null for everything else. */
+function askedQuestion(state: State, item: InboxItem) {
+  if (item.group !== "questions" || item.target.kind !== "request" || !item.target.thread) return null;
+  const { request: id, thread } = item.target;
+  const request = state.requests[id];
+  if (!request) return null;
+  const open = needsYouItems(request).filter((each) => each.kind === "permission" && each.threadId === thread);
+  const question = open.find((each) => each.kind === "permission" && each.questionId === item.question) ?? open[0];
+  const lane = request.lanes.find((each) => each.threadId === thread);
+  if (question?.kind !== "permission" || !lane?.thread) return null;
+  return {
+    question, stopping: lane.thread.stopping, name: oneAgent(request) ? "Vix Code" : lane.name,
+    cloud: lane.thread.cloud?.questions.find((each) => each.id === question.questionId) ?? null,
+  };
+}
+
 /**
- * Everything that waits on the person, as one list: the sidebar's count is this list's length. Keyboard first
- * (design § 6.3): J K (or ↑ ↓) move, A takes the row's action (allows a question), D denies, R replies, O (or Return)
- * opens, E marks a review or a stop done for this session.
+ * Needs you: the list at the left (what waits, bots that wrote, finished work) and the chosen one at a reading size
+ * beside it, answered there. Keyboard first (design § 6.3): J K (or ↑ ↓) move, A takes its action (allows a question), D
+ * denies, R replies, O (or Return) opens what it's about, E marks finished work, a stop or a bot's news as seen. An
+ * answered one hands over to the next.
  */
 export function NeedsYou() {
   const [state, store] = useStore();
-  const remote = useRemoteWaiting();
-  const { order, requests, projects, environments, host, moves, inboxDone, work, account, assigned, teamInbox, hostGuidance, ships, follows, night } = state;
-  const items = useMemo(() => inboxItems({ order, requests, projects, environments, host, moves, inboxDone, work, account, assigned, teamInbox, hostGuidance, ships, follows, night, remote }),
-    [order, requests, projects, environments, host, moves, inboxDone, work, account, assigned, teamInbox, hostGuidance, ships, follows, night, remote]);
-  const groups = INBOX_GROUPS.map((group) => ({ ...group, items: items.filter((item) => item.group === group.id) }))
-    .filter((group) => group.items.length);
-  // The page's order (grouped), which ↑ ↓ follow.
-  const ordered = groups.flatMap((group) => group.items);
+  const items = useInbox();
+  const sections = useMemo(() => activitySections(items, state.localBots.list), [items, state.localBots.list]);
+  // The list's order, which ↑ ↓ follow.
+  const rows = sections.flatMap((section) => section.rows);
+  const clearable = activityClearable(sections);
+  const canClear = clearable.done.length + clearable.bots.length > 0;
   const [currentId, setCurrentId] = useState<string | null>(null);
-  const [expanded, setExpanded] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  // The page's order at the last render, so a row that leaves hands over to the one that took its place.
+  // The list's order at the last render, so a row that leaves hands over to the one that took its place.
   const previousIds = useRef<string[]>([]);
-  const currentRowId = inboxCurrentId(ordered, currentId, previousIds.current);
-  const index = ordered.findIndex((item) => item.id === currentRowId);
-  const current = ordered[index];
+  const currentRowId = inboxCurrentId(rows, currentId, previousIds.current);
+  const index = rows.findIndex((row) => row.id === currentRowId);
+  const current = rows[index];
   const list = useRef<HTMLDivElement>(null);
   const page = useRef<HTMLElement>(null);
-  const hostBusy = !!host.pending || host.live.answering;
+  const asked = current?.kind === "ask" ? askedQuestion(state, current.item) : null;
 
   const focusRow = (id: string) => {
     setCurrentId(id);
@@ -129,26 +149,26 @@ export function NeedsYou() {
   // What a team asks beside its requests is read again whenever the page opens.
   useEffect(() => { void store.teamInbox.refresh(); }, [store]);
 
-  // Whether focus was last in the list: a focused row that's removed leaves focus on the page's body.
-  const listHadFocus = useRef(false);
+  // Whether focus was last on the page: a focused control that's removed leaves focus on the document's body.
+  const hadFocus = useRef(false);
 
   // When the current row leaves (answered, accepted), the row that took its place becomes current, and takes focus
-  // when the list had it; a refresh never takes focus from a text field or another control.
-  const orderKey = ordered.map((item) => item.id).join("\n");
+  // when the page had it; a refresh never takes focus from a text field or another control.
+  const orderKey = rows.map((row) => row.id).join("\n");
   useEffect(() => {
-    previousIds.current = ordered.map((item) => item.id);
+    previousIds.current = rows.map((row) => row.id);
     const currentLeft = currentId !== null && currentId !== currentRowId;
     if (!currentLeft) return;
     setCurrentId(currentRowId);
     const active = document.activeElement;
     const focus = list.current?.contains(active) ? "list" : !active || active === document.body ? "body" : "elsewhere";
-    if (currentRowId && inboxRefocus({ currentLeft, focus, listHadFocus: listHadFocus.current })) focusRow(currentRowId);
+    if (currentRowId && inboxRefocus({ currentLeft, focus, listHadFocus: hadFocus.current })) focusRow(currentRowId);
   }, [orderKey]);
 
   // The current row (the first) takes focus when the page first has rows, so the keys work at once. Only then:
   // later changes keep the person's place.
   const focusDecided = useRef(false);
-  const hasRows = ordered.length > 0;
+  const hasRows = rows.length > 0;
   useEffect(() => {
     const step = inboxArrivalFocus({ decided: focusDecided.current, hasRows, typing: isTypingTarget(document.activeElement) });
     if (step === "wait") return;
@@ -156,45 +176,58 @@ export function NeedsYou() {
     if (step === "focus" && currentRowId) focusRow(currentRowId);
   }, [hasRows]);
 
-  function open(item: InboxItem) {
-    if (!openInboxTarget(store, item.target)) setExpanded(expanded === item.id ? null : item.id);
+  function open(row: ActivityRow) {
+    if (row.kind === "bot") store.show({ kind: "bot", id: row.bot.id });
+    else openInboxTarget(store, row.item.target);
   }
 
-  function act(item: InboxItem, answer: "allowOnce" | "deny" = "allowOnce") {
-    const answering = answerInbox(store, item, answer);
-    if (!answering) return open(item);
-    if (!item.question) return;
-    setBusy(item.id);
+  function act(row: ActivityRow, answer: "allowOnce" | "deny" = "allowOnce") {
+    const answering = row.kind === "ask" ? answerInbox(store, row.item, answer) : null;
+    if (!answering) return open(row);
+    setBusy(row.id);
     void answering.finally(() => setBusy(null));
   }
 
+  function seen(row: ActivityRow) {
+    if (row.kind === "bot") void store.localBots.read(row.bot.id);
+    else if (row.item.target.kind === "night") store.night.markRead();
+    else if (DONE_GROUPS.has(row.item.group)) store.markDone(row.id);
+  }
+
+  function seeAll() {
+    for (const id of clearable.done) store.markDone(id);
+    for (const bot of clearable.bots) void store.localBots.read(bot);
+  }
+
   function move(step: 1 | -1) {
-    const next = ordered[Math.min(ordered.length - 1, Math.max(0, index + step))];
+    const next = rows[Math.min(rows.length - 1, Math.max(0, index + step))];
     if (next) focusRow(next.id);
   }
 
-  /** R: the item's lane, with its composer ready for words. */
-  function reply(item: InboxItem) {
-    open(item);
-    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main textarea[aria-label="Message to the agent"]:not(:disabled)')?.focus());
+  /** R: the request, with its message box ready for words. */
+  function reply(row: ActivityRow) {
+    open(row);
+    requestAnimationFrame(() => document.querySelector<HTMLTextAreaElement>('main textarea[aria-label^="Message to"]:not(:disabled)')?.focus());
   }
 
-  // The page's letters (design § 6.3). Caught before the app's own keys, so J and K move here rather than follow lanes.
+  // The page's letters (design § 6.3). Caught before the app's own keys, so J and K move here rather than between
+  // requests. A and D of a permission question are its own buttons' (useActionKeys).
   useEffect(() => {
     function onKey(event: globalThis.KeyboardEvent) {
       const id = shortcutFor(event, INBOX_KEYS, isTypingTarget(event.target));
-      if (!id || !current || event.repeat) return;
+      if (!id || !current || event.repeat || (asked && (id === "inboxAct" || id === "inboxDeny"))) return;
       const active = document.activeElement;
       if (active && active !== document.body && !page.current?.contains(active)) return;
+      // Return on one of the page's buttons presses it.
+      if (event.key === "Enter" && active instanceof HTMLButtonElement && !active.dataset.row) return;
       event.preventDefault();
       if (id === "inboxNext" || id === "inboxPrevious") return move(id === "inboxNext" ? 1 : -1);
       if (id === "inboxOpen") return open(current);
-      if (id === "inboxReply") return current.target.kind === "request" ? reply(current) : undefined;
-      if (id === "inboxDone" && current.target.kind === "night") return store.night.markRead();
-      if (id === "inboxDone") return DONE_GROUPS.has(current.group) ? store.markDone(current.id) : undefined;
-      if (busy === current.id || current.blocked) return;
+      if (id === "inboxReply") return current.kind === "ask" && current.item.target.kind === "request" ? reply(current) : undefined;
+      if (id === "inboxDone") return seen(current);
+      if (busy === current.id || (current.kind === "ask" && current.item.blocked)) return;
       if (id === "inboxAct") return act(current);
-      if (current.question || current.deny) act(current, "deny");
+      if (current.kind === "ask" && (current.item.question || current.item.deny)) act(current, "deny");
     }
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
@@ -202,113 +235,142 @@ export function NeedsYou() {
 
   function onListKey(event: KeyboardEvent) {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
-    if (isTypingTarget(event.target) || !ordered.length) return;
+    if (!rows.length) return;
     event.preventDefault();
     move(event.key === "ArrowDown" ? 1 : -1);
   }
 
+  if (!rows.length || !current) return (
+    <section aria-label="Needs you" className="h-full overflow-auto">
+      <h1 className="sr-only">Needs you</h1>
+      <EmptyState icon={Inbox} title="Nothing is waiting for you" className="mt-24">
+        Questions, plans, bots’ news and finished work show here.
+      </EmptyState>
+    </section>
+  );
   const now = Date.now();
   return (
-    // The bot home's grouped rows at page width: a small muted heading per kind of ask, then rows of a state glyph, the
-    // request in ink over what it asks (12 px), and at the right its project and age in mono. A row's actions stay out
-    // of sight until it's chosen (or hovered), transparent rather than hidden so a screen reader still finds them; the
-    // accent only on the current row's one action.
-    <section ref={page} aria-label="Needs you" className="h-full overflow-auto px-6">
-      <div className="mx-auto w-full max-w-[760px] pt-6 pb-24">
-        <header className="flex min-h-7 flex-wrap items-center gap-x-2 gap-y-1">
-          <h1 className="title-pane">Needs you</h1>
-          {items.length > 0 && <span className="text-xs text-fg-secondary">{items.length} waiting</span>}
-          {items.length > 0 && (
-            <p className="ml-auto flex items-center gap-1.5 text-xs text-fg-tertiary">
-              <kbd>J</kbd><kbd>K</kbd><span className="mr-2">Move</span><kbd>O</kbd><span className="mr-2">Open</span>
-              <kbd>A</kbd><span className="mr-2">{current?.action ?? "Act"}</span><kbd>D</kbd><span className="mr-2">{current?.deny ?? "Deny"}</span>
-              <kbd>R</kbd><span className="mr-2">Reply</span><kbd>E</kbd>Done
-            </p>
-          )}
-        </header>
-        {!items.length && (
-          <EmptyState icon={Inbox} title="Nothing is waiting for you" className="mt-24">
-            Questions, plans and changes to review show here.
-          </EmptyState>
-        )}
-        <div ref={list} onKeyDown={onListKey} onFocus={() => { listHadFocus.current = true; }}
-          onBlur={(event) => {
-            // Focus that moved to another control leaves the list; focus lost with nowhere to go (a removed row) doesn't.
-            const next = event.relatedTarget;
-            if (next instanceof Node && !list.current?.contains(next)) listHadFocus.current = false;
-          }}>
-          {groups.map((group) => (
-            <section key={group.id} aria-labelledby={`inbox-${group.id}`} className="mt-6">
-              <h2 id={`inbox-${group.id}`} className="flex h-7 items-center gap-1.5 px-2.5 text-xs font-medium text-fg-secondary">
-                {group.label}<span className="font-mono text-[11px] font-normal text-fg-tertiary tabular-nums">{group.items.length}</span>
-              </h2>
-              <ul className="mt-0.5">
-                {group.items.map((item) => {
-                  const isCurrent = item.id === current?.id;
-                  const card = expanded === item.id && item.target;
-                  const origin = originOf(state.slack.origins, targetWork(item.target, host.live));
-                  const teamItem = item.target.kind === "handover" || item.target.kind === "message" ? item.target.id : null;
-                  const guidance = item.target.kind === "guidance" ? item.target.instruction : null;
-                  const finished = item.target.kind === "guidance" && item.action === "Open" ? item.target : null;
-                  const disabled = busy === item.id || item.blocked || (item.target.kind === "incoming" && hostBusy)
-                    || (!!teamItem && teamInbox.busy.includes(teamItem)) || (!!guidance && hostGuidance.busy.includes(guidance));
-                  const failed = teamItem ? teamInbox.errors[teamItem] : guidance ? hostGuidance.errors[guidance] : undefined;
-                  return (
-                    <li key={item.id}>
-                      {/* The row's button stretches over the whole row (its ::after); the actions sit above it, outside the
-                          button (a button can't hold one). */}
-                      <div className={`group relative flex min-h-12 min-w-0 items-center gap-3 rounded-row px-2.5 focus-ring-within ${isCurrent ? "bg-selection" : "hover:bg-hover"}`}>
-                        <span className="flex size-4 shrink-0 items-center justify-center"><StateGlyph kind={inboxGlyph(item)} /></span>
-                        <button type="button" data-row={item.id} tabIndex={isCurrent ? 0 : -1}
-                          aria-expanded={item.target.kind === "incoming" || item.target.kind === "move" || (item.target.kind === "night" && !item.target.paused) ? expanded === item.id : undefined}
-                          className="flex min-w-0 flex-1 flex-col justify-center py-[7px] text-left outline-none after:absolute after:inset-0 after:rounded-row"
-                          onFocus={() => setCurrentId(item.id)} onClick={() => { setCurrentId(item.id); open(item); }}>
-                          <span className="max-w-full truncate text-[13px] text-fg">{item.title}</span>
-                          <span className="max-w-full truncate text-xs text-fg-secondary"><Asked text={item.asked} /></span>
-                          {origin && <span className="flex max-w-full items-center gap-1 text-xs text-fg-tertiary"><SlackIcon origin={origin} /><span className="truncate">{originLabel(origin)}</span></span>}
-                          {finished && <span className="text-xs text-fg-secondary">
-                            {state.host.continueWithGuidanceSupported ? "Accept saves guidance for the next run." : "Accept saves guidance for the next run. It starts nothing now."}
-                          </span>}
-                          {item.project && <span className="sr-only">{item.project}</span>}
-                        </button>
-                        <span className={`relative flex shrink-0 items-center gap-1.5 ${isCurrent ? "" : "opacity-0 group-hover:opacity-100 focus-within:opacity-100"}`}>
-                          {isCurrent && origin && <OpenThread origin={origin} />}
-                          {isCurrent && (item.question || item.deny) && (
-                            <Button variant="plain" tabIndex={-1} disabled={disabled} title={`${item.deny ?? "Deny"} (D)`}
-                              onClick={() => { setCurrentId(item.id); act(item, "deny"); }}>{item.deny ?? "Deny"}</Button>
-                          )}
-                          {finished && <Button disabled={disabled} tabIndex={isCurrent ? 0 : -1}
-                            onClick={() => void store.hostGuidance.decide(finished.work, finished.instruction, true)}>Accept</Button>}
-                          <Button variant={isCurrent ? "primary" : "quiet"} tabIndex={-1} disabled={disabled}
-                            title={item.blocked ? "Waiting for the request’s details" : isCurrent ? `${item.action} (A)` : undefined}
-                            onClick={() => { setCurrentId(item.id); act(item); }}>
-                            {item.action}
-                          </Button>
-                        </span>
-                        {item.project && <span aria-hidden className="w-24 shrink-0 truncate text-right font-mono text-[11px] text-fg-tertiary">{item.project}</span>}
-                        <span aria-hidden className="w-9 shrink-0 text-right font-mono text-[11px] text-fg-tertiary tabular-nums"
-                          title={item.at === undefined ? undefined : new Date(item.at).toLocaleString()}>
-                          {item.at === undefined ? "" : shortAge(item.at, now)}
-                        </span>
-                      </div>
-                      {item.target.kind === "hosted" && (
-                        <div className="mb-2 ml-9 empty:hidden" onFocus={() => setCurrentId(item.id)}><HostedActions task={item.target.task} /></div>
-                      )}
-                      {card && card.kind === "incoming" && (() => {
-                        const ask = host.live.incoming.find((candidate) => candidate.id === card.id);
-                        return ask ? <div className="mt-1 mb-3 pl-9 pr-2.5"><HostRequestCard item={ask} first={false} /></div> : null;
-                      })()}
-                      {card && card.kind === "night" && !card.paused && <NightCard />}
-                      {card && card.kind === "move" && <div className="mt-1 mb-3 pl-9 pr-2.5"><MoveRequests only={card.task} /></div>}
-                      {failed && <p role="alert" className="mb-2 pl-9 pr-2.5 text-xs text-danger">{failed}</p>}
-                    </li>
-                  );
-                })}
-              </ul>
-            </section>
+    <section ref={page} aria-label="Needs you" className="flex h-full min-h-0" onFocus={() => { hadFocus.current = true; }}
+      onBlur={(event) => {
+        // Focus that moved to another control leaves the page; focus lost with nowhere to go (a removed row) doesn't.
+        const next = event.relatedTarget;
+        if (next instanceof Node && !page.current?.contains(next)) hadFocus.current = false;
+      }}>
+      <h1 className="sr-only">Needs you</h1>
+      <div className="flex w-[clamp(220px,30%,320px)] shrink-0 flex-col border-r border-hairline">
+        <div ref={list} role="list" aria-label="What waits" onKeyDown={onListKey} className="min-h-0 flex-1 overflow-auto px-2.5 pb-3">
+          {sections.map((section, place) => (
+            <div key={section.group} role="group" aria-labelledby={`inbox-${section.group}`}>
+              <div className="flex h-10 items-end gap-1.5 px-2 pb-1.5 text-xs text-fg-tertiary">
+                <h2 id={`inbox-${section.group}`}>{section.label}</h2><span className="tabular-nums">{section.rows.length}</span>
+                {place === sections.length - 1 && canClear && (
+                  <button type="button" onClick={seeAll} title="Finished work, stops and bots’ news leave the list. Questions and plans stay until you answer them."
+                    className="-my-1 ml-auto rounded-control px-1.5 py-1 hover:bg-hover hover:text-fg">Mark all as seen</button>
+                )}
+              </div>
+              {section.rows.map((row) => <ListRow key={row.id} row={row} current={row.id === current.id} now={now} onChoose={() => setCurrentId(row.id)} onOpen={() => open(row)} />)}
+            </div>
           ))}
         </div>
       </div>
+      <div className="min-w-0 flex-1 overflow-auto">
+        <article key={current.id} aria-label={current.kind === "bot" ? current.bot.name : current.item.title} className="mx-auto flex min-h-full w-full max-w-[640px] flex-col px-8 pt-10 pb-5">
+          <Context row={current} at={index + 1} of={rows.length} now={now} onOpen={() => open(current)} />
+          {asked ? <Question key={asked.question.questionId} page shortcuts question={asked.question} name={asked.name} cloudQuestion={asked.cloud} stopping={asked.stopping} />
+            : current.kind === "bot" ? <BotNews bot={current.bot} onOpen={() => open(current)} onSeen={() => seen(current)} />
+            : <Ask item={current.item} busy={busy === current.id} act={(answer) => act(current, answer)} />}
+          <p className="mt-auto flex flex-wrap items-center gap-1.5 pt-10 text-xs text-fg-tertiary">
+            <kbd>J</kbd><kbd>K</kbd><span className="mr-2">Move</span><kbd>O</kbd><span className="mr-2">Open</span>
+            {current.kind === "ask" && current.item.target.kind === "request" && <><kbd>R</kbd><span className="mr-2">Reply</span></>}
+            {(current.kind === "bot" || DONE_GROUPS.has(current.item.group)) && <><kbd>E</kbd>Mark as seen</>}
+          </p>
+        </article>
+      </div>
     </section>
+  );
+}
+
+/** One line of the list: its Cube (a bot's face), what it's about over what it asks, and its age. */
+function ListRow({ row, current, now, onChoose, onOpen }: { row: ActivityRow; current: boolean; now: number; onChoose: () => void; onOpen: () => void }) {
+  const title = row.kind === "bot" ? row.bot.name : row.item.title;
+  const second = row.kind === "bot" ? plainLine(row.bot.lastLine ?? "") : row.item.asked;
+  const place = row.kind === "bot" ? row.bot.project?.name : row.item.project;
+  const age = row.at === undefined ? null : shortAge(row.at, now);
+  return (
+    <div role="listitem">
+      <button type="button" data-row={row.id} tabIndex={current ? 0 : -1} aria-current={current || undefined}
+        title={[title, place].filter(Boolean).join(" · ")} aria-label={[title, row.kind === "bot" ? `${row.bot.unread} unread` : null, second, place].filter(Boolean).join(", ")}
+        className="tree-row items-start! py-1.5! aria-[current=true]:bg-selection!" onFocus={onChoose} onClick={onChoose} onDoubleClick={onOpen}>
+        <span className="flex h-5 w-4 shrink-0 items-center justify-center">
+          {row.kind === "bot" ? <LocalFace bot={row.bot} size={16} plain /> : <StateGlyph kind={inboxGlyph(row.item)} />}
+        </span>
+        <span aria-hidden className="flex min-w-0 flex-1 flex-col">
+          <span className="flex h-5 min-w-0 items-center gap-2">
+            <span className="min-w-0 truncate">{title}</span>
+            {age && <span className="ml-auto shrink-0 text-xs text-fg-tertiary tabular-nums">{age}</span>}
+          </span>
+          {second && <span className="truncate text-xs leading-[18px] text-fg-secondary">{row.kind === "ask" ? <InlineMarkdown compact text={second} /> : second}</span>}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** Over the chosen one: what it's about (opens it), its project, and its place among the others. */
+function Context({ row, at, of, now, onOpen }: { row: ActivityRow; at: number; of: number; now: number; onOpen: () => void }) {
+  const [state] = useStore();
+  const origin = row.kind === "ask" ? originOf(state.slack.origins, targetWork(row.item.target, state.host.live)) : null;
+  const project = row.kind === "bot" ? row.bot.project?.name : row.item.project;
+  return (
+    <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-secondary">
+      {row.kind === "bot" ? <LocalFace bot={row.bot} size={24} plain /> : <StateGlyph kind={inboxGlyph(row.item)} />}
+      <button type="button" className="min-w-0 truncate rounded-sm hover:text-fg hover:underline" title="Open it (O)" onClick={onOpen}>{row.kind === "bot" ? row.bot.name : row.item.title}</button>
+      {project && <span className="text-fg-tertiary">{project}</span>}
+      {row.at !== undefined && <time className="text-fg-tertiary tabular-nums" dateTime={new Date(row.at).toISOString()} title={new Date(row.at).toLocaleString()}>{shortAge(row.at, now)}</time>}
+      {of > 1 && <span className="ml-auto text-xs text-fg-tertiary tabular-nums">{at} of {of}</span>}
+      {origin && <span className="flex basis-full items-center gap-1.5 text-xs text-fg-tertiary"><SlackIcon origin={origin} /><span className="truncate">{originLabel(origin)}</span><OpenThread origin={origin} /></span>}
+    </div>
+  );
+}
+
+/** Everything but a permission question: what is asked, its own card where it has one, and its action. */
+function Ask({ item, busy, act }: { item: InboxItem; busy: boolean; act: (answer?: "allowOnce" | "deny") => void }) {
+  const [state, store] = useStore();
+  const { host, teamInbox, hostGuidance } = state;
+  const { target } = item;
+  const teamItem = target.kind === "handover" || target.kind === "message" ? target.id : null;
+  const guidance = target.kind === "guidance" ? target.instruction : null;
+  const finished = target.kind === "guidance" && item.action === "Open" ? target : null;
+  const incoming = target.kind === "incoming" ? host.live.incoming.find((ask) => ask.id === target.id) : undefined;
+  const disabled = busy || item.blocked || (!!teamItem && teamInbox.busy.includes(teamItem)) || (!!guidance && hostGuidance.busy.includes(guidance));
+  const failed = teamItem ? teamInbox.errors[teamItem] : guidance ? hostGuidance.errors[guidance] : undefined;
+  // A teammate's ask, a move and a night's report have a card with everything in it, their answers too.
+  if (incoming) return <HostRequestCard item={incoming} first />;
+  if (target.kind === "move") return <MoveRequests only={target.task} />;
+  if (target.kind === "night" && !target.paused) return <NightCard />;
+  const request = item.group === "reviews" && target.kind === "request" ? state.requests[target.request] : undefined;
+  const change = request && oneChange(request);
+  return <>
+    <AskRow page title={change ? "Finished, ready for your review" : <InlineMarkdown text={item.asked} />}
+      reason={finished && (host.continueWithGuidanceSupported ? "Accept saves guidance for the next run." : "Accept saves guidance for the next run. It starts nothing now.")}
+      below={failed && <p role="alert" className="mt-3 text-xs text-danger">{failed}</p>}>
+      {finished && <Button disabled={disabled} onClick={() => void store.hostGuidance.decide(finished.work, finished.instruction, true)}>Accept</Button>}
+      {(item.question || item.deny) && <Button disabled={disabled} onClick={() => act("deny")}>{item.deny ?? "Deny"} <kbd>D</kbd></Button>}
+      {!change && (
+        <Button variant="primary" disabled={disabled} title={item.blocked ? "Waiting for the request’s details" : undefined} onClick={() => act()}>{item.action} <kbd>A</kbd></Button>
+      )}
+    </AskRow>
+    {request && change && <ul className="-mt-2"><ChangeLine request={request} onReview={() => act()} /></ul>}
+    {target.kind === "hosted" && <HostedActions task={target.task} />}
+  </>;
+}
+
+/** A bot that wrote: its last words, and its page. */
+function BotNews({ bot, onOpen, onSeen }: { bot: LocalBot; onOpen: () => void; onSeen: () => void }) {
+  return (
+    <AskRow page title={plainLine(bot.lastLine ?? "") || `${bot.name} wrote to you`} reason={bot.unread > 1 ? `${bot.unread} new messages` : undefined}>
+      <Button onClick={onSeen}>Mark as seen <kbd>E</kbd></Button>
+      <Button variant="primary" onClick={onOpen}>Open <kbd>A</kbd></Button>
+    </AskRow>
   );
 }

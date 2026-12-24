@@ -37,7 +37,7 @@ function reachable(root: HTMLElement, item: HTMLElement): boolean {
 /**
  * Whether the person has pressed a key or the pointer in the window since it opened: until then (the launch, its
  * restore, a demo's own steps) the tree keeps its top in view and never scrolls to the open row by itself. The window's,
- * not one tree's: the sidebar's tree is made again when the rail's Activity gives the column back.
+ * not one tree's: the sidebar's tree is made again when the sidebar comes back.
  */
 let acted = false;
 let watching = false;

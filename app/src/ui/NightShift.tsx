@@ -13,6 +13,7 @@ import { MODES, THIS_HOST, type ModeID } from "../model/words.ts";
 import { nightFacts } from "../model/nightFacts.ts";
 import type { Store } from "../store.ts";
 import { EmptyState } from "./EmptyState.tsx";
+import { rightPanel } from "./rightPanel.ts";
 import { SETTING, SettingsGroup } from "./SettingsRows.tsx";
 import { useAgents } from "./AgentPicker.tsx";
 import { useStore } from "./useStore.ts";
@@ -259,7 +260,7 @@ function press(store: Store, line: NightLine): void {
   if (!request || !store.get().requests[request]) return;
   if (line.press === "review") return void store.review(request);
   if (thread && line.press === "continue") void store.resume(thread);
-  if (thread) store.follow(request, thread);
+  if (thread) rightPanel.goTo(store, request, thread);
   else store.show({ kind: "thread", id: request });
 }
 

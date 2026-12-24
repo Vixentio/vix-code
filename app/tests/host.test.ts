@@ -13,7 +13,7 @@ import {
   publishHoldupInfo,
   type HostPolicy,
 } from "../src/model/host.ts";
-import { hostedModelLabel, showHostedTreeAgent } from "../src/ui/selectors.ts";
+import { hostedModelLabel } from "../src/ui/selectors.ts";
 import { parseAccess } from "../src/hostStore.ts";
 
 const a = "aaaa0000-aaaa-4aaa-8aaa-000000000001";
@@ -53,13 +53,13 @@ test("the hosted header uses the local model label and omits an unreported model
   }
 });
 
-test("the hosted tree reserves the agent label for products other than Claude Code", () => {
+test("a hosted run names its agent, whatever its backend is called", () => {
   for (const [backend, label] of [
-    [undefined, null], ["claudeCode", null], ["claude-code", null],
+    [undefined, "Claude Code"], ["claudeCode", "Claude Code"], ["claude-code", "Claude Code"],
     ["codex", "Codex"], ["gemini-cli", "Gemini CLI"], ["unknown", "unknown"], ["bad id!", "Agent"],
   ] as const) {
     const run = parseHostState({ tasks: [{ task: a, backend, agentName: "API lane" }] }).tasks[0]!;
-    assert.equal(showHostedTreeAgent(run) ? hostedAgentName(run) : null, label);
+    assert.equal(hostedAgentName(run), label);
   }
 });
 

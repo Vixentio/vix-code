@@ -27,7 +27,7 @@ const target = { thread: "lane", scope: "agent", turn: null, project: "p", agent
 const nothing = () => {};
 const text = (html: string) => html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
 
-test("the closed proof line shows a failed check in the danger tone and stale proof in the warning tone", async () => {
+test("the closed proof line shows a failed check in the danger tone and stale proof in ink beside the Cube", async () => {
   const { ProofLine } = await import("../src/ui/ProofSection.tsx");
   const line = (state: string, checks: string[], checksState = state) => renderToStaticMarkup(createElement(ProofLine, {
     proof: parseProof({
@@ -42,12 +42,12 @@ test("the closed proof line shows a failed check in the danger tone and stale pr
   assert.ok(toned(failed, "danger", "1 check failed"), failed);
   assert.doesNotMatch(failed, /passed|bg-success/);
   const stale = line("earlier", ["passed"]);
-  assert.ok(toned(stale, "warning", "Pictures and checks out of date"), stale);
+  assert.ok(stale.includes("Pictures and checks out of date") && stale.includes('data-state="needs-you"'), stale);
   assert.doesNotMatch(stale, /passed|bg-success/);
   const both = line("earlier", ["failed"]);
-  assert.ok(toned(both, "warning", "All out of date") && toned(both, "danger", "1 check failed"), both);
+  assert.ok(both.includes("All out of date") && both.includes('data-state="needs-you"') && toned(both, "danger", "1 check failed"), both);
   const unknown = line("unknown", ["passed"]);
-  assert.ok(toned(unknown, "warning", "Version unknown"), unknown);
+  assert.ok(unknown.includes("Version unknown") && unknown.includes('data-state="needs-you"'), unknown);
   assert.doesNotMatch(unknown, /passed|bg-success/);
 });
 

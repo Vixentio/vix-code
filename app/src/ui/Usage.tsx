@@ -13,8 +13,10 @@ import { laneFeature } from "../model/engineFeatures.ts";
 import { isRunning } from "../model/thread.ts";
 import { ago, THIS_HOST } from "../model/words.ts";
 import { ProductMark } from "./AgentMarks.tsx";
-import { MonthMeterLine } from "./Glance.tsx";
+import { AgentLimits, AgentsToday } from "./AgentLimits.tsx";
+import { ComputersLine, MonthMeterLine } from "./Glance.tsx";
 import { PlanRow, PlanRows } from "./RequestPlan.tsx";
+import { rightPanel } from "./rightPanel.ts";
 import { TeamCosts } from "./TeamCosts.tsx";
 import { usage } from "./usageRead.ts";
 import { useStore } from "./useStore.ts";
@@ -100,6 +102,13 @@ export function Usage() {
           </p>
         )}
         {notice && <p className="mt-3 text-xs text-fg-secondary">{notice}</p>}
+        {/* What is true now: today's figures, each subscription's limits, the team's computers. Left out while none reports. */}
+        <div className="mt-3 flex min-h-7 flex-wrap items-center gap-x-4 gap-y-1 text-xs text-fg-secondary empty:hidden">
+          <AgentsToday />
+          <AgentLimits />
+          {/* A team whose month isn't known has no block below: its computers are here. */}
+          {Object.entries(state.glance).map(([share, glance]) => !glance.meter && <ComputersLine key={share} glance={glance} />)}
+        </div>
 
         {agents.length > 0 && (
           <section aria-label="Agents">
@@ -239,7 +248,7 @@ function LocalRows({ lines, now, open, toggle, calls }: {
             spend={<Spend lanes={[lane]} />}
             columns={columns}
             title={rowTitle(lane.name, [lane])}
-            onClick={() => store.follow(line.requestId, lane.threadId)}
+            onClick={() => rightPanel.goTo(store, line.requestId, lane.threadId)}
           />
         ), ...(expanded ? [<Calls key={`${line.requestId}:${lane.threadId}:calls`} lane={lane} read={calls?.[lane.threadId]} on={!!calls} now={now} />] : [])]), ...extras, ...opener];
       })}
@@ -305,7 +314,7 @@ function rowTitle(name: string, lanes: readonly LaneLine[], extras: readonly Ext
 function TeamsVix({ now }: { now: number }) {
   const [state] = useStore();
   const signedIn = !!state.account?.signedIn;
-  const teams = Object.entries(state.glance).flatMap(([share, glance]) => glance.meter ? [{ share, meter: glance.meter }] : []);
+  const teams = Object.entries(state.glance).flatMap(([share, glance]) => glance.meter ? [{ share, meter: glance.meter, glance }] : []);
   const titleOf = (share: string) => state.teamProjects.find((p) => p.share === share)?.teamTitle
     ?? Object.values(state.requests).find((r) => r.cloud?.share === share)?.cloud?.teamTitle ?? "Your team";
 
@@ -318,8 +327,8 @@ function TeamsVix({ now }: { now: number }) {
       <GroupHeading title="Your teams’ Vix this month" />
       {calm ? <p className={`${OBJECT} px-4 py-3 text-[13px] text-fg-secondary`}>{calm}</p> : (
         <div className="flex flex-col gap-2">
-          {teams.map(({ share, meter }) => (
-            <TeamBlock key={share} title={titleOf(share)} meter={<MonthMeterLine meter={meter} />} reset={resetWords(meter.month)}
+          {teams.map(({ share, meter, glance }) => (
+            <TeamBlock key={share} title={titleOf(share)} meter={<><MonthMeterLine meter={meter} /><ComputersLine glance={glance} /></>} reset={resetWords(meter.month)}
               lines={teamCloudUsage(Object.values(state.requests), share, now)} now={now} />
           ))}
         </div>

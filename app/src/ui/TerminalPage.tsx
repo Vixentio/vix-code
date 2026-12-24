@@ -4,6 +4,7 @@
 // terminal on another machine, over SSH: the line names the machine, and its ports open from there. What it
 // prints goes to an agent only when the person selects some of it and adds it to a message. Loaded lazily with xterm.js.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, ICON_TRIGGER_SM, Menu, MenuItem, PICKER_SM, StatusDot } from "@vixentio/ui";
 import { ChevronDown, Columns2, Folder, FolderPlus, MessageSquarePlus, Search, Server, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -98,15 +99,15 @@ export default function TerminalPage({ id, quote }: {
           </Button>
         )}
         {machine && ports && <OpenPort page={page.id} host={machine.host} say={say} />}
-        <button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label="Find in the terminal" title={`Find in the terminal (${shortcutText("findInTerminal")})`}
+        <Tooltip shortcut={shortcutText("findInTerminal")}><button type="button" className={`${ICON_TRIGGER_SM} shrink-0`} aria-label="Find in the terminal"
           onClick={() => setFinding(true)}>
           <Search size={13} aria-hidden />
-        </button>
-        <button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={!!beside}
-          aria-label={beside ? "Close the second terminal" : "Split the terminal"} title={beside ? "Close the second terminal" : "Split the terminal"}
+        </button></Tooltip>
+        <Tooltip><button type="button" className={`${ICON_TRIGGER_SM} shrink-0 aria-pressed:bg-selection aria-pressed:text-fg`} aria-pressed={!!beside}
+          aria-label={beside ? "Close the second terminal" : "Split the terminal"}
           onClick={split} disabled={!beside && terminals.opening}>
           <Columns2 size={14} aria-hidden />
-        </button>
+        </button></Tooltip>
       </div>
       {machine && <MachineNotice page={page.id} tabs={terminals.tabs.map((tab) => tab.id).join()} moved={movedWords(page.address, saved)} say={say} />}
       {active ? (

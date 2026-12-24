@@ -3,7 +3,6 @@
 // Markdown (some with lists and code blocks), tool rows with summaries and durations (reads, searches, edits, commands,
 // one denied now and then), the diff's counts growing, and a few questions asked and answered.
 //   &live=1      then appends 20 events a second for 30 seconds, as a live run would
-//   &view=thread shows the request's thread alone (the default follows the lane: thread and lane side by side)
 // `window.__longstream` lets a measuring script append one event at a time and read how many the lane has.
 
 import type { Store } from "../store.ts";
@@ -71,7 +70,6 @@ export async function seedLongStream(store: Store, project: Project) {
   // The thread opens with the person's words as its first item; the lane's events come after it.
   while (items() < count + 1) appendOne();
   store.show({ kind: "thread", id });
-  if (search.get("view") !== "thread") store.follow(id, id);
   performance.mark("longstream-seeded");
   // After the commit, the next frame is the lane's first paint.
   requestAnimationFrame(() => requestAnimationFrame(() => performance.mark("longstream-painted")));

@@ -4,7 +4,7 @@ import { test } from "node:test";
 import {
   botStateWord, conversation, draftOf, formFromTemplate, formOf, formProblem, withoutRemovedProject, localBotWords, localBotRefusalTone, openSuggestions, parseBotMessages,
   GITHUB_WITHOUT_PROJECT, localBotRowTitle, localBotRowWords, ROW_LABEL_MAX, outcomeWord, parseLocalBot, parseLocalBots, parseSourceStates, sourcePurpose, prefillFrom, readWords, recentRuns, ringOf, scheduleWord, sourceAdvice, sourceStateWord,
-  capFor, statusLine, suggestionKey, teamBotGroups, TEMPLATES, toggleSource, whenWord, type LocalBot,
+  capFor, statusLine, suggestionKey, teamBotRows, TEMPLATES, toggleSource, whenWord, type LocalBot,
   accountsRead, chatRows, listWords, runningWord, setupSteps, templateGroups,
   accountsPending, CADENCES, cadenceWord, CHECKING_WORD, LIMITS, SOURCE_KINDS, TEMPLATE_CATEGORIES, templateLine, WAITING_TEMPLATES, WAITING_WORD, type Template,
   botCharacter, templateCharacter, ACCOUNT_TEMPLATES,
@@ -420,11 +420,8 @@ test("team bots in the tree: routines then agents per team, each team folded to 
   const team: TeamBots = { share: "s", teamTitle: "Acme", role: "editor", routines: [routine(1), routine(2)], pause: null, canEdit: true, problems: [],
     agents: [{ kind: "agent", id: "a", share: "s", name: "Triage", role: "Labels new issues", ownerName: "Ada", active: true, hasKey: true,
       reach: { projectsRead: 1, projectsWrite: 0, memory: 0, connections: 0 } }] };
-  const [group] = teamBotGroups([team, { ...team, share: "e", routines: [], agents: [] }]);
-  assert.deepEqual(group!.rows.map((r) => [r.key, r.line]), [["routine:r1", "Daily at 09:00 UTC"], ["routine:r2", "Paused by Mira"], ["agent:a", "Labels new issues"]]);
-  // Folded whatever its size, so the section stays a few rows; the person's own folds are the tree's (Tree.tsx).
-  assert.equal(group!.collapsed, true);
-  assert.equal(teamBotGroups([{ ...team, routines: Array.from({ length: 7 }, (_, i) => routine(i + 3)) }])[0]!.collapsed, true);
+  const rows = teamBotRows([team, { ...team, share: "e", routines: [], agents: [] }]);
+  assert.deepEqual(rows.map((r) => [r.key, r.line]), [["routine:r1", "Daily at 09:00 UTC"], ["routine:r2", "Paused by Mira"], ["agent:a", "Labels new issues"]]);
 });
 
 /** Bots for the sidebar's section: `n` is the id's last digit, so each has its own UUID. */

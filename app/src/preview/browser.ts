@@ -17,7 +17,7 @@ import type { Store } from "../store.ts";
 
 const mode = () => new URLSearchParams(location.search).get("browser");
 
-const tab = (id: number, url: string, title: string, extra: Record<string, unknown> = {}) =>
+export const tab = (id: number, url: string, title: string, extra: Record<string, unknown> = {}) =>
   ({ id, url, title, loading: false, canBack: id === 1, canForward: false, width: Number(new URLSearchParams(location.search).get("width")) || 1200, ...extra });
 
 const TABS = [
@@ -36,9 +36,9 @@ const CONSOLE = [
 
 /** A cloud run's live preview (`?preview=cloud&live=open|over|starting|asleep|…`: what Open preview answers). */
 const LIVE = "70000000-0000-4000-a000-0000000000aa";
-const lanes = new Map<string, Record<string, unknown>>();
+export const lanes = new Map<string, Record<string, unknown>>();
 
-function laneFor(thread: string) {
+export function laneFor(thread: string) {
   const m = mode();
   const tabs = m === "empty" || m === "refused" ? [] : TABS;
   return {

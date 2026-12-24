@@ -1,4 +1,4 @@
-import { Button, OBJECT, Segmented } from "@vixentio/ui";
+import { Button, Segmented } from "@vixentio/ui";
 import { StickyNote } from "lucide-react";
 import { useState, type ComponentProps } from "react";
 
@@ -7,9 +7,10 @@ import { Composer } from "./Composer.tsx";
 import { MessageTime } from "./Events.tsx";
 import { useArrivals } from "./motion.ts";
 import { useStore } from "./useStore.ts";
+import { Voice } from "./Voice.tsx";
 
 const LABEL = <span className="inline-flex shrink-0 items-center gap-1"><StickyNote aria-hidden size={12} />Note to the team</span>;
-const BUBBLE = `${OBJECT} selectable max-w-[80%] border-dashed! px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere`;
+const WORDS = "selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere";
 
 /** One note in the thread: who wrote it, that it's a note, and when. Its author and the team's owner may delete it. */
 export function NoteRow({ note, entering }: { note: TeamNote; entering: boolean }) {
@@ -18,17 +19,16 @@ export function NoteRow({ note, entering }: { note: TeamNote; entering: boolean 
   const you = note.author === team?.user;
   const problem = team?.notes?.problem?.note === note.id ? team.notes.problem.words : null;
   return (
-    <li className={`message group flex flex-col ${you ? "items-end" : "items-start"}${entering ? " animate-vx-enter" : ""}`} aria-label="Note to the team">
-      <div className={`mb-1.5 flex max-w-full min-w-0 items-center gap-1.5 text-xs text-fg-secondary ${you ? "flex-row-reverse" : ""}`}>
-        <strong className="min-w-0 truncate font-medium text-fg">{you ? "You" : note.authorName || "Someone"}</strong>
+    <li className={`message group${entering ? " animate-vx-enter" : ""}`} aria-label="Note to the team">
+      <Voice you={you} person name={you ? "You" : note.authorName || "Someone"}>
         {LABEL}
         <MessageTime at={note.at} />
         {note.canRemove && !asking && (
           <button type="button" className="shrink-0 rounded-control px-1 opacity-0 transition-opacity duration-150 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
             onClick={() => setAsking(true)}>Delete…</button>
         )}
-      </div>
-      <p className={BUBBLE}>{note.body}</p>
+      </Voice>
+      <p className={WORDS}>{note.body}</p>
       {asking && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
           <span>Delete this note for everyone? This can’t be undone.</span>
@@ -51,13 +51,11 @@ export function TeamNotes({ work, unsentOnly = false }: { work: string; unsentOn
   return <>
     {!unsentOnly && notes.list.map((note) => <NoteRow key={note.id} note={note} entering={arrived(note.id)} />)}
     {notes.unsent.map((note) => (
-      <li key={note.id} className="message flex flex-col items-end" aria-label="Note to the team, not sent yet">
-        <div className="mb-1.5 flex flex-row-reverse items-center gap-1.5 text-xs text-fg-secondary">
-          <strong className="font-medium text-fg">You</strong>{LABEL}<span>{note.problem ? "Not sent" : "Sending…"}</span>
-        </div>
-        <p className={`${BUBBLE} text-fg-secondary`}>{note.body}</p>
+      <li key={note.id} className="message" aria-label="Note to the team, not sent yet">
+        <Voice you>{LABEL}<span>{note.problem ? "Not sent" : "Sending…"}</span></Voice>
+        <p className={`${WORDS} text-fg-secondary`}>{note.body}</p>
         {note.problem && (
-          <div className="mt-2 flex flex-wrap items-center justify-end gap-2 text-xs">
+          <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
             <span role="alert" className="text-danger">{note.problem}</span>
             <Button size="sm" onClick={() => store.teamNotes.retry(note.id)}>Retry</Button>
             <Button size="sm" variant="plain" onClick={() => store.teamNotes.discard(note.id)}>Delete</Button>

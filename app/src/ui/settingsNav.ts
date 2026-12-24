@@ -5,7 +5,7 @@ import { nameOf, SETTINGS_INDEX, wordsOf, type SettingName } from "./settingsInd
 // Connections, Workspace and App. The settings search finds a page by
 // its name, its group's, and the settings on it (settingsIndex.ts), and lists those settings. Pure, for the tests.
 
-/** A place in Settings' column: one of its pages, or Usage, which opens the Usage page beside the rail. */
+/** A place in Settings' column: one of its pages, or Usage, which opens the Usage page. */
 export type SettingsPlace = SettingsSection | "usage";
 
 export interface SettingsNavItem {

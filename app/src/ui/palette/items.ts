@@ -9,8 +9,7 @@ import { offersMessageAll } from "../../model/messageAll.ts";
 import { reviewable } from "../../model/publication.ts";
 import { laneAgent, laneStage, laneStateWord, needsYouItems, summariseRequest, visiblePublication, type NeedsYouItem, type Request } from "../../model/request.ts";
 import { previousCheckpoint, rewindBlocker, type RewindContext } from "../../model/turns.ts";
-import { requestLayout, type State } from "../../store.ts";
-import { canUseGrid } from "../grid/switchLogic.ts";
+import { type State } from "../../store.ts";
 import { agentNameFor, CLOUD_HOST, HOST, INBOX_GROUPS, inboxItems, laneFacts, requestTitle, requestTree } from "../selectors.ts";
 import { THIS_HOST } from "../../model/words.ts";
 import { agentKindOf, agentName } from "../../model/agents.ts";
@@ -27,10 +26,11 @@ import { serverControls } from "../../model/environment.ts";
 import { botState } from "../../model/bots.ts";
 import { canRunNow, routineRights } from "../../model/routineEdit.ts";
 import type { SettingsSection, View } from "../../store.ts";
-import { besideView, terminalProject } from "../../model/terminalTabs.ts";
+import { besideView, stripTabs, terminalProject } from "../../model/terminalTabs.ts";
 import { commandsFor, type SavedCommand } from "../../terminal/savedCommands.ts";
 import { matchTier, rankGoTo } from "./goto.ts";
 import type { ShortcutId } from "../shortcuts.ts";
+import { rightPanel } from "../rightPanel.ts";
 import { rankText } from "./fuzzy.ts";
 import { EMPTY_HISTORY, stepBack, stepForward } from "../../model/history.ts";
 import { delivered } from "../../model/pushOnly.ts";
@@ -57,9 +57,9 @@ export function laneWithTerminal(state: CommandState): string | null {
 
 /** Command ids, shared with the native menu's item ids (src-tauri/src/menu.rs). */
 export const COMMAND_IDS = [
-  "new-request", "toggle-grid", "show-split", "next-lane", "previous-lane", "stop-lane", "stop-all", "answer-first",
+  "new-request", "next-lane", "previous-lane", "stop-lane", "stop-all", "answer-first",
   "answer-second", "approve-plan", "open-review", "publish", "settings", "hosting-settings", "add-project", "sign-out",
-  "open-window", "toggle-sidebar", "palette", "shortcuts", "raw-view", "terminal", "new-terminal", "machine-terminal", "close-terminal", "next-tab", "previous-tab", "open-editor", "open-terminal", "reveal-copy",
+  "open-window", "toggle-sidebar", "palette", "shortcuts", "raw-view", "terminal", "new-terminal", "new-browser-tab", "machine-terminal", "close-terminal", "next-tab", "previous-tab", "open-editor", "open-terminal", "reveal-copy",
   "rewind-last-turn", "undo-rewind", "turn-diff", "message-all", "rename-request", "request-notes", "remove-request", "restart-engine", "resume-lane", "go-needs-you", "go-team-work", "go-bots",
   "pause-lane", "continue-lane", "side-chat", "continue-with-agent",
   "fork-last-turn", "open-preview", "reload-preview", "pick-element", "close-preview", "show-diff", "show-activity",
@@ -161,8 +161,8 @@ export interface PaletteItem {
 }
 
 export type CommandState = Pick<State,
-  "account" | "localOnly" | "view" | "requests" | "order" | "projects" | "environments" | "layouts" | "host" | "moves"> &
-  Partial<Pick<State, "goals" | "checklistPreference" | "checkpoints" | "engine" | "inboxDone" | "laneControls" | "localBots" | "previewWindows" | "bots" | "recent" | "history" | "terminalPages" | "composing" | "projectGroups" | "teamProjects" | "teamMemory">>;
+  "account" | "localOnly" | "view" | "requests" | "order" | "projects" | "environments" | "host" | "moves"> &
+  Partial<Pick<State, "goals" | "checklistPreference" | "checkpoints" | "engine" | "inboxDone" | "laneControls" | "localBots" | "previewWindows" | "bots" | "recent" | "history" | "terminalPages" | "browser" | "composing" | "projectGroups" | "teamProjects" | "teamMemory">>;
 
 export interface CommandEnv {
   state: CommandState;
@@ -182,13 +182,16 @@ export function currentRequest(state: Pick<CommandState, "view" | "requests">): 
   return state.view.kind === "thread" ? state.requests[state.view.id] : undefined;
 }
 
-/** The row j / k moves to: the tree's order, including lanes that haven't started. */
+/** Where j / k go: the next request in the sidebar's order, or the next agent of this one while an agent is open on the
+ *  right (after its last, the next request). */
 export function adjacentRow(state: Pick<CommandState, "view" | "requests" | "order" | "projects" | "projectGroups">, direction: 1 | -1) {
-  const { rows } = requestTree(state);
   const request = currentRequest(state);
+  const agents = !!request && rightPanel.isOpen(request.lanes);
+  const rows = requestTree(state).rows.filter((row, index, all) => (agents && row.id === request.id) || all.findIndex((each) => each.id === row.id) === index)
+    .map((row) => (agents && row.id === request.id ? row : { ...row, thread: null }));
   const selected = request?.id ?? null;
   const followed = request?.followed ?? null;
-  const index = rows.findIndex((row) => row.id === selected && row.thread === followed);
+  const index = rows.findIndex((row) => row.id === selected && (!agents || row.thread === followed));
   return rows[direction === 1 ? index + 1 : index < 0 ? rows.length - 1 : index - 1] ?? null;
 }
 
@@ -260,8 +263,6 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
   const ready = signedInOrLocal(state);
   const request = ready ? currentRequest(state) : undefined;
   const noRequest = "Open a request first";
-  const grid = request ? requestLayout(state, request.id) === "grid" : false;
-  const canGrid = !!request && canUseGrid(request.lanes.length);
   const lane = request?.lanes.find((item) => item.threadId === request.followed);
 
   let stopLane: string | undefined;
@@ -377,11 +378,11 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
   const devServer = !server?.action ? "No dev server here" : laneEnv?.busy || serverPending ? "Working" : undefined;
   const devPreview = !server?.open ? "The dev server isn't running" : laneEnv?.busy ? "Working" : undefined;
 
-  const pages = state.terminalPages ?? [];
   const onTerminal = state.view.kind === "terminal";
+  const onTab = onTerminal || state.view.kind === "browser";
   const terminalIn = ready ? projectOfTerminal(state) : null;
   const terminalProjectName = state.projects.find((project) => project.id === terminalIn)?.name;
-  const tabStep = pages.length ? undefined : "No terminal tab is open";
+  const tabStep = stripTabs(state).length ? undefined : "No other tab is open";
 
   // Restart engine: Rust refuses it while the engine isn't running, a Publish runs or a move to the cloud seals.
   const restartEngine = restartBlocked({
@@ -413,17 +414,9 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
     // What was said in any session on this computer (SessionSearch.tsx).
     "search-sessions": { label: "Search sessions", shortcut: "searchSessions", keywords: "find chats messages history conversations words text claude code codex",
       disabled: mainOnly ?? (ready ? undefined : signInFirst) },
-    "toggle-grid": {
-      label: grid ? "Show Split" : "Show Grid", shortcut: "grid", keywords: "view layout split grid",
-      disabled: canGrid ? undefined : request ? "Needs two or more agents" : noRequest,
-    },
-    "show-split": {
-      label: "Show Split", keywords: "view layout",
-      disabled: !request ? noRequest : grid ? undefined : "Already in Split",
-    },
-    "next-lane": { label: "Follow next lane", shortcut: "nextLane", keywords: "down", disabled: next ? undefined : "No next lane" },
+    "next-lane": { label: "Next request or agent", shortcut: "nextLane", keywords: "down follow", disabled: next ? undefined : "This is the last one" },
     "previous-lane": {
-      label: "Follow previous lane", shortcut: "previousLane", keywords: "up", disabled: previous ? undefined : "No previous lane",
+      label: "Previous request or agent", shortcut: "previousLane", keywords: "up follow", disabled: previous ? undefined : "This is the first one",
     },
     "stop-lane": { label: lane ? `Stop ${lane.name}` : "Stop lane", detail: lane && !stopLane ? requestTitle(request!) : undefined,
       shortcut: pauses ? undefined : "stopLane", keywords: "stop lane cancel", disabled: stopLane },
@@ -492,10 +485,12 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
       detail: terminalProjectName ?? "No project yet", disabled: ready ? undefined : signInFirst },
     "machine-terminal": { label: "Terminal on another machine…", keywords: "ssh remote server host linux connect",
       disabled: mainOnly ?? (!ready ? signInFirst : THIS_HOST.name === "This PC" ? "Not on Windows" : undefined) },
-    "close-terminal": { label: "Close terminal tab", shortcut: "closeTerminal", keywords: "shell end",
-      detail: onTerminal ? terminalProjectName : undefined, disabled: onTerminal ? undefined : "No terminal tab in front" },
-    "next-tab": { label: "Next tab", shortcut: "nextTab", keywords: "terminal strip switch", disabled: mainOnly ?? tabStep },
-    "previous-tab": { label: "Previous tab", shortcut: "previousTab", keywords: "terminal strip switch", disabled: mainOnly ?? tabStep },
+    "new-browser-tab": { label: "New browser tab", shortcut: "newBrowserTab", keywords: "web page site open url address localhost dev server",
+      disabled: mainOnly ?? (!ready ? signInFirst : state.browser?.support?.available ? undefined : "Only on a Mac for now") },
+    "close-terminal": { label: state.view.kind === "browser" ? "Close browser tab" : "Close terminal tab", shortcut: "closeTerminal", keywords: "shell web page end",
+      detail: onTerminal ? terminalProjectName : undefined, disabled: onTab ? undefined : "No terminal or browser tab in front" },
+    "next-tab": { label: "Next tab", shortcut: "nextTab", keywords: "terminal browser strip switch", disabled: mainOnly ?? tabStep },
+    "previous-tab": { label: "Previous tab", shortcut: "previousTab", keywords: "terminal browser strip switch", disabled: mainOnly ?? tabStep },
     "big-terminal": { label: "Big terminal", shortcut: "bigTerminal", keywords: "terminal full maximize fill zoom shell console agent tui",
       detail: wheel ? undefined : lane?.name, disabled: wheel },
     "rewind-last-turn": {
@@ -541,30 +536,27 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
       detail: engineBlocked && !restartEngine ? "Needed before new agents start" : undefined, disabled: restartEngine ?? undefined,
     },
     "find-in-lane": { label: "Find in this lane", shortcut: "findInLane", keywords: "search text words error",
-      // In Grid it shows the followed lane in Split first: find works in a lane's own stream.
-      detail: request && grid && lane?.thread ? "Opens Split" : undefined,
       disabled: !request ? noRequest : !lane?.thread ? "Follow a lane first" : undefined },
   };
 }
 
 /**
- * The palette's commands, in the order they're listed, under This lane and App. "palette" itself and the
- * Split-only view switch are left out (Show Grid reads Show Split in Grid).
+ * The palette's commands, in the order they're listed, under This lane and App. "palette" itself is left out.
  */
 const PALETTE_COMMANDS: readonly (readonly [CommandId, PaletteGroup])[] = [
   ...(["answer-first", "answer-second", "approve-plan", "open-review", "publish", "pause-lane", "continue-lane", "stop-lane",
     "resume-lane", "stop-all", "side-chat", "continue-with-agent", "fork-last-turn", "show-diff", "show-activity", "raw-view",
     "big-terminal", "open-editor", "open-terminal", "reveal-copy", "rewind-last-turn", "undo-rewind", "turn-diff", "dev-server", "open-dev-preview", "open-preview", "reload-preview", "pick-element",
-    "close-preview", "find-in-lane", "next-lane", "previous-lane", "toggle-grid", "message-all", "rename-request", "request-notes",
+    "close-preview", "find-in-lane", "next-lane", "previous-lane", "message-all", "rename-request", "request-notes",
     "remove-request"] as const).map((id) => [id, "lane"] as const),
-  ...(["new-request", "terminal", "new-terminal", "machine-terminal", "close-terminal", "next-tab", "previous-tab", "search-sessions", "go-back", "go-forward", "open-window", "toggle-sidebar", "zoom-in", "zoom-out", "zoom-reset", "add-project", "settings", "hosting-settings", "restart-engine", "go-needs-you", "go-team-work",
+  ...(["new-request", "terminal", "new-terminal", "new-browser-tab", "machine-terminal", "close-terminal", "next-tab", "previous-tab", "search-sessions", "go-back", "go-forward", "open-window", "toggle-sidebar", "zoom-in", "zoom-out", "zoom-reset", "add-project", "settings", "hosting-settings", "restart-engine", "go-needs-you", "go-team-work",
     "go-bots", "shortcuts", "send-feedback", "export-diagnostics", "sign-out"] as const).map((id) => [id, "commands"] as const),
 ];
 /** Offered only when they apply: what can't run now isn't listed at all. */
 const ONLY_WHEN_THEY_APPLY: ReadonlySet<CommandId> = new Set([
   "open-editor", "open-terminal", "reveal-copy",
   "fork-last-turn", "open-preview", "reload-preview", "pick-element", "close-preview", "show-diff", "show-activity",
-  "machine-terminal", "close-terminal", "next-tab", "previous-tab", "dev-server", "open-dev-preview", "message-all",
+  "new-browser-tab", "machine-terminal", "close-terminal", "next-tab", "previous-tab", "dev-server", "open-dev-preview", "message-all",
 ]);
 
 /** Settings sections, by the words Settings.tsx shows (its column names them so: settingsNav.ts). */
@@ -915,16 +907,10 @@ export function rankPalette(items: readonly PaletteItem[], query: string): Palet
     .sort((a, b) => a.best - b.best || a.index - b.index).map((entry) => entry.section);
 }
 
-/** What the native menu bar should enable and check. Ids are the menu's item ids. */
-export function menuState(env: CommandEnv): { enabled: CommandId[]; checked: CommandId[] } {
+/** What the native menu bar should enable. Ids are the menu's item ids. */
+export function menuState(env: CommandEnv): { enabled: CommandId[] } {
   const specs = commandSpecs(env);
-  const enabled = COMMAND_IDS.filter((id) => !specs[id].disabled);
-  const request = signedInOrLocal(env.state) ? currentRequest(env.state) : undefined;
-  const grid = request ? requestLayout(env.state, request.id) === "grid" : false;
-  // The Split item stays enabled in Split so its check mark reads as the current view.
-  if (request && !grid && !enabled.includes("show-split")) enabled.push("show-split");
-  const checked: CommandId[] = request ? [grid ? "toggle-grid" : "show-split"] : [];
-  return { enabled, checked };
+  return { enabled: COMMAND_IDS.filter((id) => !specs[id].disabled) };
 }
 
 /**

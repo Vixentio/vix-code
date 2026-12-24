@@ -3,13 +3,14 @@
 // rows. Everything here goes through `remoteStore`, by machine and thread together: no local request, project, file or
 // terminal pane is reached from these pages, and what isn't offered there is said rather than shown.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { BusyRing, Button, DIALOG, FIELD, ICON_TRIGGER, Menu, MenuItem, OBJECT, SCRIM, Segmented, Select, SHEET_ACTIONS, SHEET_TEXT, SHEET_TITLE, StateGlyph, StatusDot } from "@vixentio/ui";
 import { ArrowLeft, CircleCheck, Copy, Ellipsis, Server, SquareTerminal } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
-import { agentName, agentVoice, DEFAULT_AGENT } from "../model/agents.ts";
+import { agentName, DEFAULT_AGENT } from "../model/agents.ts";
 import { changedFiles, changeLetter, parseUnifiedDiff, splitPath, type ChangeList } from "../model/diff.ts";
-import { isRunning, openQuestions, type ChatItem, type Thread } from "../model/thread.ts";
+import { isRunning, openQuestions, type ChatItem } from "../model/thread.ts";
 import { parseRewind, parseTurns, rewindBlocker, turnLine, type LaneTurns, type RewindOutcome } from "../model/turns.ts";
 import { ago, MODES, THIS_HOST, type ModeID } from "../model/words.ts";
 import { remoteStore } from "../remote/live.ts";
@@ -17,7 +18,11 @@ import { remoteTitle, remoteWord, resumes, type RemoteAnswer, type RemoteRef, ty
 import { newMachineTerminal } from "../terminal/actions.ts";
 import { machineHost, machineStore } from "../terminal/live.ts";
 import { machineAddress } from "../terminal/machines.ts";
+import { askTitle } from "./agentRow.ts";
 import { ProductMark } from "./AgentMarks.tsx";
+import { AskRow, Dock } from "./Asks.tsx";
+import { HeadFold, SECTION, SECTION_HEAD } from "./SectionHead.tsx";
+import { Voice } from "./Voice.tsx";
 import { COMPOSER_CONTROL, Composer } from "./Composer.tsx";
 import { DiffLines } from "./DiffLines.tsx";
 import { useDialogFocus } from "./dialogFocus.ts";
@@ -223,7 +228,7 @@ export function RemoteRequestPage({ machine, thread: id }: RemoteRef) {
   return (
     <div className="flex h-full min-h-0 flex-col">
       <header className="flex flex-wrap items-center gap-x-3 gap-y-2 border-b border-hairline px-6 py-3">
-        <button type="button" className={ICON_TRIGGER} aria-label={`Back to ${host}`} title={`Back to ${host}`} onClick={back}><ArrowLeft size={15} aria-hidden /></button>
+        <Tooltip><button type="button" className={ICON_TRIGGER} aria-label={`Back to ${host}`} onClick={back}><ArrowLeft size={15} aria-hidden /></button></Tooltip>
         <div className="min-w-[14rem] flex-1">
           <h1 className="truncate text-[13px] font-medium text-fg">{remoteTitle(thread)}</h1>
           <p className="flex min-w-0 items-center gap-1.5 text-xs text-fg-secondary"><Server size={12} aria-hidden className="shrink-0" /><span className="truncate" title={facts}>{facts}</span></p>
@@ -271,11 +276,10 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
   return (
     <>
       <Stream>
-        <ul className={`${COLUMN} flex flex-col gap-3 py-6`}>
+        <ul className={`${COLUMN} flex flex-col gap-3 pt-[26px] pb-6 pl-7`}>
           {items.length < thread.items.length && <li><Button size="sm" variant="plain" onClick={() => setMore(more + 1)}>Show earlier</Button></li>}
-          {items.map((item) => <Row key={item.kind + item.id} item={item} thread={thread} active={running} />)}
+          {items.map((item, index) => <Row key={item.kind + item.id} item={item} active={running} first={index === 0 || items[index - 1]!.kind === "you"} />)}
           {running && !questions.length && !plan && <li role="status" className="flex items-center gap-2 text-[13px] text-fg-secondary"><BusyRing />{waiting ? `Making a copy on ${host}…` : "Working"}</li>}
-          {questions.map((question) => <Question key={question.id} remote={ref} question={question} on={on} />)}
           {plan && (
             <li className={`${OBJECT} p-4`} aria-label="Plan">
               <h2 className="title-section">Plan</h2>
@@ -297,7 +301,8 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
         <div className={COLUMN}>
           {resumes(request) && on && <p className="mb-2 flex items-center gap-3 px-3 text-xs text-fg-secondary"><span className="flex-1">The agent stopped. Go on where it was, or write what to do next.</span>
             <Button size="sm" onClick={() => void remoteStore.send(ref, "")}>Resume</Button></p>}
-          <Composer placeholder={on ? "Message the agent…" : `Not connected to ${host}`} disabled={!on || waiting} runOn={null} mode={request.mode ?? undefined} maxLength={4_000}
+          {questions.length > 0 && <Questions remote={ref} questions={questions} on={on} />}
+          <Composer placeholder={on ? "Reply, or ask for a change" : `Not connected to ${host}`} disabled={!on || waiting} runOn={null} mode={request.mode ?? undefined} maxLength={4_000}
             onSend={(text) => remoteStore.send(ref, text)} />
         </div>
       </div>
@@ -305,14 +310,14 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
   );
 }
 
-function Row({ item, thread, active }: { item: ChatItem; thread: Thread; active: boolean }) {
+/** `first`: it starts a stretch of the agent's own rows, so Vix Code is named over it. */
+function Row({ item, active, first }: { item: ChatItem; active: boolean; first: boolean }) {
   switch (item.kind) {
     case "you": return (
-      <li className="flex justify-end"><div className={`${OBJECT} selectable max-w-[80%] px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap`}>
-        <span className="sr-only">You: </span><OwnWords text={item.text} /></div></li>
+      <li className="not-first:mt-3"><Voice you at={item.at} /><div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap"><OwnWords text={item.text} /></div></li>
     );
-    case "agent": return <li><span className="sr-only">{agentVoice(thread.agent ?? DEFAULT_AGENT)}<MessageTime at={item.at} />: </span><Markdown className="selectable md-talk" text={item.text} /></li>;
-    case "tool": return <li><ToolRow tool={item} active={active} /></li>;
+    case "agent": return <li>{first && <Voice />}<span className="sr-only"><MessageTime at={item.at} /></span><Markdown className="selectable md-talk" text={item.text} /></li>;
+    case "tool": return <li>{first && <Voice />}<ToolRow tool={item} active={active} /></li>;
     case "question": return item.resolved ? (
       <li className="flex min-h-7 items-center gap-2 text-[13px] text-fg-secondary"><CircleCheck size={14} aria-hidden className="shrink-0 text-fg-tertiary" />
         <span className="shrink-0">Answered</span><span className="min-w-0 truncate text-fg">{item.summary}</span></li>
@@ -322,6 +327,17 @@ function Row({ item, thread, active }: { item: ChatItem; thread: Thread; active:
   }
 }
 
+function Questions({ remote, questions, on }: { remote: RemoteRef; questions: readonly Extract<ChatItem, { kind: "question" }>[]; on: boolean }) {
+  const [shown, setShown] = useState<string | null>(null);
+  const at = Math.max(0, questions.findIndex((question) => question.id === shown));
+  const question = questions[at]!;
+  return (
+    <Dock key={question.id} label="Permission question" attached at={at} count={questions.length} onNext={() => setShown(questions[(at + 1) % questions.length]!.id)}>
+      <Question remote={remote} question={question} on={on} />
+    </Dock>
+  );
+}
+
 function Question({ remote, question, on }: { remote: RemoteRef; question: Extract<ChatItem, { kind: "question" }>; on: boolean }) {
   const [busy, setBusy] = useState(false);
   const answer = (value: RemoteAnswer) => {
@@ -329,17 +345,12 @@ function Question({ remote, question, on }: { remote: RemoteRef; question: Extra
     void remoteStore.answer(remote, question.id, value).finally(() => setBusy(false));
   };
   return (
-    <li className={`${OBJECT} p-4`} aria-label="Permission question">
-      <StatusDot tone="needs-you" word={`Needs you · on ${machineHost(remote.machine)}`} />
-      <p className="selectable mt-2.5 max-h-96 overflow-y-auto text-[15px] leading-[22px] font-medium whitespace-pre-wrap"><InlineMarkdown text={question.summary} /></p>
-      {question.reason && <p className="selectable mt-1.5 text-fg-secondary"><InlineMarkdown text={question.reason} /></p>}
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button variant="primary" disabled={busy || !on} onClick={() => answer("allowOnce")}>Allow once</Button>
-        {question.offersAlwaysAllow && <Button disabled={busy || !on} onClick={() => answer("alwaysAllow")}>Always allow</Button>}
-        <Button disabled={busy || !on} onClick={() => answer("deny")}>Deny</Button>
-      </div>
-      {!on && <p className="mt-2 text-xs text-fg-secondary">It can be answered once the machine is connected again.</p>}
-    </li>
+    <AskRow title={<InlineMarkdown text={askTitle(question.summary, "Vix Code")} />} reason={question.reason && <InlineMarkdown text={question.reason} />}
+      below={!on && <p className="mt-2 text-xs text-fg-secondary">It can be answered once {machineHost(remote.machine)} is connected again.</p>}>
+      {question.offersAlwaysAllow && <Button variant="plain" disabled={busy || !on} onClick={() => answer("alwaysAllow")}>Always allow</Button>}
+      <Button disabled={busy || !on} onClick={() => answer("deny")}>Deny</Button>
+      <Button variant="primary" disabled={busy || !on} onClick={() => answer("allowOnce")}>Allow once</Button>
+    </AskRow>
   );
 }
 
@@ -533,18 +544,18 @@ function MachineItem({ machine, host }: { machine: string; host: string }) {
   const { view } = state;
   const word = known.phase === "on" ? "Connected" : known.phase === "away" ? "Can’t be reached" : "Not connected";
   return (
-    <TreeItem id={`machine:${machine}`} name={rowName(host, word)} title={`${host} · Agents over ssh · ${word}`} className="mt-1.5" rowClassName="min-h-8! pl-2! font-medium text-fg" fold={fold}
+    <TreeItem id={`machine:${machine}`} name={rowName(host, word)} title={`${host} · Agents over ssh · ${word}`} className={SECTION} rowClassName={`group ${SECTION_HEAD}`} fold={fold}
       current={view.kind === "machine" && view.id === machine} onActivate={() => store.show({ kind: "machine", id: machine })}
-      row={<><Server aria-hidden size={15} className="shrink-0 text-fg-secondary" /><span className="truncate">{host}</span>
-        {known.phase !== "on" && <span aria-hidden className="ml-auto shrink-0 pl-2 text-xs font-normal text-fg-tertiary">{word}</span>}</>}>
+      row={<><span className="min-w-0 truncate">{host}</span>{known.order.length > 0 && <HeadFold fold={fold} />}
+        {known.phase !== "on" && <span aria-hidden className="ml-auto shrink-0 pl-2">{word}</span>}</>}>
       {known.order.map((id) => {
         const request = known.requests[id]!;
         const status = remoteWord(known, request);
         const title = remoteTitle(request.thread);
         return (
-          <TreeItem key={id} id={`remote:${machine}:${id}`} name={rowName(title, status.word)} title={`${title} · ${status.word} · on ${host}`} rowClassName="min-h-8! pl-2!"
+          <TreeItem key={id} id={`remote:${machine}:${id}`} name={rowName(title, status.word)} title={`${title} · ${status.word} · on ${host}`}
             current={view.kind === "remote" && view.machine === machine && view.thread === id} onActivate={() => store.show({ kind: "remote", machine, thread: id })}
-            row={<><span className="flex w-3.5 shrink-0 justify-center"><StateGlyph kind={status.tone} /></span><span className="min-w-0 flex-1 truncate">{title}</span></>} />
+            row={<><StateGlyph kind={status.tone} /><span className="min-w-0 flex-1 truncate">{title}</span></>} />
         );
       })}
     </TreeItem>

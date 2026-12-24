@@ -1,17 +1,16 @@
-// Pure projection of a lane and its thread into the calm facts a Grid pane renders.
+// Pure projection of a lane and its thread into the calm facts an agent's row renders.
 // Every value comes from state or caller-supplied metadata; unknown values stay null and are omitted by the UI.
 
-import type { Tone } from "@vixentio/ui";
 
-import { AGENT_REGISTRY } from "../../model/agentRegistry.ts";
-import { agentKindOf, agentVoice, DEFAULT_AGENT, type AgentKind } from "../../model/agents.ts";
-import { cloudCost, modelLabel } from "../../model/cloud.ts";
-import { plainLine } from "../../model/markdown.ts";
-import { laneStateWord, orderLanes, type Lane } from "../../model/request.ts";
-import { finishedWithoutChanges, openQuestions, type ChatItem, type Thread } from "../../model/thread.ts";
-import { toolParts } from "../../model/toolLine.ts";
-import { taskStatusWord, type StateWord } from "../../model/words.ts";
-import { CLOUD_HOST, elapsed as formatElapsed, HOST, laneClock, laneFacts, toolOutcome } from "../selectors.ts";
+import { AGENT_REGISTRY } from "../model/agentRegistry.ts";
+import { agentKindOf, agentVoice, DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
+import { cloudCost, modelLabel } from "../model/cloud.ts";
+import { plainLine } from "../model/markdown.ts";
+import { laneStateWord, orderLanes, type Lane } from "../model/request.ts";
+import { finishedWithoutChanges, openQuestions, type ChatItem, type Thread } from "../model/thread.ts";
+import { toolParts } from "../model/toolLine.ts";
+import { taskStatusWord, type StateWord } from "../model/words.ts";
+import { CLOUD_HOST, elapsed as formatElapsed, HOST, laneClock, laneFacts, toolOutcome } from "./selectors.ts";
 
 export type { AgentKind };
 export type HostKind = "local" | "cloud" | "computer";
@@ -320,7 +319,7 @@ function resolveCurrentStep(
 }
 
 /**
- * Pure summary of a lane for a Grid pane.
+ * Pure summary of a lane, for its row in the conversation.
  * Pass `thread` (or `null` before the lane starts) and `lane` (optional when summarizing a standalone thread).
  */
 export function laneSummary(

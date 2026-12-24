@@ -10,6 +10,7 @@ import { EmptyState } from "./EmptyState.tsx";
 import { GoalSection } from "./GoalPage.tsx";
 import type { GoalRow } from "./goalRows.ts";
 import { Glyph } from "./PageTable.tsx";
+import { rightPanel } from "./rightPanel.ts";
 import { requestRows } from "./taskRows.ts";
 import { useStore } from "./useStore.ts";
 
@@ -198,7 +199,7 @@ function TaskRow({ goal, row }: { goal: Goal; row: GoalRow }) {
         <ul aria-label="Its agents" className="mb-1 ml-[108px] border-l border-hairline pl-2.5">
           {row.lanes.map((lane) => (
             <li key={lane.key}>
-              <button type="button" onClick={() => store.follow(lane.request, lane.thread)} className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-row pr-9 pl-1.5 text-left text-xs hover:bg-hover">
+              <button type="button" onClick={() => rightPanel.goTo(store, lane.request, lane.thread)} className="flex min-h-7 w-full min-w-0 items-center gap-2 rounded-row pr-9 pl-1.5 text-left text-xs hover:bg-hover">
                 <ProductMark kind={lane.agent} size={12} tone="quiet" />
                 <span className="min-w-0 flex-1 truncate text-fg-secondary">{lane.name}</span>
                 <span className="shrink-0"><StatusDot {...lane.word} /></span>

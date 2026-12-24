@@ -4,7 +4,7 @@ export { Card, CARD, CardState, OBJECT, OBJECT_QUIET } from "./Card.tsx";
 export { DIALOG, SCRIM, SHEET, SHEET_ACTIONS, SHEET_TEXT, SHEET_TITLE } from "./Dialog.ts";
 export { FIELD } from "./Field.ts";
 export { closeMenu, ContextMenu, FLOAT, ICON_TRIGGER, ICON_TRIGGER_SM, Menu, MenuItem, PICKER, PICKER_SM } from "./Menu.tsx";
-export { AddTab, BusyRing, PaneTabs, type PaneTab } from "./PaneTabs.tsx";
+export { BusyRing, PaneTabs, type PaneTab } from "./PaneTabs.tsx";
 export { Select, SELECT_TRIGGER, type SelectOption } from "./Select.tsx";
 export { selectKey, typeAhead, type SelectMove } from "./selectKeys.ts";
 export { Segmented, type Segment } from "./Segmented.tsx";

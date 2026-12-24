@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { changeLetter, changeTotals, nextFile, type ChangedFile } from "../src/model/diff.ts";
 import { laneView } from "../src/terminal/laneView.ts";
-import { PANEL_KEY, panelHiddenFrom, rightPanel } from "../src/ui/rightPanel.ts";
+import { rightPanel } from "../src/ui/rightPanel.ts";
 
 const file = (path: string, change: ChangedFile["change"], added: number | null = null, removed: number | null = null): ChangedFile =>
   ({ path, change, from: null, added, removed });
@@ -46,62 +46,55 @@ test("a lane remembers which changed file is open, apart from its tab", () => {
   stop();
 });
 
-test("the right panel hides and shows, and asking for one of its views shows it again", () => {
+test("an agent's page on the right is closed until it's asked for, and asking for one of its views opens it", () => {
   laneView.reset();
-  rightPanel.set(false);
+  const request = [{ threadId: "p" }, { threadId: "b" }];
+  assert.equal(rightPanel.isOpen(request), false, "closed by default");
   let changes = 0;
   const stop = rightPanel.subscribe(() => changes++);
-  rightPanel.toggle();
-  assert.equal(rightPanel.hidden(), true);
-  rightPanel.set(true);
-  assert.equal(changes, 1, "hiding a hidden panel changes nothing");
-  // ⌘\, the palette's Show diff, activity or terminal, and Terminal all change a lane's tab.
-  laneView.toggleRaw("a", "Diff");
-  assert.equal(rightPanel.hidden(), false);
-  rightPanel.set(true);
-  laneView.setTab("a", "Raw");
-  assert.equal(rightPanel.hidden(), false, "asking for the tab already chosen still shows the panel");
-  rightPanel.set(true);
-  laneView.takeTheWheel("a");
-  assert.equal(rightPanel.hidden(), false);
-  rightPanel.toggle();
-  laneView.openFile("a", "src/a.ts");
-  assert.equal(rightPanel.hidden(), true, "opening a file is the panel's own choice, not a request to show it");
-  rightPanel.set(false);
+  rightPanel.open("p");
+  rightPanel.open("p");
+  assert.equal(rightPanel.isOpen(request), true);
+  assert.equal(rightPanel.isOpen([{ threadId: "c" }]), false, "another request's stays closed");
+  assert.equal(changes, 1, "opening an open one changes nothing");
+  rightPanel.close(request);
+  rightPanel.close(request);
+  assert.equal(changes, 2);
+  // ⌘\, the palette's Show diff, activity or terminal, and Terminal all change an agent's view.
+  for (const ask of [() => laneView.toggleRaw("p", "Diff"), () => laneView.setTab("p", "Raw"), () => laneView.setTab("p", "Raw"), () => laneView.takeTheWheel("p")]) {
+    ask();
+    assert.equal(rightPanel.isOpen(request), true, "asking for the view already chosen opens it too");
+    rightPanel.close(request);
+  }
+  laneView.openFile("p", "src/a.ts");
+  assert.equal(rightPanel.isOpen(request), false, "opening a file is the panel's own choice, not a request to show it");
   stop();
 });
 
-test("a single agent's right panel shows by default; only the person's own hide, remembered, keeps it away", () => {
-  // Nothing stored (a first launch, or storage the webview refuses): shown.
-  assert.equal(panelHiddenFrom(null), false);
-  assert.equal(panelHiddenFrom("0"), false, "shown again by the person");
-  assert.equal(panelHiddenFrom("1"), true, "the person's hide wins");
-  assert.equal(panelHiddenFrom("hidden"), false, "a value it doesn't know reads as shown");
-  // What the switch writes is what it reads back.
-  const values = new Map<string, string>();
-  const before = globalThis.localStorage;
-  Object.defineProperty(globalThis, "localStorage", { configurable: true, value: { getItem: (k: string) => values.get(k) ?? null, setItem: (k: string, v: string) => void values.set(k, v) } });
-  try {
-    rightPanel.set(true);
-    assert.equal(panelHiddenFrom(values.get(PANEL_KEY) ?? null), true);
-    rightPanel.set(false);
-    assert.equal(panelHiddenFrom(values.get(PANEL_KEY) ?? null), false);
-  } finally {
-    Object.defineProperty(globalThis, "localStorage", { configurable: true, value: before });
-  }
+test("a row chosen follows its agent and opens it; one agent of a request is on the right at a time", () => {
+  laneView.reset();
+  const followed: string[] = [];
+  const store = { follow: (request: string, agent: string) => { followed.push(`${request}:${agent}`); } };
+  const request = [{ threadId: "p" }, { threadId: "b" }];
+  rightPanel.openAgent(store, "r", "p");
+  rightPanel.openAgent(store, "r", "b");
+  assert.deepEqual(followed, ["r:p", "r:b"]);
+  rightPanel.close(request);
+  assert.equal(rightPanel.isOpen(request), false, "Close puts the request's panel away, whichever agent it shows");
 });
 
-test("asking again for the tab a lane already has counts, so a worker pane showing its conversation shows the output", () => {
+test("asking again for the view an agent already has shows it over its conversation", () => {
   laneView.reset();
   laneView.setTab("a", "Terminal");
-  const before = laneView.asks("a");
+  laneView.talk("a");
+  assert.equal(laneView.talking("a"), true);
   let changes = 0;
   const stop = laneView.subscribe(() => changes++);
-  // Run again or a run action while the pane shows its conversation: the tab is Terminal already.
+  // Run again or a run action while the panel shows the conversation: the view is Terminal already.
   laneView.setTab("a", "Terminal");
   stop();
   assert.equal(laneView.tab("a", "Diff"), "Terminal");
-  assert.equal(laneView.asks("a"), before + 1);
+  assert.equal(laneView.talking("a"), false);
   assert.equal(changes, 1);
-  assert.equal(laneView.asks("b"), 0);
+  assert.equal(laneView.talking("b"), true, "an agent opens on its conversation");
 });

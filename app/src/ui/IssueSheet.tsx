@@ -4,6 +4,7 @@
 // words through the safe Markdown path; Use issue fills the request's words and keeps the issue for "Closes #N". The
 // only write is GitHub's "Assign me", and only when the person ticks it; Linear is never written to.
 
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, DIALOG, SCRIM, SHEET_TITLE, Select } from "@vixentio/ui";
 import { CircleDot, Search, X } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -179,10 +180,7 @@ export function IssueSheet({ project, signedIn, choose, close, now = Date.now() 
           ) : <p className="text-xs text-fg-tertiary">Choose an issue to read it here. Its title and description become the request’s words, which you can edit before you send.</p>}
           <div className="mt-3 flex items-center gap-3">
             {picked && canAssign(github.list, picked.ref) && (
-              <label className="flex items-center gap-2 text-xs text-fg-secondary">
-                <input type="checkbox" checked={assign} onChange={(e) => setAssign(e.target.checked)} className="size-3.5 shrink-0 accent-fg" />
-                Assign me on GitHub when the request starts
-              </label>
+              <Checkbox className="text-xs text-fg-secondary" checked={assign} onChange={(e) => setAssign(e.target.checked)} label="Assign me on GitHub when the request starts" />
             )}
             <Button variant="primary" className="ml-auto" disabled={!picked} onClick={() => picked && choose({ ref: picked.ref, body: picked.body, assign: assign && canAssign(github.list, picked.ref) })}>
               Use issue

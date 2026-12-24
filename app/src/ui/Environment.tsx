@@ -1,3 +1,4 @@
+import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, CardState, OBJECT, StatusDot } from "@vixentio/ui";
 import { Fragment, useEffect, useId, useState } from "react";
 import { AppWindow, ChevronRight, ExternalLink, Folder, MousePointerClick, RotateCw, X } from "lucide-react";
@@ -9,7 +10,6 @@ import type { Request } from "../model/request.ts";
 import { THIS_HOST } from "../model/words.ts";
 import { dependencyWords } from "../model/workspaces.ts";
 import { laneView } from "../terminal/laneView.ts";
-import { rightPanel } from "./rightPanel.ts";
 import { useStore } from "./useStore.ts";
 import { hasWorkspace, WorkspaceRows } from "./Workspace.tsx";
 
@@ -20,15 +20,15 @@ const ROW_ICON = "shrink-0 text-fg-tertiary";
 const NAME = "text-[13px] text-fg";
 const MONO = "font-mono text-[11px] text-fg-tertiary";
 
-export function TrustCard({ prompt, request, primary }: { prompt: TrustPrompt; request: Request; primary: boolean }) {
+export function TrustCard({ prompt, request }: { prompt: TrustPrompt; request: Request }) {
   const [, store] = useStore();
   const { file, thread } = prompt;
   const lane = request.lanes.find(lane => lane.threadId === thread);
   return (
-    <li aria-label="Project file trust" className={`${OBJECT} mt-5 p-4`}>
+    <div role="group" aria-label="Project file trust">
       <CardState context={lane?.name ?? request.projectName} />
-      <h2 className="mt-2.5 text-[15px] leading-[22px] font-medium">Trust this project file?</h2>
-      <p className="mt-1.5 text-fg-secondary">
+      <h2 className="mt-2 font-semibold">Trust this project file?</h2>
+      <p className="mt-0.5 text-fg-secondary">
         <code>.vixentio/project.json</code> can run code on {THIS_HOST.inSentence} and copy local files, including secrets, into the lane.
         Only trust projects you know.
       </p>
@@ -53,25 +53,26 @@ export function TrustCard({ prompt, request, primary }: { prompt: TrustPrompt; r
         You’ll be asked again if the file changes. {thread ? "Not now leaves the server stopped." : "Not now skips setup and the listed files."}
       </p>
       {prompt.error && <p className="mt-2 text-danger" role="alert">{prompt.error}</p>}
-      <div className="mt-3.5 flex gap-2">
-        <Button variant={primary ? "primary" : "quiet"} disabled={prompt.busy} onClick={() => void store.environment.decide(prompt, true)}>Trust</Button>
-        <Button variant="plain" disabled={prompt.busy} onClick={() => void store.environment.decide(prompt, false)}>Not now</Button>
+      <div className="mt-3 flex justify-end gap-2">
+        <Button disabled={prompt.busy} onClick={() => void store.environment.decide(prompt, false)}>Not now</Button>
+        <Button variant="primary" disabled={prompt.busy} onClick={() => void store.environment.decide(prompt, true)}>Trust</Button>
       </div>
-    </li>
+    </div>
   );
 }
 
-/** A Grid tile has room for the dev server's state and port, and only when the project has a dev server: the copy's
- * folder is a lane id nobody reads (the tooltip has the path). */
-export function EnvironmentTile({ thread }: { thread: string }) {
-  const [{ environments }] = useStore();
-  const env = environments.lanes[thread];
-  if (!env?.configured) return null;
-  return (
-    <div className="mt-2 flex gap-2 text-xs text-fg-secondary" title={env.copy}>
-      <span>Dev</span><StatusDot {...serverControls(env).status} /><code>:{env.port}</code>
-    </div>
-  );
+/** An agent's dev server, started if it isn't running: in its own Browser view on the right where Vix Code has a browser,
+ *  else in the person's. A server that didn't start says why where its state is. */
+export async function openDevServer(store: ReturnType<typeof useStore>[1], thread: string): Promise<void> {
+  const env = () => store.get().environments.lanes[thread];
+  if (env() && !serverControls(env()!).open) await store.environment.start(thread);
+  if (store.get().browser.support?.available !== true) {
+    if (env()?.state === "running") await store.environment.open(thread);
+    return;
+  }
+  // Asking for the view opens the panel.
+  laneView.setTab(thread, "Browser");
+  if (env()?.state === "running") await store.browser.openDevServer(thread, env()!.port);
 }
 
 /**
@@ -82,7 +83,7 @@ export function EnvironmentTile({ thread }: { thread: string }) {
  */
 export function LaneEnvironment({ thread }: { thread: string }) {
   const [{ environments, threads, browser: browserState, previewWindows, workspaces }, store] = useStore();
-  const { environment, browser } = store;
+  const { environment } = store;
   // Setup, run actions and dependencies are a lane's the engine made a copy for (its task began, or a fork waits for
   // its first message): read when it's shown, open or not.
   const info = threads[thread];
@@ -110,14 +111,7 @@ export function LaneEnvironment({ thread }: { thread: string }) {
   const controls = line?.server && env ? serverControls(env) : null;
   // The lane's own browser is on macOS; its view is the lane's Browser tab. Elsewhere Open uses the person's browser.
   const browserHere = browserState.support?.available === true;
-  const openServer = () => {
-    if (!env) return;
-    if (!browserHere) return void environment.open(thread);
-    // The lane's Browser view in its work pane (shown if it was hidden), at the dev server.
-    laneView.setTab(thread, "Browser");
-    rightPanel.set(false);
-    void browser.openDevServer(thread, env.port);
-  };
+  const openServer = () => void openDevServer(store, thread);
   if (!line) return null;
   return (
     <section aria-label="Environment" className={`mt-2 text-xs text-fg-secondary ${open ? OBJECT : ""}`}>
@@ -179,11 +173,10 @@ function EnvironmentCard({ thread, env, pending }: { thread: string; env: Enviro
               title="Release this lane’s ports and preview address" onClick={() => void environment.archive(thread)}>
               Archive environment
             </Button>}
-            {action && <label className="flex cursor-pointer items-center gap-1.5 whitespace-nowrap hover:text-fg"
-              title={`Stop after ${IDLE_MINUTES} minutes without activity. Return to this lane to restart.`}>
-              <input type="checkbox" className="accent-fg" checked={!!env.stopOnIdle} onChange={e => environment.setIdle(thread, e.target.checked)} />
-              Stop on idle <span className="font-mono text-[11px] text-fg-tertiary">{IDLE_MINUTES} min</span>
-            </label>}
+            {action && <span title={`Stop after ${IDLE_MINUTES} minutes without activity. Return to this lane to restart.`}>
+              <Checkbox className="whitespace-nowrap hover:text-fg" checked={!!env.stopOnIdle} onChange={e => environment.setIdle(thread, e.target.checked)}
+                label={<>Stop on idle <span className="font-mono text-[11px] text-fg-tertiary">{IDLE_MINUTES} min</span></>} />
+            </span>}
           </span>
         </div>
       )}

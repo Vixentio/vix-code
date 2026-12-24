@@ -1,6 +1,7 @@
 // Settings › Agents › Agent presets: save an agent, model, effort and permission mode as a named preset, edit or
 // delete presets, and see which projects use each as their default. Never defaults silently to Never ask.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, FIELD, ICON_TRIGGER, Select } from "@vixentio/ui";
 import { Pencil, Plus, Trash2 } from "lucide-react";
 import { useState } from "react";
@@ -70,12 +71,12 @@ export function PresetsGroup({ agents }: { agents: readonly AgentInfo[] | null }
               </div>
               <span className="shrink-0 rounded-full border border-edge px-2 py-0.5 text-xs text-fg-secondary" title="Permission mode">{presetMode(preset)}</span>
               <div className="flex shrink-0 items-center">
-                <button type="button" className={ICON_TRIGGER} aria-label={`Edit ${preset.name}`} title="Edit" disabled={editing !== null} onClick={() => setEditing(preset)}>
+                <Tooltip content="Edit"><button type="button" className={ICON_TRIGGER} aria-label={`Edit ${preset.name}`} disabled={editing !== null} onClick={() => setEditing(preset)}>
                   <Pencil size={14} aria-hidden />
-                </button>
-                <button type="button" className={ICON_TRIGGER} aria-label={`Delete ${preset.name}`} title="Delete" onClick={() => comfortStore.deletePreset(preset.id)}>
+                </button></Tooltip>
+                <Tooltip content="Delete"><button type="button" className={ICON_TRIGGER} aria-label={`Delete ${preset.name}`} onClick={() => comfortStore.deletePreset(preset.id)}>
                   <Trash2 size={14} aria-hidden />
-                </button>
+                </button></Tooltip>
               </div>
             </div>
           );

@@ -15,7 +15,7 @@ export function GoalLine({ request }: { request: Request }) {
   const goal = goalOf(goals.list, request.id);
   if (!goal && !request.goalContext) return null;
   return (
-    <div className="mb-1.5 flex max-w-[80%] flex-col items-end text-xs text-fg-secondary" data-find-skip="">
+    <div className="mb-1.5 flex flex-col items-start text-xs text-fg-secondary" data-find-skip="">
       {goal && (
         <button type="button" title="Open the goal" onClick={() => store.show({ kind: "goal", id: goal.id })} className="flex max-w-full items-center gap-1.5 rounded-control hover:text-fg hover:underline">
           <GoalIcon aria-hidden size={12} className="shrink-0" /><span className="truncate">{goal.name}</span>
@@ -23,7 +23,7 @@ export function GoalLine({ request }: { request: Request }) {
       )}
       {request.goalContext && (
         <details className="max-w-full">
-          <summary className="cursor-default rounded-row py-0.5 text-right text-fg-tertiary hover:text-fg">Started with the goal’s context</summary>
+          <summary className="cursor-default rounded-row py-0.5 text-fg-tertiary hover:text-fg">Started with the goal’s context</summary>
           <pre className="selectable mt-1 max-h-64 overflow-auto rounded-control border border-hairline px-3 py-2 text-left font-mono text-[11px] leading-4 whitespace-pre-wrap wrap-anywhere">{request.goalContext}</pre>
         </details>
       )}

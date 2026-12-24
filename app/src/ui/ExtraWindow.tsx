@@ -10,7 +10,7 @@ import { StoreContext, useStore } from "./useStore.ts";
 import { WindowsContext, windowTitle } from "./useWindows.ts";
 import { mergePlace } from "../model/mergeRequest.ts";
 
-/** One page of the work area in a window of its own: the same workbench without the rail, the sidebar and the tabs. */
+/** One page of the work area in a window of its own: the same workbench without the sidebar and the tabs. */
 export function ExtraWindow({ windows, own }: { windows: Windows; own: OwnWindow }) {
   return (
     <ErrorBoundary scope="window">

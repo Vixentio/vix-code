@@ -6,15 +6,63 @@ import { emit } from "@tauri-apps/api/event";
 
 import type { Store } from "../store.ts";
 
-interface File { path: string; change: "created" | "modified"; added: number; removed: number; before: string; after: string }
+interface File { path: string; change: "created" | "modified"; added: number; removed: number; before?: string; after?: string; diff?: string }
+/** A tool call as the engine reports it: its line, how it ended, how long it took and what it did (`toolResultV1`; the
+ *  first turn has none, as an older engine's). */
+type Call = [line: string, succeeded?: boolean, ms?: number, did?: Record<string, unknown>];
 
-const TURNS: { say?: string; narration: string; tool: string; files: File[] }[] = [
+const PARTIAL = `@@ -12,5 +12,17 @@
+ import { rateFor } from "../vat/VatTable"
+ 
+-export function refund(order: Order): Refund {
+-  return full(order)
++// Part of an order, by line. VAT follows the shipping country.
++export function refund(order: Order, lines: Line[]): Refund {
++  const rate = rateFor(order.shipTo.country)
++  const net = sum(lines, (line) => line.price * line.quantity)
++  if (net > order.net) throw new Error("Refund exceeds the order")
++  return { net, vat: round(net * rate), lines }
++}
++
++/** The whole order, as before. */
++export function refundAll(order: Order): Refund {
++  return refund(order, order.lines)
+ }
+@@ -40,3 +52,3 @@ export function audit(refund: Refund) {
+   log.info("refund", { net: refund.net })
+-  return refund.net
++  return refund.net + refund.vat
+ }
+`;
+
+const FAILED_TESTS = ` ✓ tests/refunds/full.test.ts (6 tests) 204ms
+ ❯ tests/refunds/partial.test.ts (4 tests | 1 failed) 191ms
+   ✓ refunds one item
+   ✓ keeps the full refund as it was
+   × rounds each line before the sum
+   ✓ refuses more than the order
+
+ FAIL  tests/refunds/partial.test.ts > rounds each line before the sum
+AssertionError: expected 4759 to be 4760
+
+- Expected
++ Received
+
+- 4760
++ 4759
+
+ Test Files  1 failed | 1 passed (2)
+      Tests  1 failed | 9 passed (10)`;
+
+const TURNS: { say?: string; narration: string; tools: Call[]; files: File[] }[] = [
   {
     narration: "Partial refunds now compute VAT per line item from the shipping country.",
-    tool: "Edit src/server/refunds/partial.ts",
+    tools: [["Read src/server/refunds/routes.ts", true, 12], ["Read src/server/vat/VatTable.ts", true, 9], ["Search src/server", true, 60],
+      ["Read src/server/refunds/partial.ts", true, 8], ["Read src/server/orders/Order.ts", true, 7], ["Read tests/refunds/full.test.ts", true, 7],
+      ["Read src/server/audit/log.ts", true, 7], ["Edit src/server/refunds/partial.ts", true, 40], ["Edit src/server/refunds/routes.ts", true, 35],
+      ["Edit src/server/refunds/partial.ts", true, 31], ["Run pnpm typecheck", true, 4100]],
     files: [
-      { path: "src/server/refunds/partial.ts", change: "modified", added: 12, removed: 3,
-        before: "export function refundTotal(order) {\n  return order.total\n}", after: "export function refundTotal(order, items) {\n  const tax = VatTable.forCountry(order.shippingCountry)\n  return items.reduce((sum, item) => sum + tax.gross(item.amount), 0)\n}" },
+      { path: "src/server/refunds/partial.ts", change: "modified", added: 11, removed: 3, diff: PARTIAL },
       { path: "src/server/refunds/routes.ts", change: "modified", added: 4, removed: 1,
         before: "router.post(\"/refunds\", fullRefund)", after: "router.post(\"/refunds\", fullRefund)\nrouter.post(\"/refunds/partial\", partialRefund)" },
     ],
@@ -22,7 +70,16 @@ const TURNS: { say?: string; narration: string; tool: string; files: File[] }[] 
   {
     say: "Round each line's VAT before summing, the way the invoices do.",
     narration: "Each line's VAT is rounded half up to the cent before the total is summed.",
-    tool: "Edit src/server/vat/rounding.ts",
+    tools: [["Search src/server", true, 40, { search: { pattern: "Math\\.round\\(" } }],
+      ["Write src/server/vat/rounding.ts", true, 30, { files: [{ path: "src/server/vat/rounding.ts", change: "created", added: 3, removed: 0,
+        diff: "--- /dev/null\n+++ b/src/server/vat/rounding.ts\n@@ -0,0 +1,3 @@\n+export function roundVat(cents: number) {\n+  return Math.floor(cents)\n+}\n" }] }],
+      ["Edit src/server/refunds/partial.ts", true, 28, { files: [{ path: "src/server/refunds/partial.ts", change: "modified", added: 1, removed: 1,
+        diff: "--- a/src/server/refunds/partial.ts\n+++ b/src/server/refunds/partial.ts\n@@ -20,1 +20,1 @@\n-  return { net, vat: round(net * rate), lines }\n+  return { net, vat: sum(lines, (line) => roundVat(line.price * rate)), lines }\n" }] }],
+      ["Run pnpm test refunds", false, 6300, { output: { exitCode: 1, truncated: true, text: FAILED_TESTS } }],
+      ["Read src/server/vat/rounding.ts", true, 8], ["Edit src/server/vat/rounding.ts", true, 22, { files: [{ path: "src/server/vat/rounding.ts", change: "modified", added: 1, removed: 1,
+        diff: "--- a/src/server/vat/rounding.ts\n+++ b/src/server/vat/rounding.ts\n@@ -1,3 +1,3 @@\n export function roundVat(cents: number) {\n-  return Math.floor(cents)\n+  return Math.round(cents)\n }\n" }] }],
+      ["Run pnpm test refunds", true, 6100, { output: { exitCode: 0, text: " ✓ tests/refunds/full.test.ts (6 tests) 210ms\n ✓ tests/refunds/partial.test.ts (4 tests) 188ms\n\n Test Files  2 passed (2)\n      Tests  10 passed (10)" } }],
+      ["Run pnpm env:check", false, 300, { output: { exitCode: 1, hidden: "secret" } }]],
     files: [
       { path: "src/server/vat/rounding.ts", change: "created", added: 18, removed: 0,
         before: "", after: "export function roundVat(cents: number) {\n  return Math.round(cents)\n}" },
@@ -33,7 +90,7 @@ const TURNS: { say?: string; narration: string; tool: string; files: File[] }[] 
   {
     say: "Add a test for a two-item refund shipped to Germany.",
     narration: "Added a test for a two-item refund shipped to Germany. It passes.",
-    tool: "Run pnpm test refunds",
+    tools: [["Write tests/refunds/partial.test.ts", true, 33], ["Run pnpm test refunds", true, 6400]],
     files: [
       { path: "tests/refunds/partial.test.ts", change: "created", added: 31, removed: 0,
         before: "", after: "test(\"two items to Germany\", () => {\n  expect(refundTotal(order, [shirt, mug])).toBe(4760)\n})" },
@@ -83,8 +140,9 @@ export function previewTurns(command: string, args: Record<string, unknown>): un
     case "thread_turn_file_diff": {
       const file = TURNS[Number(args.turn) - 1]?.files.find((f) => f.path === args.path);
       if (!file) throw { reason: "fileNotInTurn", message: "That file isn't part of this turn's change." };
+      if (file.diff) return { path: file.path, added: file.added, removed: file.removed, diff: `--- a/${file.path}\n+++ b/${file.path}\n${file.diff}` };
       const old = file.before ? file.before.split("\n").map((line) => "-" + line) : [];
-      const now = file.after.split("\n").map((line) => "+" + line);
+      const now = (file.after ?? "").split("\n").map((line) => "+" + line);
       return { path: file.path, added: file.added, removed: file.removed,
         diff: `--- a/${file.path}\n+++ b/${file.path}\n@@ -1,${old.length} +1,${now.length} @@\n${[...old, ...now].join("\n")}\n` };
     }
@@ -133,10 +191,14 @@ export async function playTurns(store: Store, thread: string, rewind: string | n
     if (turn.say) {
       await store.steer(thread, turn.say);
       notify("thread.task", { thread, ...task("applying", { files, added, removed }) });
-      notify("thread.activity", { thread, at: Date.now(), kind: "tool", id: `turn-${index}`, text: turn.tool });
-      notify("thread.activity", { thread, at: Date.now(), kind: "toolFinished", id: `turn-${index}`, succeeded: true });
     } else {
       await wait(150);
+    }
+    for (const [call, [line, succeeded, durationMs, did]] of turn.tools.entries()) {
+      const id = `turn-${index}-${call}`;
+      notify("thread.activity", { thread, at: Date.now(), kind: "tool", id, text: line });
+      notify("thread.activity", { thread, at: Date.now(), kind: "toolFinished", id, succeeded, durationMs });
+      if (did) notify("thread.activity", { thread, kind: "detail", id, ...did });
     }
     notify("thread.activity", { thread, at: Date.now(), kind: "narration", text: turn.narration });
     const lane = lanes.get(thread)!;

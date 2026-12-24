@@ -20,15 +20,21 @@ when the request is unclear. Vixentio's planner makes it, or Claude Code on this
 (`planHereV1`). It is checked again in the app (`app/src/model/plan.ts`). In Always Ask nothing starts until the person
 approves it; Auto and Never ask start it. A plan across projects always waits. A local agent can also ask to approve its own plan before it edits ("Approve the plan").
 
-**Split.** The default view of a request: its plan's rows and the lane the person follows. The Split | Grid switch
-shows when a request has two or more lanes.
+**Conversation.** A request's page: the person's words, Vix Code's, and, when several agents work on it, a line when they
+start, finish, fail or stop (`app/src/ui/RequestTalk.tsx`). There is one per request and no other view of it.
 
-**Grid.** Every lane of a request at once, one pane each. ⌘G switches between Split and Grid, and Enter on a pane
-opens that lane in Split.
+**Tasks and agents.** What stands beside the conversation when several agents work on a request
+(`app/src/ui/RequestPanel.tsx`): their tasks (Needs you, Working, Next, Stopped, Done), the agents, and the files each
+changed. It can be hidden, and comes back from the same corner.
+
+**The agent on the right.** One agent's own page (`app/src/ui/AgentPane.tsx`), in the place of the tasks it was opened
+from: what it says, its changes, files, git, activity, terminal, browser and raw output. Esc or Back returns to the tasks.
+When a request has one agent, Work opens its views and Close puts them away.
 
 **Needs you.** Everything that waits on the person, as one list: an agent's question, a plan to approve, a question
 about an unclear request, a teammate's ask to this computer, a blocker for Rewind or Publish, finished changes to
-review and stopped agents. The sidebar's count is this list's length.
+review, stopped agents and bots that wrote. The page has the list on the left and one of them at a reading size on the
+right, answered there. The sidebar's yellow count is what waits for an answer: finished work and bots' news aren't in it.
 
 **Review.** Where a finished request's change is looked at before it leaves the copies: the diff of every lane that
 wrote, and the pull request's draft. A cloud lane's result is reviewed in the same place.
@@ -76,7 +82,7 @@ or in its Review. The server decides who may open it; each opening lasts at most
 agent, on which request, and whether it was allowed, asked about or refused. The server keeps it and decides whose steps
 a member reads (`app/src/model/agentAudit.ts`).
 
-**Bots.** The sidebar's group for automations. It holds bots on this computer and, signed in, each team's bots:
+**Bots.** The sidebar's section of bots, each with its face; Automations lists them all. It holds bots on this computer and, signed in, each team's bots:
 routines and team agents, which run in the cloud.
 
 **Bot.** On this computer: a named agent run on a schedule that reads what the person chose and writes them one message,
@@ -124,7 +130,7 @@ weekly schedule routines; webhook routines are made on the web.
 **Team agent.** A named member of a team with its own key and grants, acting for its owner. The app lists team agents and
 offers Pause all and Resume where the server allows; team agents are made and changed on the web.
 
-**Vix.** Vixentio's credits, used by a team's cloud runs. The status bar shows the team's month ("1,840 of 4,200
+**Vix.** Vixentio's credits, used by a team's cloud runs. Usage shows the team's month ("1,840 of 4,200
 Vix"). Local agents run on the person's own subscription or key, and Vix Code charges nothing for them.
 
 **Side chat.** A question about a lane's work that doesn't steer it ("Ask about this work…"). The lane's own agent
@@ -171,7 +177,7 @@ rows, questions and answers), not diffs, and steps through matches ("3 of 17").
 command that doesn't apply now is shown with the reason, or left out.
 
 **Usage.** The page that shows what local agents did, how long they worked and what they reported it cost, and each
-team's Vix this month. The status bar shows each agent's day on this computer.
+team's Vix this month, with each agent's day on this computer and its own limits.
 
 **Reported.** A cost or figure an agent itself said ("$1.20 reported", "Not reported"). Vix Code shows it as the
 agent's report, never as a bill or an estimate.
@@ -206,6 +212,9 @@ and archive the rest.
 **Lane browser.** A built-in native browser tab window per lane on macOS (`laneBrowserV1`, `src-tauri/src/browser.rs`)
 that both the person and a lane's Claude Code agent (under the guard) can navigate and inspect, with Pick an element
 and optional per-lane sign-in profiles.
+
+**Browser tab.** A page of the same browser as a tab of the window's strip, opened from the + and tied to no lane
+(`app/src/ui/BrowserPage.tsx`, `src-tauri/src/browser_tabs.rs`). Only the person uses it.
 
 **Voice input.** Speaking a message instead of typing it, in any message box (`app/src/ui/VoiceInput.tsx`, macOS 26 or
 later). The words go in at the cursor to be edited, and nothing is sent by itself. **Vix Code Voice** is the helper that

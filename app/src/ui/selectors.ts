@@ -2,8 +2,9 @@ import { pinnedFirst } from "../model/workspaces.ts";
 import type { GlyphKind } from "@vixentio/ui";
 
 import { agentKindOf, agentName, DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
-import { cloudCost, formatVix, modelLabel } from "../model/cloud.ts";
+import { cloudCost, modelLabel } from "../model/cloud.ts";
 import { CLOUD_HOLDS } from "../model/cloudWatch.ts";
+import { oneChange } from "../model/oneChange.ts";
 import { REVIEW_ON_WEB } from "../model/cloudWords.ts";
 import { firstLine } from "../model/markdown.ts";
 import { hostedFinished, type HostedRun } from "../model/host.ts";
@@ -21,6 +22,7 @@ import { isMuted } from "../model/follow.ts";
 import { groupOf, projectSections, type ProjectGroup } from "../model/projectGroups.ts";
 import { FINISHED, taskStatusWord, THIS_HOST, type StateWord } from "../model/words.ts";
 import { delivered } from "../model/pushOnly.ts";
+import { failedByCode } from "../model/toolResults.ts";
 import type { State } from "../store.ts";
 
 export const HOST = THIS_HOST.name;
@@ -36,10 +38,6 @@ export function agentNameFor(backend: string | null | undefined): string {
 
 export function hostedModelLabel(run: HostedRun): string | null {
   return run.model ? modelLabel(run.model) : null;
-}
-
-export function showHostedTreeAgent(run: HostedRun): boolean {
-  return run.backend !== DEFAULT_AGENT;
 }
 
 export interface LaneFacts {
@@ -106,19 +104,17 @@ export function stopControl(thread: Thread): string | null {
 
 /**
  * A clock runs only while the lane's agent is working: never the lane total (which includes idle time),
- * nor while it waits for the person. The tree row and the lane's own header both use this.
+ * nor while it waits for the person.
  */
 export function laneClock(facts: LaneFacts, gone = false): LaneFacts | null {
   return !gone && facts.active && facts.status.tone === "running" ? facts : null;
 }
 
-export function requestRowFacts(request: Request) {
+/** The agent of a one-agent request, named where it isn't the one Vix Code starts by default. */
+export function requestAgent(request: Request): string | null {
   const lane = request.lanes.length === 1 && !request.coordinator ? request.lanes[0] : null;
-  if (!lane?.thread || delivered(request.publication)) return null;
-  const facts = laneFacts(lane.thread);
-  const agent = facts.agentKind === DEFAULT_AGENT ? null : facts.agent;
-  const clock = laneClock(facts, !!lane.gone);
-  return agent || clock ? { agent, agentKind: agent ? facts.agentKind : null, clock } : null;
+  const facts = lane?.thread ? laneFacts(lane.thread) : null;
+  return facts && facts.agentKind !== DEFAULT_AGENT ? facts.agent : null;
 }
 
 export function elapsed({ started, ended }: Pick<LaneFacts, "started" | "ended">, now: number) {
@@ -268,7 +264,7 @@ export type Tool = Extract<ChatItem, { kind: "tool" }>;
 
 export function toolOutcome(tool: Tool, active: boolean) {
   if (tool.allowed === false) return "Denied";
-  if (tool.succeeded === false) return "Failed";
+  if (tool.succeeded === false || failedByCode(tool)) return "Failed";
   if (tool.succeeded) return "Done";
   return active ? "Running" : "No result";
 }
@@ -455,7 +451,17 @@ export function inboxItems(state: InboxState): InboxItem[] {
     const lanePrefix = (name: string | null) => (several && name ? `${name}: ` : "");
     const open = (thread: string | null, review?: boolean): InboxTarget =>
       ({ kind: "request", request: request.id, thread, ...(review ? { review } : {}) });
-    for (const item of needsYouItems(request)) {
+    const waiting = needsYouItems(request);
+    // Agents that finished together made one change, which is reviewed once.
+    const finished = waiting.filter((item) => item.kind === "review");
+    const change = finished.length > 1 ? oneChange(request) : null;
+    if (change?.changes === 1) {
+      items.push({ id: finished.map((item) => item.id).join(" "), group: "reviews", title, project, at: Math.max(...finished.map((item) => item.createdAt)),
+        asked: `Finished: ${change.files === null ? `${finished.length} agents’ changes` : `${change.files} ${change.files === 1 ? "file" : "files"}`} to review`,
+        action: "Review", target: open(null, true) });
+    }
+    for (const item of waiting) {
+      if (item.kind === "review" && change?.changes === 1) continue;
       const base = { id: item.id, title, project, at: item.createdAt };
       switch (item.kind) {
         case "permission": {
@@ -618,17 +624,9 @@ export function activeAgents(requests: readonly Request[]): number {
   return requests.reduce((sum, request) => sum + summariseRequest(request).counts.running, 0);
 }
 
-/** Where a lane runs, by name: the plan row's host column. */
+/** Where a lane runs, by name. */
 export function laneHost(request: Request, lane: Lane): string {
   return request.cloud || lane.cloud ? CLOUD_HOST : HOST;
-}
-
-/** What a lane has cost so far, for the plan row's last column: the Vix a cloud run reported, "Local" for a run on this
- *  computer (paid by the person's own agent sign-in), nothing for a cloud run that hasn't reported yet. */
-export function laneSpend(request: Request, lane: Lane): string | null {
-  if (!request.cloud && !lane.cloud) return "Local";
-  const cost = lane.thread?.cloud?.costMilli;
-  return cost === undefined || cost === null ? null : formatVix(cost);
 }
 
 /** What the "You" line's avatar is drawn from: the signed-in person's name where a team read gave one, else their
@@ -684,18 +682,6 @@ export function toolDuration(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
-/** Which of the plan's optional columns any of its rows fills: the running clock and the spend. A column no row fills is
- *  left out for the whole plan, so the agents' latest words get its room and the columns never differ between rows. */
-export function planColumns(request: Request): { clock: boolean; spend: boolean } {
-  let clock = false;
-  let spend = false;
-  for (const lane of request.lanes) {
-    if (!clock && lane.thread && laneClock(laneFacts(lane.thread), !!lane.gone)) clock = true;
-    if (!spend && laneSpend(request, lane) !== null) spend = true;
-  }
-  return { clock, spend };
-}
-
 /** A cloud request's spend against its caps, for the title bar ("34.2 of 650 Vix"): the sum of what its runs reported
  *  against the sum of their caps. Null for a request on this computer, or before any cloud run has a cap or a cost. */
 export function requestSpend(request: Request): string | null {
@@ -710,26 +696,6 @@ export function requestSpend(request: Request): string | null {
     if (laneCap !== null) cap = (cap ?? 0) + laneCap;
   }
   return cloudCost({ costMilli: cost, capMilli: cap });
-}
-
-/** Split's right column for a plan (design language, "Panes and tabs"): the worker you follow, and below it the next
- * one that needs you or else works (needs you first, then the plan's order). A lane the person closed stays closed; a
- * gone, cancelled or unstarted lane is never the second pane. Empty when the followed lane isn't in the request. */
-export function splitPanes(
-  lanes: readonly Pick<Lane, "threadId" | "thread" | "gone" | "cancelled">[],
-  followed: string | undefined,
-  closed: readonly string[] = [],
-): string[] {
-  const first = lanes.find((lane) => lane.threadId === followed);
-  if (!first) return [];
-  let next: { id: string; rank: number } | null = null;
-  for (const lane of lanes) {
-    if (lane === first || lane.gone || lane.cancelled || !lane.thread || closed.includes(lane.threadId)) continue;
-    const facts = laneFacts(lane.thread);
-    const rank = facts.status.tone === "needs-you" ? 0 : facts.active ? 1 : -1;
-    if (rank >= 0 && (!next || rank < next.rank)) next = { id: lane.threadId, rank };
-  }
-  return next ? [first.threadId, next.id] : [first.threadId];
 }
 
 /** A pane tab's turning ring: the agent works. One waiting for the person, or held by a pause, says so with its

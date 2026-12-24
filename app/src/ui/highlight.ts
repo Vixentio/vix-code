@@ -61,7 +61,8 @@ export function highlightedLines(pieces: readonly Highlighted[]): Highlighted[][
 
 type HastChild = ReturnType<typeof lowlight.highlight>["children"][number];
 
-function copy(children: readonly HastChild[]): Highlighted[] {
+/** `tag`: inside a tag, where highlight.js calls a JSX value in braces a string; it's code. */
+function copy(children: readonly HastChild[], tag = false): Highlighted[] {
   const out: Highlighted[] = [];
   for (const child of children) {
     if (child.type === "text") out.push(child.value);
@@ -69,7 +70,9 @@ function copy(children: readonly HastChild[]): Highlighted[] {
       const names = child.properties?.className;
       const classes = (Array.isArray(names) ? names : []).filter((name): name is string =>
         typeof name === "string" && /^hljs-[a-z_]+$|^[a-z]+_$/.test(name));
-      out.push({ classes, children: copy(child.children as HastChild[]) });
+      const inner = copy(child.children as HastChild[], tag || classes.includes("hljs-tag"));
+      if (tag && classes[0] === "hljs-string" && typeof inner[0] === "string" && inner[0].startsWith("{")) out.push(...inner);
+      else out.push({ classes, children: inner });
     }
   }
   return out;

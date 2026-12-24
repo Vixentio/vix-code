@@ -73,12 +73,34 @@ export const BROWSER_WORDS = {
   agentsOff: "Agents can use this browser once the engine is updated.",
   agentsOn: "Claude Code lanes can use this browser. You'll see what they do here.",
   noConsole: "Nothing logged yet.",
+  servers: "Type an address, or open a dev server.",
+  noServers: "Type an address. Dev servers running here are listed too.",
+  popOut: "Open in its own window",
 } as const;
 
 /** The address field's hint: the lane's own dev server address when it has one (the agent's and the preview's), else a
  *  neutral word, never a port this lane doesn't use. */
 export function addressPlaceholder(port: number | null | undefined): string {
   return port ? `127.0.0.1:${port} or another address` : "Type an address";
+}
+
+/** Where a browser tab's page goes, in shares of the window's page from its top left (browser_tabs.rs keeps it inside). */
+export interface PageArea { x: number; y: number; width: number; height: number }
+
+/** The dev servers running now with the request each belongs to, by port, for a new browser tab. */
+export function devServers<R extends { lanes: readonly { threadId: string }[] }>(
+  lanes: Readonly<Record<string, { state: string; port: number } | undefined>>, requests: readonly R[],
+): { thread: string; request: R; port: number }[] {
+  return requests.flatMap((request) => request.lanes.flatMap(({ threadId: thread }) => {
+    const server = lanes[thread];
+    return server?.state === "running" ? [{ thread, request, port: server.port }] : [];
+  })).sort((one, other) => one.port - other.port);
+}
+
+/** `browser://tab`: the tab a page's own link opened, and the page's. Null for anything else. */
+export function parseOpened(value: unknown): { thread: string; from: string } | null {
+  if (!isRecord(value) || typeof value.thread !== "string" || typeof value.from !== "string") return null;
+  return value.thread && value.from ? { thread: value.thread, from: value.from } : null;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);

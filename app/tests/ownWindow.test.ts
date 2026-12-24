@@ -48,8 +48,8 @@ const MAIN_ONLY: Record<string, string> = {
   "ui/Running.tsx": "the status bar, which only the main window has",
 };
 
-/** Of the affect components, the app draws these two; the rest aren't used. */
-const AFFECT = new Set(["resizable-clean.tsx", "segmented-control-clean.tsx", "style.ts"]);
+/** Of the affect components, the app draws these; the rest aren't used. */
+const AFFECT = new Set(["breadcrumb-clean.tsx", "checkbox-clean.tsx", "code-block-clean.tsx", "resizable-clean.tsx", "segmented-control-clean.tsx", "skeleton-clean.tsx", "style.ts", "tooltip-clean.tsx"]);
 
 const NAMES = /(?<![\w.$])(?:document\s*[.?]|window\s*\.\s*(?!setTimeout|clearTimeout|setInterval|clearInterval|localStorage|matchMedia|location)|(?:getComputedStyle|requestAnimationFrame|cancelAnimationFrame|getSelection)\s*\(|new\s+(?:Resize|Mutation|Intersection)Observer\b|navigator\s*\.\s*clipboard)|instanceof\s+(?:HTML\w*Element|Element|Node)\b/;
 

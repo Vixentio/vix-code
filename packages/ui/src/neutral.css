@@ -1,45 +1,57 @@
-/* Vix Code's palette (the owner's decision of 2026-12-17, design § 9): true black where agents work, neutral dark
-   grey for chrome, no navy or blue-tinted surface. It sets the same roles as semantic.css (the web's, kept byte for
-   byte), imported after it, so every token class keeps working. Light is white on #F4F4F4. Beside Light and Dark,
+/* Vix Code's palette, Ink (the owner's decision of 2026-12-23): black on white like the Cube, with one colour,
+   `--vx-signal`, that only ever means "needs you". The accent is ink itself: the primary action, a link's words and the
+   focus ring. It sets the same roles as semantic.css (the web's, kept byte for byte), imported after it, so every token
+   class keeps working. `--vx-syn-*` are code's colours, apart from green and red, which a diff uses. Beside Light and Dark,
    Paper (warm light), Graphite (soft charcoal dark) and Warm dark (warm stone dark) override only the same tokens,
    and every theme strengthens under macOS Increase Contrast (`prefers-contrast: more`). Contrast, measured over every
    theme and its high-contrast variant by app/tests/tokens.test.ts: text at least 4.5:1 on every surface it sits on,
    the selection and hover wash included; control borders, state dots and the focus ring at least 3:1 everywhere. */
 
 :root {
-  --vx-surface-content: #FFFFFF;
-  --vx-surface-chrome: #F4F4F4;
-  /* A raised object (a card, a bubble, the composer) one step off the white work area, so it reads as a thing in light
-     as it does in dark (#1C1C1C on #0B0B0B); its edge does the rest. */
-  --vx-surface-raised: #F8F8F8;
-  --vx-text-primary: #0A0A0A;
-  --vx-text-secondary: #525252;
-  --vx-text-tertiary: #666666;
-  --vx-accent-label: #FFFFFF;
-  /* The web's #3B82F6 ring is 3.0:1 on the light selection; one step deeper keeps every surface above 3:1. */
-  --vx-focus: #2F6FE4;
-  --vx-selection: #E9E9E9;
-  --vx-hairline: #E4E4E4;
+  --vx-surface-content: #FDFCFB;
+  --vx-surface-chrome: #F5F4F2;
+  /* A raised object (a card, the composer) is the work area's own white: its edge and shadow lift it, not a grey fill. */
+  --vx-surface-raised: #FDFCFB;
+  --vx-text-primary: #1A1918;
+  --vx-text-secondary: #53514E;
+  --vx-text-tertiary: #64615E;
+  --vx-accent-label: #FCFBF9;
+  --vx-focus: #1A1918;
+  --vx-selection: #EAE8E5;
+  --vx-hairline: #E5E3E0;
   /* An object's edge (a card, a bubble, a tab strip's pane, the composer): one step stronger than the hairline that
      divides rows, so a raised surface reads as a thing and not as text on the page. Decoration, not a control's edge. */
-  --vx-edge: #D6D6D6;
-  --vx-border-control: #858585;
+  --vx-edge: #D3D0CC;
+  --vx-border-control: #85827E;
   --vx-hover-wash: rgb(0 0 0 / 0.04);
   /* A filled control (secondary buttons, a selected segment): white with a control-border edge, because a grey fill
      sits at about 1.1:1 on #F4F4F4. The edge is 3.4:1 on chrome and 3.7:1 on content. */
-  --vx-fill: #FFFFFF;
+  --vx-fill: #FDFCFB;
   --vx-fill-edge: var(--vx-border-control);
   --vx-shadow-raised: 0 0 0 1px rgb(0 0 0 / 0.07), 0 8px 24px -10px rgb(0 0 0 / 0.18);
   /* What floats over the whole window (the palette, a sheet): a deeper shadow than a menu's, over a scrim that dims
      the window rather than washing it out, so the sheet reads as an object in light as it does in dark. */
   --vx-shadow-float: 0 0 0 1px rgb(0 0 0 / 0.06), 0 24px 64px -16px rgb(0 0 0 / 0.30);
   --vx-scrim: rgb(0 0 0 / 0.22);
+  /* Under what a person acts on in a conversation (the composer, a finished change): no ring, it has an edge. */
+  --vx-shadow-object: 0 1px 2px rgb(26 25 24 / 0.05), 0 10px 28px -14px rgb(26 25 24 / 0.2);
   /* Find in a lane: every match, and the current one (stronger, and underlined and outlined besides). Text on them
      is primary text (tokens.test.ts measures it). */
   --vx-find: #FFE38F;
   --vx-find-current: #FFC94D;
   /* The webview's own controls (a checkbox's box, a scroll bar) follow the window's theme, not the computer's. */
   color-scheme: light;
+  --vx-accent-text: #1A1918;
+  --vx-accent-fill: #1A1918;
+  --vx-accent-fill-hover: #3B3936;
+  --vx-signal: #F5D02F;
+  --vx-signal-label: #1F1C10;
+  --vx-syn-keyword: #6D3FD9;
+  --vx-syn-function: #1D55BE;
+  --vx-syn-type: #0F6070;
+  --vx-syn-string: #7D4A00;
+  --vx-syn-comment: #5C5C5C;
+  --vx-syn-line: #666666;
 }
 
 :root[data-theme="light"][data-palette="paper"] {
@@ -49,16 +61,16 @@
   --vx-text-primary: #141210;
   --vx-text-secondary: #4E4942;
   --vx-text-tertiary: #5E5850;
-  --vx-accent-text: #1B54C4;
-  --vx-accent-fill: #1B54C4;
-  --vx-accent-fill-hover: #14429E;
+  --vx-accent-text: #141210;
+  --vx-accent-fill: #141210;
+  --vx-accent-fill-hover: #38332C;
   --vx-accent-label: #FAF7F2;
   --vx-agent: #5F33C7;
   --vx-success: #17623B;
   --vx-warning: #784600;
   --vx-danger: #A32822;
   --vx-danger-label: #FAF7F2;
-  --vx-focus: #2762D4;
+  --vx-focus: #141210;
   --vx-selection: #E3DFD6;
   --vx-hairline: #DED9CE;
   --vx-edge: #CEC8BC;
@@ -69,31 +81,46 @@
   --vx-find: #FBE08C;
   --vx-find-current: #F7C348;
   color-scheme: light;
+  --vx-syn-comment: #5E5850;
+  --vx-syn-line: #5E5850;
 }
 
 :root[data-theme="dark"] {
-  --vx-surface-content: #0B0B0B;
-  --vx-surface-chrome: #161616;
-  --vx-surface-raised: #1C1C1C;
-  --vx-text-primary: #EDEDED;
-  --vx-text-secondary: #A3A3A3;
-  --vx-text-tertiary: #8C8C8C;
-  --vx-accent-label: #0A0A0A;
+  --vx-surface-content: #11100F;
+  --vx-surface-chrome: #1A1918;
+  --vx-surface-raised: #1C1B1A;
+  --vx-text-primary: #EDECEA;
+  --vx-text-secondary: #ABA9A6;
+  --vx-text-tertiary: #94918E;
+  --vx-accent-label: #161514;
   --vx-danger-label: #0A0A0A;
-  --vx-selection: #242424;
-  --vx-hairline: #262626;
-  --vx-edge: #303030;
-  --vx-border-control: #666666;
+  --vx-selection: #292725;
+  --vx-hairline: #292826;
+  --vx-edge: #3A3836;
+  --vx-border-control: #6A6764;
   --vx-hover-wash: rgb(255 255 255 / 0.05);
   /* Dark's fill reads on its own (#242424 on #161616 and #0B0B0B), as before: no edge. */
-  --vx-fill: #242424;
+  --vx-fill: #272523;
   --vx-fill-edge: transparent;
   --vx-shadow-raised: 0 0 0 1px rgb(255 255 255 / 0.08), 0 12px 32px -12px rgb(0 0 0 / 0.85);
   --vx-shadow-float: 0 0 0 1px rgb(255 255 255 / 0.06), 0 28px 72px -12px rgb(0 0 0 / 0.9);
   --vx-scrim: rgb(0 0 0 / 0.6);
+  --vx-shadow-object: 0 12px 30px -14px rgb(0 0 0 / 0.7);
   --vx-find: #4A3A08;
   --vx-find-current: #7A5A00;
   color-scheme: dark;
+  --vx-accent-text: #EDECEA;
+  --vx-accent-fill: #EDECEA;
+  --vx-accent-fill-hover: #FFFFFF;
+  --vx-focus: #EDECEA;
+  --vx-signal: #F5D02F;
+  --vx-signal-label: #1F1C10;
+  --vx-syn-keyword: #B9A5F7;
+  --vx-syn-function: #8FB8F8;
+  --vx-syn-type: #7CC5CF;
+  --vx-syn-string: #DDBB88;
+  --vx-syn-comment: #9A9A9A;
+  --vx-syn-line: #8C8C8C;
 }
 
 :root[data-theme="dark"][data-palette="graphite"] {
@@ -103,16 +130,16 @@
   --vx-text-primary: #F0F0F2;
   --vx-text-secondary: #B4B4BA;
   --vx-text-tertiary: #9C9CA4;
-  --vx-accent-text: #8CB8FC;
-  --vx-accent-fill: #8CB8FC;
-  --vx-accent-fill-hover: #B2D0FD;
+  --vx-accent-text: #F0F0F2;
+  --vx-accent-fill: #F0F0F2;
+  --vx-accent-fill-hover: #FFFFFF;
   --vx-accent-label: #121214;
   --vx-agent: #C0ABFC;
   --vx-success: #68D398;
   --vx-warning: #F0BC58;
   --vx-danger: #F6887C;
   --vx-danger-label: #121214;
-  --vx-focus: #78ABFF;
+  --vx-focus: #F0F0F2;
   --vx-selection: #2E2E33;
   --vx-hairline: #313136;
   --vx-edge: #3B3B42;
@@ -123,6 +150,8 @@
   --vx-find: #4E3E0B;
   --vx-find-current: #7E5E05;
   color-scheme: dark;
+  --vx-syn-comment: #A6A6AE;
+  --vx-syn-line: #A0A0A8;
 }
 
 :root[data-theme="dark"][data-palette="warm-dark"] {
@@ -132,16 +161,16 @@
   --vx-text-primary: #F2EEE8;
   --vx-text-secondary: #BAB2A8;
   --vx-text-tertiary: #A2998E;
-  --vx-accent-text: #90BAFA;
-  --vx-accent-fill: #90BAFA;
-  --vx-accent-fill-hover: #B6D3FC;
+  --vx-accent-text: #F2EEE8;
+  --vx-accent-fill: #F2EEE8;
+  --vx-accent-fill-hover: #FFFFFF;
   --vx-accent-label: #141210;
   --vx-agent: #C3AEFA;
   --vx-success: #6ED399;
   --vx-warning: #F2BE5B;
   --vx-danger: #F68C7F;
   --vx-danger-label: #141210;
-  --vx-focus: #7CAEFF;
+  --vx-focus: #F2EEE8;
   --vx-selection: #302B26;
   --vx-hairline: #332E29;
   --vx-edge: #3E3832;
@@ -152,6 +181,8 @@
   --vx-find: #52400A;
   --vx-find-current: #805F04;
   color-scheme: dark;
+  --vx-syn-comment: #ABA297;
+  --vx-syn-line: #A79E93;
 }
 
 @media (prefers-contrast: more) {

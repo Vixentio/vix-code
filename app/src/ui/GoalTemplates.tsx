@@ -1,3 +1,4 @@
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, FIELD, ICON_TRIGGER_SM, Select, SHEET_ACTIONS, SHEET_TEXT } from "@vixentio/ui";
 import { ChevronDown, X } from "lucide-react";
 import { useState } from "react";
@@ -40,7 +41,7 @@ export function TemplateTasks({ tasks, edit }: { tasks: readonly string[]; edit:
         {tasks.map((task, at) => (
           <li key={at} className="flex items-start gap-1.5 py-1.5 pr-1 pl-2">
             <GrowingWords value={task} label={`Task ${at + 1}`} edit={(text) => edit(tasks.map((each, index) => (index === at ? text : each)))} keep={() => undefined} />
-            <button type="button" aria-label={`Leave out task ${at + 1}`} title="Leave it out" className={ICON_TRIGGER_SM} onClick={() => edit(tasks.filter((_, index) => index !== at))}><X size={13} aria-hidden /></button>
+            <Tooltip content="Leave it out"><button type="button" aria-label={`Leave out task ${at + 1}`} className={ICON_TRIGGER_SM} onClick={() => edit(tasks.filter((_, index) => index !== at))}><X size={13} aria-hidden /></button></Tooltip>
           </li>
         ))}
       </ul>

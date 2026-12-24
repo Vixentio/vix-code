@@ -1550,35 +1550,28 @@ export interface TeamBotRow {
   kind: "routine" | "agent";
   id: string;
   name: string;
+  team: string;
   line: string;
   tone: Tone;
 }
 
-export interface TeamBotGroup { share: string; title: string; rows: TeamBotRow[]; collapsed: boolean }
-
-/**
- * A team's routines and team agents for the tree. Each team starts folded, whatever its size, so the Bots section stays
- * a few rows; the person's own folds are the tree's, kept while the app runs.
- */
-export function teamBotGroups(teams: readonly TeamBots[]): TeamBotGroup[] {
-  return teams.map((team) => {
-    const rows: TeamBotRow[] = [
-      ...team.routines.map((r) => {
-        const state = botState(r, team.pause);
-        return { key: `routine:${r.id}`, kind: "routine" as const, id: r.id, name: r.title,
-          line: state.word === "Paused" ? (r.pausedWord ?? "Paused") : r.when, tone: state.tone };
-      }),
-      ...team.agents.map((a) => {
-        const state = botState(a, team.pause);
-        return { key: `agent:${a.id}`, kind: "agent" as const, id: a.id, name: a.name,
-          line: state.word === "On" ? a.role || reachWord(a.reach) : state.word, tone: state.tone };
-      }),
-    ];
-    return { share: team.share, title: team.teamTitle, rows, collapsed: true };
-  }).filter((group) => group.rows.length > 0);
+/** The teams' routines and team agents for the sidebar, a team after the other. */
+export function teamBotRows(teams: readonly TeamBots[]): TeamBotRow[] {
+  return teams.flatMap((team) => [
+    ...team.routines.map((r) => {
+      const state = botState(r, team.pause);
+      return { key: `routine:${r.id}`, kind: "routine" as const, id: r.id, name: r.title, team: team.teamTitle,
+        line: state.word === "Paused" ? (r.pausedWord ?? "Paused") : r.when, tone: state.tone };
+    }),
+    ...team.agents.map((a) => {
+      const state = botState(a, team.pause);
+      return { key: `agent:${a.id}`, kind: "agent" as const, id: a.id, name: a.name, team: team.teamTitle,
+        line: state.word === "On" ? a.role || reachWord(a.reach) : state.word, tone: state.tone };
+    }),
+  ]);
 }
 
-/** The most of this computer's bots the sidebar's Bots section shows; "Show all" opens the Bots page for the rest. */
+/** The most of this computer's bots the sidebar's Bots section shows; "All bots" opens the Bots page for the rest. */
 export const BOTS_SHOWN = 4;
 
 /** A bot that waits on the person: it wrote to them (unread), or its last run failed or ran too long (and it isn't
@@ -1612,7 +1605,7 @@ export function botsSection(bots: readonly LocalBot[], open: string | null): { s
 }
 
 /**
- * The one count of bots, for the sidebar's Show all and the Bots page's head alike: every bot on this computer (on or
+ * The one count of bots, for the sidebar's All bots and the Bots page's head alike: every bot on this computer (on or
  * paused, each is listed by name) and the person's teams' bots that are on (`botsOn`: a paused routine or an agent
  * that can't act isn't counted). Signed out, the teams are none.
  */

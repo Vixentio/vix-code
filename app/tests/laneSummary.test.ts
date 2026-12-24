@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import type { Lane } from "../src/model/request.ts";
 import { apply, newThread } from "../src/model/thread.ts";
-import { formatNameList, laneSummary, oneLine } from "../src/ui/grid/summary.ts";
+import { formatNameList, laneSummary, oneLine } from "../src/ui/laneSummary.ts";
 
 function makeLane(overrides: Partial<Lane> & Pick<Lane, "id" | "name">): Lane {
   return {

@@ -2,6 +2,7 @@
 // its shell or an agent's own program; the form keeps one more, or gives a kept one another address. Nothing here asks for a password: ssh itself does, in the
 // terminal, when the machine wants one. What Vix Code can't protect there is said before anything opens.
 
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Button, DIALOG, FIELD, ICON_TRIGGER_SM, SCRIM, Select, SHEET_ACTIONS, SHEET_TEXT, SHEET_TITLE } from "@vixentio/ui";
 import { Bot, Pencil, Plus, Server, SquareTerminal, X } from "lucide-react";
 import { useEffect, useRef, useState, useSyncExternalStore, type FormEvent } from "react";
@@ -153,12 +154,12 @@ function Sheet() {
                     </span>
                     <Button size="sm" variant="plain" onClick={() => { close(); store.show({ kind: "machine", id: machine.id }); }} aria-label={`Agents on ${machine.address.host}`}><Bot size={12} aria-hidden />Agents</Button>
                     <Button size="sm" onClick={() => void open(machine)} aria-label={`Open a terminal on ${machine.address.host}`}><SquareTerminal size={12} aria-hidden />Open</Button>
-                    <button type="button" className={ICON_TRIGGER_SM} aria-label={`Edit ${machine.address.host}`} title="Edit" autoFocus={edited === machine.id} onClick={() => edit(machine)}>
+                    <Tooltip content="Edit"><button type="button" className={ICON_TRIGGER_SM} aria-label={`Edit ${machine.address.host}`} autoFocus={edited === machine.id} onClick={() => edit(machine)}>
                       <Pencil size={13} aria-hidden />
-                    </button>
-                    <button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${machine.address.host}`} title="Remove" onClick={() => setRemoving(machine.id)}>
+                    </button></Tooltip>
+                    <Tooltip content="Remove"><button type="button" className={ICON_TRIGGER_SM} aria-label={`Remove ${machine.address.host}`} onClick={() => setRemoving(machine.id)}>
                       <X size={13} aria-hidden />
-                    </button>
+                    </button></Tooltip>
                   </>}
                 </li>
               ))}

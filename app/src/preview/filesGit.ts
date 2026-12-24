@@ -22,6 +22,7 @@ export function canRefund(order: Refund) {
 `;
 const files: Record<string, string> = {
   "refund.ts": source,
+  "src/server/refunds/validation/PartialRefundAmountForm.tsx": source,
   "CLAUDE.md": "# acme-web\n\n- Run `npm test` before opening a pull request.\n- Keep UI copy in plain English with sentence case.\n- Use design tokens from `@vixentio/ui` only.\n",
   "README.md": "# Refunds\n\nUse **remaining** to check the balance before a refund.\n\n- Check the order\n- Apply the adjustment\n- Email a receipt",
   "money.ts": "export const cents = (n: number) => Math.round(n);",

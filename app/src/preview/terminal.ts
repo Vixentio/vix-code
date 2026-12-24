@@ -529,7 +529,7 @@ export async function playProjectTerminals(store: Store) {
   }
   await newProjectTerminal(store, scene === "none" ? null : web);
   const shown = () => { const { view } = store.get(); return view.kind === "terminal" ? view.id : ""; };
-  if (scene === "beside") return store.show(store.besideTerminal());
+  if (scene === "beside") return store.show(store.besideTabs());
   if (scene === "several") {
     await newProjectTerminal(store, web);
     store.show({ kind: "terminal", id: store.get().terminalPages.find((page) => page.project === web)!.id });

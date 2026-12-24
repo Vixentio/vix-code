@@ -1,9 +1,10 @@
 // Each lane's browser (src-tauri/src/browser.rs), folded into the one store (store.ts): Rust's view of its tabs, the
-// person's errors and notices, and the console lines read so far. The pages themselves are Rust's windows. Never saved.
+// person's errors and notices, and the console lines read so far. The pages themselves are Rust's windows. And the browser
+// tabs of the window's strip (browser_tabs.rs), each with a lane of its own under the tab's id. Never saved.
 
 import type { Failure } from "./ipc.ts";
 import { MAX_PICKS } from "./model/pickedElement.ts";
-import { devServerTab, mergeConsole, parseConsole, parseLane, parseSupport, type BrowserLane, type BrowserSupport, type ConsoleEntry } from "./model/browser.ts";
+import { devServerTab, mergeConsole, parseConsole, parseLane, parseOpened, parseSupport, shownTab, type BrowserLane, type BrowserSupport, type ConsoleEntry, type PageArea } from "./model/browser.ts";
 import type { Ports, State } from "./store.ts";
 
 export interface LaneBrowserUi {
@@ -20,9 +21,11 @@ export interface Browsers {
   support: BrowserSupport | null;
   lanes: Record<string, BrowserLane>;
   ui: Record<string, LaneBrowserUi>;
+  /** The strip's browser tabs, in order: the lane id of each one's page (one with nothing open yet has no lane). */
+  pages: readonly string[];
 }
 
-export const emptyBrowsers: Browsers = { support: null, lanes: {}, ui: {} };
+export const emptyBrowsers: Browsers = { support: null, lanes: {}, ui: {}, pages: [] };
 
 export function createBrowsers(
   ports: Ports,
@@ -30,6 +33,7 @@ export function createBrowsers(
   set: (change: Partial<Browsers>) => void,
   failureOf: (error: unknown) => Failure,
   picks: { adopt: (thread: string, answer: unknown) => string | null; held: (thread: string) => number },
+  show: (page: string) => void,
 ) {
   const api = ports.browser;
   const get = () => read().browser;
@@ -54,7 +58,63 @@ export function createBrowsers(
     }
   };
 
+  let moves: Promise<void> = Promise.resolve();
+  /** Takes the tab out of the strip, with what was known of its page. */
+  const dropPage = (page: string) => {
+    const without = <V,>(all: Record<string, V>) => Object.fromEntries(Object.entries(all).filter(([id]) => id !== page));
+    const { pages, lanes, ui } = get();
+    set({ pages: pages.filter((id) => id !== page), lanes: without(lanes), ui: without(ui) });
+  };
+  const closePage = async (page: string) => {
+    dropPage(page);
+    // Nothing to say where the tab was: a page Rust can't close goes with the app.
+    await api?.pageClose(page).catch(() => undefined);
+  };
+
   return {
+    /** A new browser tab of the strip, empty and in front. */
+    newPage() {
+      if (!get().support?.available) return;
+      const page = ports.newID();
+      set({ pages: [...get().pages, page] });
+      show(page);
+    },
+    closePage,
+    /** Goes to an address in the tab: its first opens the page. */
+    async goPage(page: string, address: string) {
+      const tab = shownTab(get().lanes[page]);
+      await run(page, () => (tab ? api!.navigate(page, tab.id, address) : api!.pageOpen(page, address)), true);
+      // Closed while its page was opening: the page goes too.
+      if (!get().pages.includes(page)) await closePage(page);
+    },
+    /** `browser://tab`: a page's own link opened a tab after its own, in front if that page still is. */
+    pageOpened(answer: unknown) {
+      const opened = parseOpened(answer);
+      const { pages } = get();
+      if (!opened || pages.includes(opened.thread)) return;
+      const at = pages.indexOf(opened.from) + 1 || pages.length;
+      set({ pages: [...pages.slice(0, at), opened.thread, ...pages.slice(at)] });
+      const { view } = read();
+      if (view.kind === "browser" && view.id === opened.from) show(opened.thread);
+    },
+    /** The tab's page in a window of its own; the tab goes. */
+    async popOutPage(page: string) {
+      if (!api) return;
+      try {
+        await api.pagePopOut(page);
+        dropPage(page);
+      } catch (error) {
+        ui(page, { error: failureOf(error).message });
+      }
+    },
+
+    /** Moves the pages in the order asked, each once the one before is done. */
+    placePage(page: string, area: PageArea | null): Promise<void> {
+      moves = moves.catch(() => undefined).then(() => api?.pagePlace(page, area));
+      return moves;
+    },
+    pagePicture: async (page: string) => (await api?.pagePicture(page)) ?? null,
+
     async load() {
       if (!api) return;
       try {

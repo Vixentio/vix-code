@@ -14,6 +14,7 @@ import { goalOverlaps, goalProgress, goalPulls, goalRows, goalWaits, type GoalWa
 import { InlineMarkdown } from "./Markdown.tsx";
 import { answerInbox, openInboxTarget } from "./NeedsYou.tsx";
 import { hostList } from "../model/codeHost.ts";
+import { rightPanel } from "./rightPanel.ts";
 import { usePullStatus } from "./TasksPage.tsx";
 import { useStore } from "./useStore.ts";
 
@@ -123,7 +124,7 @@ export function GoalPage({ goal }: { goal: Goal }) {
               <span className="min-w-0 truncate">{line.words}</span>
               <span className="min-w-0 truncate font-mono text-[11px] text-fg-tertiary">{line.paths}</span>
               <Button size="sm" className="ml-auto shrink-0" title="Opens the other agent’s work"
-                onClick={() => line.open.kind === "lane" && store.follow(line.open.request, line.open.thread)}>Open</Button>
+                onClick={() => line.open.kind === "lane" && rightPanel.goTo(store, line.open.request, line.open.thread)}>Open</Button>
             </p>
           ))}
           {pulls.length ? <ul>{pulls.map((pull) => (

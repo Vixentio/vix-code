@@ -11,8 +11,9 @@ import { useArrivals } from "./motion.ts";
 import { NoteRow } from "./TeamNotes.tsx";
 import { HandOver } from "./TeamReview.tsx";
 import { useStore } from "./useStore.ts";
+import { Voice } from "./Voice.tsx";
 
-const tabs = { grid: "Grid", diff: "Diff", terminal: "Activity", thread: "Thread" };
+const tabs = { grid: "Thread", diff: "Diff", terminal: "Activity", thread: "Thread" };
 
 export function Face({ name, small }: { name: string; small?: boolean }) {
   const words = name.split(/\s+/);
@@ -162,15 +163,15 @@ export function Suggestions({ steering, thread, request, notes = [] }: { steerin
       </li>;
     }
     const done = item.status === "accepted" || item.status === "applied";
-    return <li key={item.id} className={`message flex flex-col ${you ? "items-end" : "items-start"}${enter}`}>
-      <div className={`mb-1.5 flex max-w-full min-w-0 items-center gap-1.5 text-xs text-fg-secondary ${you ? "flex-row-reverse" : ""}`}>
-        <span className="min-w-0 truncate"><strong className="font-medium text-fg">{author || "Someone"}</strong> suggested{agent && <> · {agent}</>}</span>
+    return <li key={item.id} className={`message${enter}`}>
+      <Voice you={you} person name={author || "Someone"}>
+        <span className="min-w-0 truncate">suggested{agent && <> · {agent}</>}</span>
         <span className="inline-flex shrink-0 items-center gap-1 text-fg-tertiary">
           {done && <Check aria-hidden size={12} className="text-success" />}
           {statusWords[item.status] ?? item.status}
         </span>
-      </div>
-      <p className={`${OBJECT} selectable max-w-[80%] px-3.5 py-2 text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere`}>{item.body}</p>
+      </Voice>
+      <p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere">{item.body}</p>
     </li>;
   });
 }

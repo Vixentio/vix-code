@@ -6,9 +6,8 @@ import { CLOUD_CHANGE_WORDS, cloudReviewState, isPullRequestLink, type CloudChan
 import { laneResult } from "../model/continueHere.ts";
 import { REVIEW_ON_WEB } from "../model/cloudWords.ts";
 import { cloudReviewLanes } from "../model/publication.ts";
-import { laneAgent, type Lane, type Request } from "../model/request.ts";
+import type { Lane, Request } from "../model/request.ts";
 import type { Thread } from "../model/thread.ts";
-import { ProductMark } from "./AgentMarks.tsx";
 import { CloudPreview } from "./CloudPreview.tsx";
 import { ContinueHere } from "./ContinueHere.tsx";
 import { DiffPanel } from "./DiffPanel.tsx";
@@ -40,9 +39,9 @@ export function CloudReview({ request, leading, actions }: { request: Request; l
     <Split direction="horizontal" label="Resize result and changes">
       <Result key={lane.threadId} request={request} lane={lane} thread={lane.thread} leading={leading} />
       <section className="flex h-full flex-col" aria-label="Changes by agent">
-        {/* As local Review draws it: a pane's strip with one tab per agent (its mark and name). */}
+        {/* As local Review draws it: a pane's strip with one tab per agent (its name). */}
         <PaneTabs label="Changes by agent" value={lane.threadId} onChange={(threadId) => store.follow(request.id, threadId)}
-          tabs={lanes.map((candidate) => ({ value: candidate.threadId, label: candidate.name, icon: <ProductMark kind={laneAgent(candidate)} size={14} /> }))}
+          tabs={lanes.map((candidate) => ({ value: candidate.threadId, label: candidate.name }))}
           drag trailing={<>
             {counts && <span className="px-1 text-xs text-fg-secondary">{counts.files} {counts.files === 1 ? "file" : "files"}</span>}
             {actions}
