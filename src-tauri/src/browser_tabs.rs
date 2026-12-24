@@ -45,6 +45,7 @@ pub(crate) struct Area {
 }
 
 /// A place in the window in points, from the bottom left as AppKit counts.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Frame {
     x: f64,
@@ -54,6 +55,7 @@ struct Frame {
 }
 
 /// The asked area inside a window of this size, kept within it and below its title bar. None: nowhere to show a page.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 fn frame_in(area: Area, width: f64, height: f64) -> Option<Frame> {
     if [area.x, area.y, area.width, area.height, width, height]
         .iter()
