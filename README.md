@@ -19,8 +19,8 @@
 
 <p align="center">
   <b>Write what you want.</b> Vix Code works out whether that is one agent's work or several, starts them,<br>
-  and brings you their questions and their changes. You use the agents you already have,<br>
-  on your own subscriptions or API keys, with no Vixentio fee.
+  shows you their answers as they're written, and brings you their questions and changes.<br>
+  You use the agents you already have, on your own subscriptions or API keys, with no Vixentio fee.
 </p>
 
 <br>
@@ -30,8 +30,12 @@
   <a href="docs/features.md#review-and-publish"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/review-dark.webp"><img src="docs/images/review-light.webp" width="408" alt="Read every line first. Comment on lines, revert a hunk, or try the change in your own folder."></picture></a>
 </p>
 <p align="center">
+  <a href="docs/features.md#projects-and-your-files"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/files-dark.webp"><img src="docs/images/files-light.webp" width="408" alt="Edit it yourself. Open any file in the project, change it and commit it without leaving Vix Code."></picture></a>
   <a href="docs/features.md#review-and-publish"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/merge-dark.webp"><img src="docs/images/merge-light.webp" width="408" alt="From request to merged. A pull request's checks, reviews and replies on one page."></picture></a>
-  <a href="docs/features.md#browser-and-terminal"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img src="docs/images/browser-light.webp" width="408" alt="A browser built in. See what an agent builds and point at what to fix."></picture></a>
+</p>
+<p align="center">
+  <a href="docs/features.md#browser-and-terminal"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/browser-dark.webp"><img src="docs/images/browser-light.webp" width="408" alt="A browser built in. It opens on the servers running on your Mac, your bookmarks and what your agents build."></picture></a>
+  <a href="docs/features.md#bots-and-connected-apps"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/auto-dark.webp"><img src="docs/images/auto-light.webp" width="408" alt="Tasks on a schedule. An agent does a job in a project every hour, day, week or month."></picture></a>
 </p>
 <p align="center">
   <a href="docs/features.md#bots-and-connected-apps"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/images/bots-dark.webp"><img src="docs/images/bots-light.webp" width="408" alt="Bots that keep watch. They read on a schedule and write to you when there is news. This one drafted a mail reply, not sent."></picture></a>
