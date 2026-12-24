@@ -7,11 +7,14 @@
   overflow-wrap: anywhere;
 }
 /* A conversation's words (Events.tsx): a step above the 13 px rows around them. */
-.md.md-talk { font-size: 14px; line-height: 22px; }
+/* A conversation's words, a little larger where it has the room of the window's middle. */
+.talk-words, .md.md-talk { font-size: 14px; line-height: 22px; }
+@container (min-width: 40rem) { .talk-words, .md.md-talk { font-size: 15px; line-height: 24px; } }
 .md > * + *,
 .md li > * + *,
 .md blockquote > * + * { margin-top: 8px; }
 .md :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: 72ch; }
+.md.md-talk :is(p, ul, ol, blockquote, h3, h4, h5, h6) { max-width: none; }
 
 .md :is(h3, h4, h5, h6) { color: var(--vx-text-primary); font-weight: 600; }
 .md .md-h1 { font-size: 15px; line-height: 20px; letter-spacing: -0.005em; }

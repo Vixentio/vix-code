@@ -64,6 +64,7 @@ mod lanes;
 mod linear_reply;
 mod links;
 mod local_review;
+mod local_servers;
 mod login_item;
 mod loopback;
 mod machine;
@@ -83,6 +84,7 @@ mod presence;
 mod preview;
 mod preview_design;
 mod preview_window;
+mod profile;
 mod project_pulls;
 pub mod projects;
 mod publish;
@@ -97,6 +99,7 @@ mod restore;
 mod rollout;
 pub mod rpc;
 mod running;
+mod scheduled;
 mod session_index;
 mod session_search;
 mod session_share;
@@ -234,6 +237,7 @@ pub fn run() {
             app.manage(restore::Requests::new(settings.join("requests.json")));
             app.manage(goals::Goals::new(settings.join("goals.json")));
             app.manage(night::Nights::new(settings.join("night.json")));
+            app.manage(scheduled::ScheduledTasks::new(settings.join("scheduled.json")));
             // The person's own variables per project: names here, values in the platform's credential store.
             let variables =
                 personal_env::PersonalEnv::new(settings.join("variables.json"), Box::new(personal_env::Keychain::new(environment)));
@@ -618,6 +622,8 @@ pub fn run() {
             night::night_load,
             night::night_save,
             night::night_watch,
+            scheduled::scheduled_load,
+            scheduled::scheduled_save,
             personal_env::project_variables,
             personal_env::project_variable_set,
             personal_env::project_variable_reference,
@@ -668,6 +674,13 @@ pub fn run() {
             terminal::terminal_new,
             terminal::terminal_tabs,
             terminal::terminal_rename,
+            local_servers::local_servers,
+            profile::account_profile,
+            profile::account_set_name,
+            profile::account_set_picture,
+            profile::account_clear_picture,
+            profile::account_set_password,
+            publish::account_open_web,
             running::running_list,
             running::running_stop,
             running::running_open,

@@ -41,11 +41,12 @@ const OVER: Record<OverName, (state: State) => unknown> = {
   archiving: (state) => state.workspaces.archiving,
   forking: (state) => state.forking,
   newBot: (state) => state.localBots.sheet,
+  scheduled: (state) => state.scheduled.sheet,
   newProject: (state) => state.newProject,
   restart: (state) => state.restartingEngine,
   banner: (state) => state.banner,
 };
-export type OverName = "removing" | "renaming" | "noting" | "messaging" | "sharing" | "goal" | "archiving" | "forking" | "newBot" | "newProject" | "restart" | "banner";
+export type OverName = "removing" | "renaming" | "noting" | "messaging" | "sharing" | "goal" | "archiving" | "forking" | "newBot" | "scheduled" | "newProject" | "restart" | "banner";
 const OVER_NAMES = Object.keys(OVER) as OverName[];
 
 /** How many extra windows can be open (the core holds the same number). */

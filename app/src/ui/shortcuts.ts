@@ -387,13 +387,13 @@ export function sequenceStart(event: KeyFields, typing: boolean): string | null 
 export function isTypingTarget(target: EventTarget | null): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null;
   // Anywhere in a modal sheet counts too: a letter pressed on one of its buttons never acts on the lane behind it.
-  return !!element?.closest?.("textarea,input,select,[role=combobox],[contenteditable]:not([contenteditable='false']),.xterm,[aria-modal='true']");
+  return !!element?.closest?.("textarea,input,select,[role=combobox],[contenteditable]:not([contenteditable='false']),[data-code-editor],.xterm,[aria-modal='true']");
 }
 
 /** Escape leaves a text field (so letters are commands again); never the terminal's, where Escape is the program's. */
 export function leavesField(target: EventTarget | null): boolean {
   const element = target as { closest?: (selector: string) => unknown } | null;
-  if (!isTypingTarget(target) || element?.closest?.(".xterm,select,[role=combobox]")) return false;
+  if (!isTypingTarget(target) || element?.closest?.(".xterm,[data-code-editor],select,[role=combobox]")) return false;
   // A button in a sheet isn't a field: Escape there is the sheet's own.
   return !element?.closest?.("[aria-modal='true']") || !!element.closest("textarea,input,[contenteditable]:not([contenteditable='false'])");
 }

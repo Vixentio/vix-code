@@ -27,9 +27,9 @@ export function Asked({ bot, message, now }: { bot: LocalBot; message: BotMessag
   const { state } = message;
   return (
     <>
-      <article aria-label={`You, ${when}`} title={when} className={`${OBJECT} mt-8 ml-auto max-w-[80%] px-3.5 py-2.5 ${state === "waiting" ? "opacity-70" : ""}`}>
+      <article aria-label={`You, ${when}`} title={when} className={`${OBJECT} mt-8 ml-auto max-w-[min(80%,680px)] px-3.5 py-2.5 ${state === "waiting" ? "opacity-70" : ""}`}>
         {message.kind === "do" && <p className="mb-0.5 text-xs text-fg-tertiary">{actionWord(message.about?.kind).replace("…", "")}</p>}
-        <p className="text-[14px] leading-6 break-words whitespace-pre-wrap">{message.text}</p>
+        <p className="talk-words break-words whitespace-pre-wrap">{message.text}</p>
       </article>
       {message.kept && (
         <p className="mt-1.5 flex items-center justify-end gap-1.5 text-xs text-fg-tertiary"><Check size={12} aria-hidden />{keptWord(message.kept)}</p>
@@ -70,7 +70,7 @@ export function Answer({ bot, message, now }: { bot: LocalBot; message: BotMessa
   const sources = [writtenBy(message, state.agents), read, ...missed].filter(Boolean).join(" · ");
   return (
     <article aria-label={`${bot.name}, ${when}`} title={when} className="mt-5 scroll-mt-7">
-      {message.text && <Markdown text={message.text} known={message.addresses} className="text-[14px] leading-6" />}
+      {message.text && <Markdown text={message.text} known={message.addresses} className="talk-words" />}
       {message.draft && <DraftCard key={`${message.id}:${folded}`} bot={bot} message={message.id} draft={message.draft} folded={folded} />}
       {message.request && <RequestCard bot={bot} message={message} />}
       {sources && <p className="mt-2.5 text-xs text-fg-tertiary">{sources}</p>}
@@ -234,18 +234,18 @@ export function ChatComposer({ bot }: { bot: LocalBot }) {
     }
   };
   return (
-    <div className="shrink-0 px-8 pt-2 pb-4">
-      <div className={`${COMPOSER_BOX} mx-auto flex max-w-[720px] flex-col`}>
+    <div className="shrink-0 px-8 pt-2 pb-4 @4xl:px-12">
+      <div className={`${COMPOSER_BOX} mx-auto flex max-w-[1240px] flex-col`}>
         <textarea aria-label={`Message ${bot.name}`} rows={2} maxLength={CHAT_LIMITS.say} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
           placeholder={`Message ${bot.name}…`}
-          className="min-h-16 resize-none bg-transparent px-4 pt-3.5 text-[14px] leading-[22px] text-fg outline-none placeholder:text-fg-tertiary" />
+          className="min-h-16 resize-none bg-transparent px-4 pt-3.5 talk-words text-fg outline-none placeholder:text-fg-tertiary" />
         <div className="flex items-center justify-end px-2 pb-2">
           <button type="button" aria-label="Send" title="Send (Return)" disabled={!ready} onClick={() => void send()} className={sendClass(ready)}>
             <ArrowUp size={16} strokeWidth={2.25} aria-hidden />
           </button>
         </div>
       </div>
-      <p className="mx-auto mt-2 max-w-[720px] px-1 text-xs text-fg-tertiary">It can read and write drafts. It can’t send, post or merge.</p>
+      <p className="mx-auto mt-2 max-w-[1240px] px-1 text-xs text-fg-tertiary">It can read and write drafts. It can’t send, post or merge.</p>
     </div>
   );
 }

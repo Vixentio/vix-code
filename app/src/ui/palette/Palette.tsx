@@ -226,7 +226,7 @@ export function Palette({ context, onClose, initialQuery = "" }: { context: Comm
                 const Icon = item.target.kind === "command" ? ICONS[item.target.command]
                   : item.target.kind === "showChecklist" ? ListChecks
                   : item.kind === "project" ? Folder : item.kind === "settings" ? Settings
-                  : item.target.kind === "newBot" || item.target.kind === "newBotFrom" || item.target.kind === "newRoutine" ? Plus
+                  : item.target.kind === "newBot" || item.target.kind === "newScheduled" || item.target.kind === "newBotFrom" || item.target.kind === "newRoutine" ? Plus
                   : item.target.kind === "bots" ? Bot : item.target.kind === "usage" ? ChartColumn : item.target.kind === "searchSessions" ? TextSearch
                   // The places the sidebar opens, with their own icons there.
                   : item.target.kind === "savedCommands" ? Bookmark : item.target.kind === "savedCommand" ? Play : item.target.kind === "tasks" ? ListChecks : item.target.kind === "automations" ? CalendarClock

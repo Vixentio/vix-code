@@ -39,7 +39,7 @@ export function useActionKeys(enabled: boolean) {
     if (!enabled) return;
     function onKey(event: KeyboardEvent) {
       if (event.repeat || event.isComposing || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (event.target instanceof win.Element && event.target.closest("textarea,input,select,[contenteditable]")) return;
+      if (event.target instanceof win.Element && event.target.closest("textarea,input,select,[contenteditable],[data-code-editor]")) return;
       const key = event.key.toLowerCase();
       if (key !== "a" && key !== "d") return;
       const button = actions.current?.querySelector<HTMLButtonElement>(`[data-key="${key}"]`);

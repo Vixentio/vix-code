@@ -4,6 +4,7 @@ import { useEffect, useId, useState } from "react";
 
 import { addressPlaceholder, agentBanner, BROWSER_WORDS, levelTone, MAX_TABS, namedWidth, PAGE_WIDTHS, shownTab, tabName, typedWidth, WIDTH_LIMITS, type PageWidth } from "../model/browser.ts";
 import { AddressRow, ICON } from "./AddressRow.tsx";
+import { BrowserStart } from "./BrowserStart.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { useStore } from "./useStore.ts";
 
@@ -94,10 +95,12 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
             <Button size="sm" variant="quiet" className="ml-auto shrink-0" onClick={() => void store.browser.show(thread, tab.id)}>Show window</Button>
           </div>
         ) : (
-          <EmptyState size="column" icon={Globe} title="Nothing open yet" className="px-6 pt-10 pb-6"
-            action={running ? <Button variant="primary" disabled={view.busy} onClick={() => void store.browser.open(thread, null)}>Open the dev server</Button> : undefined}>
-            {running ? BROWSER_WORDS.empty : BROWSER_WORDS.noServer}
-          </EmptyState>
+          <div className="px-4 pt-3 pb-2">
+            {running && (
+              <Button variant="primary" className="mb-4 w-full" disabled={view.busy} onClick={() => void store.browser.open(thread, null)}>Open this request’s dev server</Button>
+            )}
+            <BrowserStart busy={view.busy} go={(address) => void store.browser.open(thread, address)} />
+          </div>
         )}
         {tab && tab.width !== null && <WidthRow key={tab.id} width={tab.width} choose={(width) => void store.browser.width(thread, tab.id, width)} />}
         {tab && (

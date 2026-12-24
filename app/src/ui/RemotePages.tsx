@@ -34,7 +34,7 @@ import { useStore } from "./useStore.ts";
 
 const useRemotes = () => useSyncExternalStore(remoteStore.subscribe, remoteStore.version);
 const megabytes = (bytes: number) => `${Math.max(1, Math.round(bytes / 1_000_000))} MB`;
-const COLUMN = "mx-auto w-full max-w-[700px]";
+const COLUMN = "mx-auto w-full max-w-[1240px]";
 const HEADING = "text-xs font-medium text-fg-secondary";
 
 /** Looks again and connects when the engine is there: Connect and Reconnect. */

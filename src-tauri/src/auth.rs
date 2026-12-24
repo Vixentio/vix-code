@@ -18,7 +18,7 @@
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use reqwest::StatusCode;
+use reqwest::{Method, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -186,6 +186,10 @@ pub enum AuthError {
     /// an email; with confirmations on it answers as for a new address, so nothing is revealed (the website shows the
     /// same sentence for the same answer).
     AccountExists,
+    /// A new password that is the one in use.
+    SamePassword,
+    /// Auth wants a recent sign-in before it changes the password.
+    SignInAgain,
     /// Making an account: Auth has sign-ups off.
     SignUpClosed,
     /// Making an account: Auth sent this address (or this server) too many emails.
@@ -209,6 +213,8 @@ impl AuthError {
             AuthError::PasswordTooLong => ("passwordTooLong", "That password is too long."),
             AuthError::WeakPassword => ("weakPassword", "Choose a stronger password."),
             AuthError::AccountExists => ("accountExists", "There's already an account with this email. Sign in instead."),
+            AuthError::SamePassword => ("samePassword", "Choose a password different from the one you use now."),
+            AuthError::SignInAgain => ("signInAgain", "Sign out and in again, then change your password."),
             AuthError::SignUpClosed => ("signUpClosed", "New accounts can't be made right now."),
             AuthError::EmailRateLimited => ("emailRateLimited", "Too many emails. Wait a few minutes, then try again."),
         };
@@ -242,6 +248,7 @@ enum Call {
     Refresh,
     Pkce,
     SignUp,
+    NewPassword,
 }
 
 /// The error word in a Supabase Auth answer (`error_code` today, `error` in older answers).
@@ -265,6 +272,13 @@ fn classify(call: Call, status: StatusCode, body: &Value) -> AuthError {
         Call::Pkce => AuthError::CodeRefused,
         Call::Password if code == "email_not_confirmed" => AuthError::EmailNotConfirmed,
         Call::Password => AuthError::InvalidCredentials,
+        Call::NewPassword => match code {
+            "same_password" => AuthError::SamePassword,
+            "weak_password" => AuthError::WeakPassword,
+            "reauthentication_needed" | "reauthentication_not_valid" => AuthError::SignInAgain,
+            _ if status == StatusCode::UNAUTHORIZED => AuthError::SessionEnded,
+            _ => AuthError::Server,
+        },
         Call::SignUp => match code {
             "weak_password" => AuthError::WeakPassword,
             "user_already_exists" | "email_exists" => AuthError::AccountExists,
@@ -308,9 +322,13 @@ impl AuthClient {
     }
 
     async fn post(&self, call: Call, path: &str, body: Value, bearer: Option<&str>) -> Result<Value, AuthError> {
+        self.send(call, Method::POST, path, body, bearer).await
+    }
+
+    async fn send(&self, call: Call, method: Method, path: &str, body: Value, bearer: Option<&str>) -> Result<Value, AuthError> {
         let mut request = self
             .http
-            .post(self.backend.endpoint(path))
+            .request(method, self.backend.endpoint(path))
             .header("apikey", &self.backend.publishable_key)
             .timeout(Duration::from_secs(20))
             .json(&body);
@@ -640,6 +658,29 @@ impl Account {
         }
     }
 
+    /// Sets a new password with Auth (`PUT /user`). Nothing of it stays here. This session goes on; Auth ends the
+    /// person's others.
+    pub async fn change_password(&self, password: &str) -> Result<(), Failure> {
+        check_new_password(password)?;
+        let mut retried = false;
+        loop {
+            let token = self.access_token().await?;
+            let body = json!({ "password": password });
+            match self
+                .client
+                .send(Call::NewPassword, Method::PUT, "auth/v1/user", body, Some(&token))
+                .await
+            {
+                Ok(_) => return Ok(()),
+                Err(AuthError::SessionEnded) if !retried => {
+                    retried = true;
+                    self.forget_access_token_if(&token).await;
+                }
+                Err(error) => return Err(error.failure()),
+            }
+        }
+    }
+
     /// Ends the session on the server, then here. With no current access token (after a restart, before any call)
     /// one refresh gets one, so the server-side session never outlives the sign-out. Offline, it's still forgotten
     /// here.
@@ -662,6 +703,13 @@ impl Account {
         let _ = self.vault.clear();
         *state = State::default();
     }
+}
+
+/// A signed-out account whose session stays in memory, for other modules' tests.
+#[cfg(test)]
+pub(crate) fn testing_account(url: &str) -> Account {
+    let backend = Backend::validated(url, "sb_publishable_test").unwrap();
+    Account::new(AuthClient::new(reqwest::Client::new(), backend), Box::new(MemoryVault::default()))
 }
 
 #[cfg(test)]
@@ -777,6 +825,26 @@ mod tests {
         assert_eq!(summary.user_id.as_deref(), Some("u1"));
         // Read once: a second ask doesn't go back to the store.
         assert!(account.summary().await.signed_in);
+    }
+
+    #[tokio::test]
+    async fn a_new_password_goes_to_auth_with_the_persons_token_and_refusals_say_why() {
+        let server = http_server(vec![
+            Reply::json(200, session("one")),
+            Reply::json(200, json!({ "id": "user-1" })),
+            Reply::json(422, json!({ "error_code": "same_password" })),
+        ])
+        .await;
+        let (account, _) = make_account(&server.url);
+        account.sign_in_with_password("ada@example.test", "correct horse").await.unwrap();
+        assert_eq!(account.change_password("short").await.unwrap_err().reason, "passwordTooShort");
+        account.change_password("a new long one").await.unwrap();
+        assert_eq!(account.change_password("a new long one").await.unwrap_err().reason, "samePassword");
+        let sent = server.requests().await;
+        assert_eq!(sent.len(), 3);
+        assert_eq!((sent[1].method.as_str(), sent[1].path.as_str()), ("PUT", "/auth/v1/user"));
+        assert_eq!(sent[1].header("authorization").as_deref(), Some("Bearer access-one"));
+        assert_eq!(sent[1].json(), json!({ "password": "a new long one" }));
     }
 
     #[tokio::test]

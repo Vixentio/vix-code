@@ -8,7 +8,7 @@ import { GUIDANCE_PICTURES } from "../model/guidancePictures.ts";
 import { moveText } from "../model/move.ts";
 import { hostedHere, teamRequestPage, type TeamRequestNeed, type TeamRequestRun } from "../model/teamRequest.ts";
 import type { WorkItem } from "../model/work.ts";
-import { TALK, Voice } from "./Voice.tsx";
+import { TALK, TALK_FOOT, TALK_WIDE, Voice } from "./Voice.tsx";
 import { AssignRow } from "./Assign.tsx";
 import { ComputerRequestRow, useComputerRequest } from "./Computers.tsx";
 import { ContinueHere } from "./ContinueHere.tsx";
@@ -120,7 +120,7 @@ export function TeamRequest({ item }: { item: WorkItem }) {
         </ol>
       </Stream>
 
-      <div className="mx-auto w-full max-w-[700px] shrink-0 px-7 pb-[18px]">
+      <div className={TALK_FOOT}><div className={TALK_WIDE}>
         {team?.error && <p role="alert" className="mb-2 text-xs text-danger">{team.error}</p>}
         {!team?.error && team?.notice && <p role="status" className="mb-2 text-xs text-fg-secondary">{team.notice}</p>}
         <Typing />
@@ -152,7 +152,7 @@ export function TeamRequest({ item }: { item: WorkItem }) {
             </span>
           </div>
         )}
-      </div>
+      </div></div>
     </section>
   );
 }

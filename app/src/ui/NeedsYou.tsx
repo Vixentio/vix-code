@@ -5,7 +5,7 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { oneAgent } from "../model/coordinator.ts";
 import { shortAge, type LocalBot } from "../model/localBots.ts";
 import { plainLine } from "../model/markdown.ts";
-import { oneChange } from "../model/oneChange.ts";
+import { oneChange, overviews } from "../model/oneChange.ts";
 import { cloudReviewLanes, reviewable } from "../model/publication.ts";
 import { laneStage, needsYouItems } from "../model/request.ts";
 import { originLabel, originOf } from "../model/slack.ts";
@@ -14,8 +14,8 @@ import type { State, Store } from "../store.ts";
 import { activityClearable, activitySections, type ActivityRow } from "./activity.ts";
 import { AskRow, Question } from "./Asks.tsx";
 import { LocalFace } from "./BotHome.tsx";
-import { ChangeLine } from "./ChangeLine.tsx";
 import { EmptyState } from "./EmptyState.tsx";
+import { FinishedWork } from "./FinishedWork.tsx";
 import { HostedActions, HostRequestCard } from "./HostRequestCard.tsx";
 import { InlineMarkdown } from "./Markdown.tsx";
 import { MoveRequests } from "./Move.tsx";
@@ -98,6 +98,12 @@ export function answerInbox(store: Store, item: InboxItem, answer: "allowOnce" |
   // A finished run's guidance opens its card first, where it says the guidance waits for the next run.
   if (target.kind === "guidance" && (item.action === "Accept" || !yes)) return Promise.resolve(store.hostGuidance.decide(target.work, target.instruction, yes));
   return null;
+}
+
+/** The request whose finished change an ask is about, when there's a change to show; null for everything else. */
+function finishedRequest(state: State, item: InboxItem) {
+  const request = item.group === "reviews" && item.target.kind === "request" ? state.requests[item.target.request] : undefined;
+  return request && oneChange(request) ? request : null;
 }
 
 /** The permission question an ask is about, as its request asks it; null for everything else. */
@@ -249,6 +255,7 @@ export function NeedsYou() {
     </section>
   );
   const now = Date.now();
+  const finished = current.kind === "ask" && !!finishedRequest(state, current.item);
   return (
     <section ref={page} aria-label="Needs you" className="flex h-full min-h-0" onFocus={() => { hadFocus.current = true; }}
       onBlur={(event) => {
@@ -274,8 +281,8 @@ export function NeedsYou() {
         </div>
       </div>
       <div className="min-w-0 flex-1 overflow-auto">
-        <article key={current.id} aria-label={current.kind === "bot" ? current.bot.name : current.item.title} className="mx-auto flex min-h-full w-full max-w-[640px] flex-col px-8 pt-10 pb-5">
-          <Context row={current} at={index + 1} of={rows.length} now={now} onOpen={() => open(current)} />
+        <article key={current.id} aria-label={current.kind === "bot" ? current.bot.name : current.item.title} className={`mx-auto flex min-h-full w-full flex-col px-8 pt-10 pb-5 ${finished ? "max-w-[820px]" : "max-w-[640px]"}`}>
+          <Context row={current} titled={!finished} at={index + 1} of={rows.length} now={now} onOpen={() => open(current)} />
           {asked ? <Question key={asked.question.questionId} page shortcuts question={asked.question} name={asked.name} cloudQuestion={asked.cloud} stopping={asked.stopping} />
             : current.kind === "bot" ? <BotNews bot={current.bot} onOpen={() => open(current)} onSeen={() => seen(current)} />
             : <Ask item={current.item} busy={busy === current.id} act={(answer) => act(current, answer)} />}
@@ -292,8 +299,12 @@ export function NeedsYou() {
 
 /** One line of the list: its Cube (a bot's face), what it's about over what it asks, and its age. */
 function ListRow({ row, current, now, onChoose, onOpen }: { row: ActivityRow; current: boolean; now: number; onChoose: () => void; onOpen: () => void }) {
+  const [state] = useStore();
   const title = row.kind === "bot" ? row.bot.name : row.item.title;
-  const second = row.kind === "bot" ? plainLine(row.bot.lastLine ?? "") : row.item.asked;
+  // Finished work says what was done, in the agent's first words.
+  const done = row.kind === "ask" ? finishedRequest(state, row.item) : null;
+  const said = row.kind === "bot" ? row.bot.lastLine : done && overviews(done)[0]?.text;
+  const second = said ? plainLine(said) : row.kind === "ask" ? row.item.asked : "";
   const place = row.kind === "bot" ? row.bot.project?.name : row.item.project;
   const age = row.at === undefined ? null : shortAge(row.at, now);
   return (
@@ -309,7 +320,7 @@ function ListRow({ row, current, now, onChoose, onOpen }: { row: ActivityRow; cu
             <span className="min-w-0 truncate">{title}</span>
             {age && <span className="ml-auto shrink-0 text-xs text-fg-tertiary tabular-nums">{age}</span>}
           </span>
-          {second && <span className="truncate text-xs leading-[18px] text-fg-secondary">{row.kind === "ask" ? <InlineMarkdown compact text={second} /> : second}</span>}
+          {second && <span className="truncate text-xs leading-[18px] text-fg-secondary">{said ? second : <InlineMarkdown compact text={second} />}</span>}
         </span>
       </button>
     </div>
@@ -317,14 +328,14 @@ function ListRow({ row, current, now, onChoose, onOpen }: { row: ActivityRow; cu
 }
 
 /** Over the chosen one: what it's about (opens it), its project, and its place among the others. */
-function Context({ row, at, of, now, onOpen }: { row: ActivityRow; at: number; of: number; now: number; onOpen: () => void }) {
+function Context({ row, titled, at, of, now, onOpen }: { row: ActivityRow; /** Its name, unless the page says it below. */ titled: boolean; at: number; of: number; now: number; onOpen: () => void }) {
   const [state] = useStore();
   const origin = row.kind === "ask" ? originOf(state.slack.origins, targetWork(row.item.target, state.host.live)) : null;
   const project = row.kind === "bot" ? row.bot.project?.name : row.item.project;
   return (
     <div className="mb-3 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-fg-secondary">
       {row.kind === "bot" ? <LocalFace bot={row.bot} size={24} plain /> : <StateGlyph kind={inboxGlyph(row.item)} />}
-      <button type="button" className="min-w-0 truncate rounded-sm hover:text-fg hover:underline" title="Open it (O)" onClick={onOpen}>{row.kind === "bot" ? row.bot.name : row.item.title}</button>
+      <button type="button" className="min-w-0 truncate rounded-sm hover:text-fg hover:underline" title="Open it (O)" onClick={onOpen}>{!titled ? "Finished" : row.kind === "bot" ? row.bot.name : row.item.title}</button>
       {project && <span className="text-fg-tertiary">{project}</span>}
       {row.at !== undefined && <time className="text-fg-tertiary tabular-nums" dateTime={new Date(row.at).toISOString()} title={new Date(row.at).toLocaleString()}>{shortAge(row.at, now)}</time>}
       {of > 1 && <span className="ml-auto text-xs text-fg-tertiary tabular-nums">{at} of {of}</span>}
@@ -348,19 +359,16 @@ function Ask({ item, busy, act }: { item: InboxItem; busy: boolean; act: (answer
   if (incoming) return <HostRequestCard item={incoming} first />;
   if (target.kind === "move") return <MoveRequests only={target.task} />;
   if (target.kind === "night" && !target.paused) return <NightCard />;
-  const request = item.group === "reviews" && target.kind === "request" ? state.requests[target.request] : undefined;
-  const change = request && oneChange(request);
+  const request = finishedRequest(state, item);
+  if (request) return <FinishedWork request={request} title={item.title} onReview={() => act()} />;
   return <>
-    <AskRow page title={change ? "Finished, ready for your review" : <InlineMarkdown text={item.asked} />}
+    <AskRow page title={<InlineMarkdown text={item.asked} />}
       reason={finished && (host.continueWithGuidanceSupported ? "Accept saves guidance for the next run." : "Accept saves guidance for the next run. It starts nothing now.")}
       below={failed && <p role="alert" className="mt-3 text-xs text-danger">{failed}</p>}>
       {finished && <Button disabled={disabled} onClick={() => void store.hostGuidance.decide(finished.work, finished.instruction, true)}>Accept</Button>}
       {(item.question || item.deny) && <Button disabled={disabled} onClick={() => act("deny")}>{item.deny ?? "Deny"} <kbd>D</kbd></Button>}
-      {!change && (
-        <Button variant="primary" disabled={disabled} title={item.blocked ? "Waiting for the request’s details" : undefined} onClick={() => act()}>{item.action} <kbd>A</kbd></Button>
-      )}
+      <Button variant="primary" disabled={disabled} title={item.blocked ? "Waiting for the request’s details" : undefined} onClick={() => act()}>{item.action} <kbd>A</kbd></Button>
     </AskRow>
-    {request && change && <ul className="-mt-2"><ChangeLine request={request} onReview={() => act()} /></ul>}
     {target.kind === "hosted" && <HostedActions task={target.task} />}
   </>;
 }

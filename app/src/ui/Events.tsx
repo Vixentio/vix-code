@@ -89,7 +89,7 @@ export function Stream({ children, follow = true }: { children: ReactNode; follo
     return () => { node.removeEventListener(FIND_REVEAL, hold); node.removeEventListener(FIND_RELEASE, release); };
   }, []);
   return (
-    <div className="relative min-h-0 flex-1 overflow-auto px-6 [mask-image:linear-gradient(to_bottom,transparent,black_20px)]" ref={area} data-stream-area="" onScroll={({ currentTarget: area }) => {
+    <div className="relative min-h-0 flex-1 overflow-auto px-6 @4xl:px-10 [mask-image:linear-gradient(to_bottom,transparent,black_20px)]" ref={area} data-stream-area="" onScroll={({ currentTarget: area }) => {
       const top = area.scrollTop;
       following.current = followsAfterScroll({ fromEnd: area.scrollHeight - area.clientHeight - top, top, lastTop: lastTop.current, held: held.current, following: following.current });
       lastTop.current = top;
@@ -203,7 +203,7 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
           {/* What went with the words, over them: pictures as thumbnails, other files by name. The item's id begins
               with its thread's (model/thread.ts `itemID`), where Rust keeps the sent copies. */}
           {item.attachments && <SentAttachments items={item.attachments} thread={item.id.slice(0, 36)} />}
-          <div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap"><OwnWords text={item.text} /></div>
+          <div className="selectable talk-words whitespace-pre-wrap"><OwnWords text={item.text} /></div>
         </li>
       );
     }

@@ -114,6 +114,16 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
 - **A browser tab** (`browser_tabs.rs`): `browser_page_open` (the tab's id and an address the person typed),
   `browser_page_place` (the id, and four numbers or nothing), `browser_page_picture`, `browser_page_pop_out` and
   `browser_page_close` (the id). See *The lane browser* below.
+- **What serves pages here** (`local_servers.rs`): `local_servers` takes nothing. Rust lists the ports the person's own
+  programs listen on (started inside their home folder and outside Library, or a container program) and asks each once for
+  `http://localhost:<port>/`: this computer only, no proxy, no redirect followed, no credentials, 900 ms and 128 KB at
+  most. The window gets the port, the page's title as text, the project folder's name and the program's name; never a path.
+- **Scheduled tasks** (`scheduled.rs`): `scheduled_load` and `scheduled_save` (the whole list, at most 50, bounded and
+  checked) read and write `scheduled.json`. A task holds only Always Ask or Auto, never Never ask, and page script that
+  adds one starts what New request could start. It never accepts, publishes or merges.
+- **The person's account** (`profile.rs`): `account_profile`, `account_set_name` (one line, 100 characters),
+  `account_set_picture` (a PNG or JPEG the window drew, 2 MB), `account_clear_picture`, `account_set_password` and
+  `account_open_web` (nothing: a fixed page). See *Hosting and the account* below.
 - **Tauri permissions** (`src-tauri/capabilities/main.json`, pinned by `src-tauri/tests/capabilities.rs`): listening for
   the core's events (`core:event:allow-listen`, `allow-unlisten`) and dragging the window by its top bar
   (`core:window:allow-start-dragging`, `allow-internal-toggle-maximize` for the drag region's double-click). Nothing
@@ -646,6 +656,11 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
 - **A sign-in switches hosting over in order.** Presence and hosting for the current account stop first, then the new
   session is adopted, then hosting is configured for the new account (it doesn't inherit the old one's). A sign-in
   that fails gives the old account its hosting back. Sign-out stops both before the session ends.
+- **Name, picture and password.** The name is written to the account's own row, with the token of the account that asked.
+  A picture is drawn again in the window, then checked by its own bytes and cleaned in Rust, and goes in the person's own
+  folder. One read back is fetched only from this backend's signed address or GitHub's picture host, without the token, and
+  drawn again small. A new password goes from the field to Auth and is kept nowhere; page script in this window could set
+  one, as on the website, because Auth doesn't ask for the old one.
 - **Tokens.** Sign-out ends the session on the server even with no access token cached (one refresh gets one), and
   forgets it here either way. A 401 forgets the access token only if it's still the one refused, so calls refused
   together refresh once.
@@ -1050,6 +1065,9 @@ window (*A browser tab in the window* below).
   - The window gets the page's title, its address and a picture of it (drawn while a menu or a sheet is over the page),
     shown as text and as an image. A reload of the window's page closes every one. Signing out closes none, as with the
     lanes' own browsers; quitting does.
+  - Bookmarks and the pages visited lately (tabs, and a lane's pages while its agent isn't using them) are kept in the
+    window's own storage on this computer (`model/browserPlaces.ts`). What follows # is dropped, and an address with a
+    name, a password, a key-like parameter or a long key in its path isn't kept.
 - **A cloud result's change, taken here** (`cloud_change.rs`). The window names the project, the request, its run and the
   digest of the kept copy; Rust asks the server (`changeTake`, a `RUST_SHARING_ACTIONS` action the page can't send), which
   checks the person's role, the request's audience and the feature switch on every call. The page gets an id and how many

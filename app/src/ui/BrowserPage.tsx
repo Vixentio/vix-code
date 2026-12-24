@@ -3,15 +3,14 @@
 // the area under the address row; pagePlace.ts says where that is and when the page steps aside. Titles and addresses are
 // the page's words, shown only as text.
 
-import { AppWindow, Globe } from "lucide-react";
+import { AppWindow } from "lucide-react";
 import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { useEffect, useRef, useState } from "react";
 
-import { addressPlaceholder, BROWSER_WORDS, devServers, shownTab, tabName } from "../model/browser.ts";
+import { addressPlaceholder, BROWSER_WORDS, shownTab, tabName } from "../model/browser.ts";
 import { AddressRow, ICON } from "./AddressRow.tsx";
-import { EmptyState } from "./EmptyState.tsx";
+import { BrowserStart } from "./BrowserStart.tsx";
 import { followArea } from "./pagePlace.ts";
-import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 
 export default function BrowserPage({ id }: { id: string }) {
@@ -19,7 +18,6 @@ export default function BrowserPage({ id }: { id: string }) {
   const tab = shownTab(state.browser.lanes[id]);
   const { error, busy } = state.browser.ui[id] ?? {};
   const go = (address: string) => void store.browser.goPage(id, address);
-  const servers = devServers(state.environments.lanes, Object.values(state.requests));
   return (
     <section aria-label="Browser tab" className="flex h-full min-h-0 flex-col">
       <AddressRow tab={tab} placeholder={addressPlaceholder(null)} focused={!tab} go={go}
@@ -29,22 +27,8 @@ export default function BrowserPage({ id }: { id: string }) {
       </AddressRow>
       {error && <p role="alert" className="shrink-0 border-b border-hairline px-3 py-1.5 text-xs text-danger">{error}</p>}
       {tab ? <PageArea id={id} name={tabName(tab)} /> : (
-        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-16 pb-6">
-          <EmptyState icon={Globe} title="Nothing open yet">{servers.length ? BROWSER_WORDS.servers : BROWSER_WORDS.noServers}</EmptyState>
-          {servers.length > 0 && (
-            <ul aria-label="Dev servers running now" className="mx-auto mt-5 w-full max-w-[420px] divide-y divide-hairline rounded-card border border-hairline">
-              {servers.map(({ thread, request, port }) => (
-                <li key={thread}>
-                  <button type="button" disabled={busy} className="flex h-10 w-full items-center gap-2 px-3 text-left hover:bg-hover disabled:opacity-40"
-                    onClick={() => go(`http://127.0.0.1:${port}/`)}>
-                    <Globe size={14} aria-hidden className="shrink-0 text-fg-tertiary" />
-                    <span className="min-w-0 truncate text-fg">{requestTitle(request)}</span>
-                    <span className="ml-auto shrink-0 font-mono text-[11px] text-fg-tertiary">127.0.0.1:{port}</span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          )}
+        <div className="min-h-0 flex-1 overflow-y-auto px-6 pt-8 pb-6">
+          <BrowserStart go={go} busy={busy} />
         </div>
       )}
     </section>

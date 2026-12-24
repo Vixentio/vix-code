@@ -7,7 +7,7 @@ import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, ICON_TRIGGER, Menu, MenuItem, OBJECT, Select, StatusDot } from "@vixentio/ui";
 import {
-  ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, CircleUserRound, ChevronRight, Copy, Download, Ellipsis, FileText, Folder, FolderOutput, FolderPlus, Folders, GitFork, GripVertical,
+  ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, CircleUserRound, UserRound, ChevronRight, Copy, Download, Ellipsis, FileText, Folder, FolderOutput, FolderPlus, Folders, GitFork, GripVertical,
   HardDrive, Info, Keyboard, LibraryBig, Link, LogIn, LogOut, MessagesSquare, Minus, Pencil, Plug, Plus, ScrollText, Search, RefreshCw, Server, SlidersHorizontal, SquareTerminal, Trash2, Ungroup, Users, Volume2, X,
 } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -53,6 +53,7 @@ import { UpdatesGroup, useUpdateStatus } from "./Updates.tsx";
 import { agentSections } from "./agentSettings.ts";
 import { agentRowGroups, agentRows, signedOutNote, type AgentRow } from "./firstRun.ts";
 import { useCopy } from "./Markdown.tsx";
+import { AccountSettings, SignedOutAccount } from "./AccountSettings.tsx";
 import { AgentRecords } from "./AgentRecord.tsx";
 import { LessonsGroup } from "./Lessons.tsx";
 import { ExportRow } from "./ExportRow.tsx";
@@ -75,6 +76,7 @@ const ICONS: Record<SettingsPlace, ReactNode> = {
   connectors: <Plug size={14} />,
   slack: <MessagesSquare size={14} />,
   account: <Users size={14} />,
+  profile: <UserRound size={14} />,
   projects: <Folder size={14} />,
   workspaces: <HardDrive size={14} />,
   team: <LibraryBig size={14} />,
@@ -219,7 +221,7 @@ export function Settings({ section, onClose }: { section: SettingsSection; onClo
         <SettingsQuery.Provider value={whole ? "" : query}>
           <SettingsTarget.Provider value={target?.name ?? null}>
           {section === "general" ? <General openShortcuts={() => show("shortcuts")} /> : section === "shortcuts" ? <ShortcutsSettings /> : section === "agents" ? <Agents /> : section === "accounts" ? <AiAccounts /> : section === "projects" ? <Projects /> : section === "workspaces" ? <WorkspacesSettings /> :
-            section === "hosting" ? <HostingSettings /> : section === "connectors" ? <ConnectorSettings /> : section === "slack" ? <SlackSettings /> : section === "account" ? <Account /> : section === "team" ? <TeamSettings /> : section === "licences" ? <Licences /> :
+            section === "hosting" ? <HostingSettings /> : section === "connectors" ? <ConnectorSettings /> : section === "slack" ? <SlackSettings /> : section === "account" ? <Account /> : section === "profile" ? <AccountSettings /> : section === "team" ? <TeamSettings /> : section === "licences" ? <Licences /> :
             <About openLicences={() => show("licences")} />}
           </SettingsTarget.Provider>
         </SettingsQuery.Provider>
@@ -1086,28 +1088,10 @@ function ProjectRow({ project, busy, dragging, handle, onNewGroup, unfolds }: {
 
 /** Teams: the Vixentio account this Mac is signed in with, the invitations addressed to it and its teams' people. */
 function Account() {
-  const [{ account, localOnly }, store] = useStore();
-  const description = "Your account, your teams and who’s in them.";
-  if (!account?.signedIn || localOnly) {
-    return (
-      <SettingsPage title="Teams" description={description}>
-        <SettingsGroup title="Vixentio account" terms={["Not signed in", "Sign in"]}>
-          <Setting label="Not signed in" detail={`Agents on ${THIS_HOST.inSentence} work the same without an account. ${signedOutNote}`}>
-            <Button onClick={() => store.showSignIn()}><LogIn size={14} />Sign in to Vixentio</Button>
-          </Setting>
-        </SettingsGroup>
-      </SettingsPage>
-    );
-  }
+  const [{ account, localOnly }] = useStore();
   return (
-    <SettingsPage title="Teams" description={description}>
-      <SettingsGroup title="Vixentio account" terms={["Signed in", "Sign out", account.email ?? ""]}>
-        <Setting label="Signed in" search={`Signed in Sign out ${account.email ?? ""}`}
-          detail={<span className="selectable block truncate">{account.email}</span>}>
-          <Button onClick={() => void store.signOut()}><LogOut size={14} />Sign out</Button>
-        </Setting>
-      </SettingsGroup>
-      <TeamPeople />
+    <SettingsPage title="Teams" description="Your teams and who’s in them.">
+      {account?.signedIn && !localOnly ? <TeamPeople /> : <SignedOutAccount />}
     </SettingsPage>
   );
 }

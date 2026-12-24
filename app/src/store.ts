@@ -126,6 +126,7 @@ import { requestOverlaps, type TeamOverlap } from "./model/overlaps.ts";
 import type { DraftComment } from "./model/diffComment.ts";
 import { addNotes, DIFF_NOTES_KEY, forgetNotes, noteOf, parseNotes, resolveNote, type DiffNotes } from "./model/diffNotes.ts";
 import { addTodo, editTodo, forgetTodos, parseTodos, removeTodo, TODO_FULL, TODO_KEY, type Todo } from "./model/todo.ts";
+import { parsePlaces, PLACES_KEY } from "./model/browserPlaces.ts";
 import { forgetPrompt, HISTORY_KEY, parseHistory, rememberPrompt, type PromptHistory } from "./model/promptHistory.ts";
 import {
   editQueued, enqueue, moveQueued, removeQueued, sendAll, sendFailed, sendNow, SEND_ALL_TOO_LONG, QUEUE_REFUSAL_WORDS, turnEnd, turnEnded, type LaneQueue,
@@ -155,11 +156,14 @@ import { requestColumn } from "./ui/board.ts";
 import { createRunning, EMPTY_RUNNING, type RunningState } from "./runningStore.ts";
 import { laneUnread, moveBefore, moveRequest, startFailed, startStepOf, withoutCreating } from "./model/workspaces.ts";
 import { createNewProject, type NewProjectPort, type NewProjectSheet } from "./newProjectStore.ts";
+import { createProfile, EMPTY_PROFILE, type ProfilePort, type ProfileState } from "./profileStore.ts";
+import { titleOf } from "./model/scheduled.ts";
+import { createScheduled, EMPTY_SCHEDULED, type ScheduledPort, type ScheduledState } from "./scheduledStore.ts";
 import { createNight, EMPTY_NIGHT, type NightPort, type NightState } from "./nightStore.ts";
 import type { TasksTab } from "./ui/taskRows.ts";
 import type { AutomationsTab } from "./ui/automationRows.ts";
 
-export type SettingsSection = "general" | "shortcuts" | "agents" | "accounts" | "connectors" | "slack" | "projects" | "workspaces" | "hosting" | "account" | "team" | "about" | "licences";
+export type SettingsSection = "general" | "shortcuts" | "agents" | "accounts" | "connectors" | "slack" | "projects" | "workspaces" | "hosting" | "profile" | "account" | "team" | "about" | "licences";
 export type View = { kind: "settings"; section: SettingsSection } | { kind: "hosting" } | { kind: "asks" } | { kind: "hosted"; id: string } | { kind: "new" } | { kind: "thread"; id: string; review?: boolean } | { kind: "goal"; id: string } | { kind: "work" } | { kind: "shared"; item: WorkItem } | { kind: "bots"; select?: string } | { kind: "bot"; id: string; tab?: BotTab } | { kind: "usage" }
   /** Search sessions (SessionSearch.tsx): the words and filters it opened with, and the request it was opened from. */
   | { kind: "search"; query?: string; request?: string; filter?: Pick<SearchFilter, "scope" | "agent" | "since"> }
@@ -335,6 +339,9 @@ export interface State {
   /** Goals (goalStore.ts), kept on this computer. */
   goals: GoalsState;
   night: NightState;
+  scheduled: ScheduledState;
+  /** The person's own name and picture (profileStore.ts). */
+  profile: ProfileState;
   /** Links to places here (linkStore.ts). */
   links: LinksState;
   /** Share this session: the sheet, and what was shared (shareStore.ts). */
@@ -409,6 +416,8 @@ export interface Ports {
   /** Goals on this computer (src-tauri/src/goals.rs). */
   goals?: GoalsPort;
   night?: NightPort;
+  scheduled?: ScheduledPort;
+  profile?: ProfilePort;
   /** Links that open a place here (src-tauri/src/links.rs). */
   links?: LinksPort;
   /** Sharing a session with the team (src-tauri/src/session_share.rs), the engine's scanner and the lanes' diffs for it. */
@@ -587,7 +596,7 @@ export function createStore(ports: Ports) {
     laneConflicts: {},
     acrossLinking: {},
     previewWindows: emptyPreviewWindows,
-    browser: emptyBrowsers,
+    browser: { ...emptyBrowsers, places: parsePlaces(ports.preferences?.getItem(PLACES_KEY) ?? null) },
     forking: null,
     newProject: null,
     // Remembered across launches like the other preferences; a signed-in session still wins (load).
@@ -631,6 +640,8 @@ export function createStore(ports: Ports) {
     running: EMPTY_RUNNING,
     goals: EMPTY_GOALS,
     night: EMPTY_NIGHT,
+    scheduled: EMPTY_SCHEDULED,
+    profile: EMPTY_PROFILE,
     links: EMPTY_LINKS,
     shares: EMPTY_SHARES,
     lessons: EMPTY_LESSONS,
@@ -1140,7 +1151,7 @@ export function createStore(ports: Ports) {
     if (share && link && state.account?.signedIn && !state.localOnly && state.shareRequests[project.id] !== false) {
       request.localTeam = { share: link.share, project: link.project, teamTitle: link.teamTitle, name: link.name, status: "pending" };
     }
-    // `quiet`: the night shift started it, so the person stays where they are.
+    // `quiet`: the night shift or a schedule started it, so the person stays where they are.
     set({ requests: { ...state.requests, [id]: request }, order: [id, ...state.order], ...(quiet ? {} : { view: { kind: "thread" as const, id } }) });
     goals.started(goal, goalRequest(request));
     // Started from a draft in To do: it's a request now.
@@ -1880,6 +1891,16 @@ export function createStore(ports: Ports) {
     stop: (thread) => void store.stop(thread),
   });
   listeners.add(() => night.sync());
+  const profile = createProfile(ports, () => state, (change) => set({ profile: { ...state.profile, ...change } }), failureOf);
+  const scheduled = createScheduled(ports, () => state, (change) => set({ scheduled: { ...state.scheduled, ...change } }), failureOf, {
+    start(project, title, words, mode, agent) {
+      // A task without a name of its own is titled by its words, which go in once.
+      const name = title === titleOf("", words) ? undefined : title;
+      const request = create(project, words, mode, true, { agent, model: null }, undefined, undefined, undefined, undefined, name, true);
+      void runSingle(request);
+      return request.id;
+    },
+  });
   const running = createRunning(ports, () => state, (change) => set({ running: { ...state.running, ...change } }), failureOf);
   const computers = createComputers(ports, () => state, (change) => set({ computers: { ...state.computers, ...change } }), {
     refreshWork: () => void store.loadWork(),
@@ -1948,6 +1969,8 @@ export function createStore(ports: Ports) {
     running,
     goals,
     night,
+    scheduled,
+    profile,
     newProject,
     links,
     shares,
@@ -2086,9 +2109,10 @@ export function createStore(ports: Ports) {
       void store.loadRunWithoutAsking();
       void goals.load();
       void night.load();
+      void scheduled.load();
       lessons.load();
       startWorkWatch();
-      if (account.signedIn) { void store.loadTeams(); await hosting.refresh(); }
+      if (account.signedIn) { void store.loadTeams(); void profile.load(); await hosting.refresh(); }
       await store.restore();
       set({ loaded: true });
       localBots.restoreStarted();
@@ -2326,7 +2350,8 @@ export function createStore(ports: Ports) {
 
     signedIn(account: AccountSummary) {
       ports.preferences?.setItem("localOnly", "no");
-      set({ account, localOnly: false });
+      set({ account, localOnly: false, profile: EMPTY_PROFILE });
+      void profile.load();
       startWorkWatch();
       void store.loadTeams();
       void hosting.refresh();
@@ -2363,7 +2388,7 @@ export function createStore(ports: Ports) {
       // A connect being watched stops with the account.
       localBots.cancelConnect();
       set({ requests, threads, order: state.order.filter((id) => requests[id]), view: { kind: "new" }, history: EMPTY_HISTORY,
-        host: emptyHost, computers: emptyComputers, computerNotes: { ...state.computerNotes, own: null, failure: null }, bots: emptyBots, glance: {}, teamLive: EMPTY_TEAM_LIVE, assigned: [], teamInbox: EMPTY_TEAM_INBOX, follows: EMPTY_FOLLOWS, teamMemory: emptyTeamMemory, teamPages: EMPTY_TEAM_PAGES, shares: EMPTY_SHARES, teamSetup: emptyTeamSetup, cloudEnvironment: emptyCloudEnvironment, routineTriggers: emptyRoutineTriggers, teamPeople: emptyTeamPeople, slack: emptySlack, teamProjects: [], shareRequests: {}, teamError: null, startingCloud: false, banner: null, account: { signedIn: false, userId: null, email: null }, localOnly: false, work: { loading: false, items: [], failure: null, loadedAt: null },
+        host: emptyHost, computers: emptyComputers, computerNotes: { ...state.computerNotes, own: null, failure: null }, bots: emptyBots, glance: {}, teamLive: EMPTY_TEAM_LIVE, assigned: [], teamInbox: EMPTY_TEAM_INBOX, follows: EMPTY_FOLLOWS, teamMemory: emptyTeamMemory, teamPages: EMPTY_TEAM_PAGES, shares: EMPTY_SHARES, teamSetup: emptyTeamSetup, cloudEnvironment: emptyCloudEnvironment, routineTriggers: emptyRoutineTriggers, teamPeople: emptyTeamPeople, slack: emptySlack, teamProjects: [], shareRequests: {}, teamError: null, startingCloud: false, banner: null, profile: EMPTY_PROFILE, account: { signedIn: false, userId: null, email: null }, localOnly: false, work: { loading: false, items: [], failure: null, loadedAt: null },
         // The connected accounts belong to the account that signed out.
         localBots: { ...state.localBots, accounts: emptyAccounts } });
       goals.team.account();

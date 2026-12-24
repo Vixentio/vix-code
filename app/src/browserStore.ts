@@ -5,6 +5,7 @@
 import type { Failure } from "./ipc.ts";
 import { MAX_PICKS } from "./model/pickedElement.ts";
 import { devServerTab, mergeConsole, parseConsole, parseLane, parseOpened, parseSupport, shownTab, type BrowserLane, type BrowserSupport, type ConsoleEntry, type PageArea } from "./model/browser.ts";
+import { forgetVisits, NO_PLACES, parseServers, PLACES_KEY, toggleBookmark, visited, type BrowserPlaces, type LocalServer } from "./model/browserPlaces.ts";
 import type { Ports, State } from "./store.ts";
 
 export interface LaneBrowserUi {
@@ -23,9 +24,14 @@ export interface Browsers {
   ui: Record<string, LaneBrowserUi>;
   /** The strip's browser tabs, in order: the lane id of each one's page (one with nothing open yet has no lane). */
   pages: readonly string[];
+  /** Bookmarks and the pages visited lately, kept in this window's storage (model/browserPlaces.ts). */
+  places: BrowserPlaces;
+  /** The web servers running on this computer; null until they were read. */
+  servers: readonly LocalServer[] | null;
+  reading: boolean;
 }
 
-export const emptyBrowsers: Browsers = { support: null, lanes: {}, ui: {}, pages: [] };
+export const emptyBrowsers: Browsers = { support: null, lanes: {}, ui: {}, pages: [], places: NO_PLACES, servers: null, reading: false };
 
 export function createBrowsers(
   ports: Ports,
@@ -41,9 +47,27 @@ export function createBrowsers(
     const all = get().ui;
     set({ ui: { ...all, [thread]: { ...all[thread], ...change } } });
   };
+  const keepPlaces = (places: BrowserPlaces) => {
+    if (places === get().places) return;
+    set({ places });
+    try { ports.preferences?.setItem(PLACES_KEY, JSON.stringify(places)); } catch { /* Kept for this session. */ }
+  };
+  /** The page last put among the recent ones, by lane: the same page told again isn't another visit. */
+  const seen = new Map<string, string>();
+  /** A page the person opened joins the recent ones once it has loaded; what an agent opens doesn't. */
+  const visit = (lane: BrowserLane) => {
+    const tab = shownTab(lane);
+    if (!tab || tab.loading || lane.agent.using) return;
+    const page = `${tab.url}\n${tab.title}`;
+    if (seen.get(lane.thread) === page) return;
+    seen.set(lane.thread, page);
+    keepPlaces(visited(get().places, tab.url, tab.title, ports.now()));
+  };
   const take = (answer: unknown) => {
     const lane = parseLane(answer);
-    if (lane) set({ lanes: { ...get().lanes, [lane.thread]: lane } });
+    if (!lane) return null;
+    set({ lanes: { ...get().lanes, [lane.thread]: lane } });
+    visit(lane);
     return lane;
   };
   /** Runs one of Rust's browser commands for the lane, keeping its answer and saying a failure in the view. */
@@ -114,6 +138,23 @@ export function createBrowsers(
       return moves;
     },
     pagePicture: async (page: string) => (await api?.pagePicture(page)) ?? null,
+
+    /** Reads what serves pages on this computer now; what was read before stays while it does, and when it can't. */
+    async readServers() {
+      if (!api || get().reading) return;
+      set({ reading: true });
+      try {
+        set({ servers: parseServers(await api.servers()) });
+      } catch {
+        set({ servers: get().servers ?? [] });
+      } finally {
+        set({ reading: false });
+      }
+    },
+    /** Bookmarks the page, or takes its bookmark away. */
+    bookmark: (address: string, title: string) => keepPlaces(toggleBookmark(get().places, address, title, ports.now())),
+    /** One recent page goes, or all of them. */
+    forgetVisits: (url?: string) => keepPlaces(forgetVisits(get().places, url)),
 
     async load() {
       if (!api) return;

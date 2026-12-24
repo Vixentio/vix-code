@@ -6,6 +6,7 @@
 //   &signedout=1             working without an account (this computer's rows only)
 //   &followup=working|ready|moved   with &open=review: a follow-up round on #128 running, finished and checked (Add to
 //                            pull request), or refused because someone else pushed to the branch
+//   &sheet=new|task         Automations: the scheduled task's sheet
 //   &measure=1               after the window drew, opens the page from New request and writes how long its first
 //                            paint took on <html data-paint-ms> (performance.now() around the change of view)
 // Rust's request store answers this computer's saved requests (three published, one cloud lane with a pull request);
@@ -49,6 +50,57 @@ function request(n: number, title: string, at: number, specs: Spec[], pull?: { n
     ...(pull ? { publication: { title, body: "", draft: !!pull.draft, status: "published" as const, requiredChecks: pull.checks, branch,
       pullRequest: { number: pull.number, url: `${PREVIEW_REPO}/pull/${pull.number}`, branch } } } : {}),
   };
+}
+
+/** The person's scheduled tasks (`?preview=automations`; none with `&empty=1`, `&sheet=new|task` opens the sheet). */
+export function previewScheduled(command: string): unknown {
+  if (command === "scheduled_save") return null;
+  if (command !== "scheduled_load") return undefined;
+  const day = 86_400_000, uuid = (n: number) => `5c1e1111-1a2b-4c3d-8e4f-0000000000${String(n).padStart(2, "0")}`;
+  const task = (n: number, more: object) => ({ id: uuid(n), project: "p-web", agent: "claudeCode", mode: "auto", hour: 9, minute: 0, weekday: 1, day: 1, enabled: true, createdAt: Date.now() - 30 * day, nextAt: Date.now() + 3 * day, ...more });
+  return { locked: false, tasks: params().get("preview") !== "automations" || params().get("empty") ? [] : [
+    task(1, { title: "Update dependencies", repeat: "weekly", text: "Update the dependencies to their latest compatible versions. Run the tests and fix what the updates break.",
+      runs: [{ at: hoursAgo(26), request: requestId(4), why: null }, { at: hoursAgo(8 * 24), request: requestId(5), why: null }, { at: hoursAgo(15 * 24), request: null, why: "busy" }] }),
+    task(2, { title: "Remove dead code", repeat: "monthly", agent: "codex", text: "Find code, files and dependencies nothing uses any more.", enabled: false, runs: [] }),
+  ] };
+}
+
+/** Settings › Account's answers: `&picture=1` has a picture, `&account=failed` can't be read, `&name=refused` isn't saved. */
+let own = { name: "Ada Lovelace" as string | null, picture: null as string | null };
+export function previewProfile(command: string, args: Record<string, unknown> | Uint8Array): unknown {
+  if (command === "local_servers") return params().get("servers") === "none" ? [] : [
+    { port: 3000, title: "Acme · Home", folder: "acme-web", process: "node" },
+    { port: 5173, title: "Vite App", folder: "acme-admin", process: "node" },
+    { port: 8080, title: null, folder: "acme-api", process: "Python" },
+    { port: 54323, title: "Supabase Studio", folder: null, process: "Docker" },
+  ];
+  if (!/^account_(profile|set_name|set_picture|clear_picture|set_password|open_web)$/.test(command)) return undefined;
+  const face = () => ({ source: own.picture ? "upload" : "initials", image: own.picture });
+  if (command === "account_profile") {
+    if (params().get("account") === "failed") throw { reason: "server", message: "Your account couldn't be read. Try again in a moment." };
+    if (params().get("picture") && !own.picture) own = { ...own, picture: drawFace() };
+    return { name: own.name, picture: face() };
+  }
+  if (command === "account_set_name") {
+    if (params().get("name") === "refused") throw { reason: "server", message: "Your name wasn't saved. Try again in a moment." };
+    own = { ...own, name: String((args as Record<string, unknown>).name).trim() || null };
+    return own.name;
+  }
+  if (command === "account_set_picture") own = { ...own, picture: drawFace() };
+  if (command === "account_clear_picture") own = { ...own, picture: null };
+  return command.endsWith("picture") ? face() : null;
+}
+function drawFace(): string {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = 96;
+  const pen = canvas.getContext("2d")!;
+  for (const [color, x, y, size] of [["#9db7c9", 48, 48, 70], ["#3a2c28", 48, 40, 25], ["#e9b99a", 48, 45, 19], ["#33523f", 48, 104, 38]] as const) {
+    pen.fillStyle = color;
+    pen.beginPath();
+    pen.arc(x, y, size, 0, Math.PI * 2);
+    pen.fill();
+  }
+  return canvas.toDataURL("image/png");
 }
 
 export function previewPullStatus(url: string): PullStatus {

@@ -34,7 +34,7 @@ import { Asks } from "./Asks.tsx";
 import { ChangeLine } from "./ChangeLine.tsx";
 import { Events, Stream } from "./Events.tsx";
 import { RequestComposer } from "./RequestComposer.tsx";
-import { TALK, Voice } from "./Voice.tsx";
+import { TALK, TALK_FOOT, TALK_WIDE, Voice } from "./Voice.tsx";
 import { LaneFindBar, REQUEST_ROW } from "./FindBar.tsx";
 import { conversationItems } from "../model/findInLane.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -130,7 +130,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
             <LessonLine request={request} />
             {/* What the person attached, over their words; each lane got its own copies (the first lane's are shown). */}
             {request.attachments && <SentAttachments items={request.attachments} thread={request.lanes[0]?.threadId ?? request.id} />}
-            <p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap">{request.instruction}</p>
+            <p className="selectable talk-words whitespace-pre-wrap">{request.instruction}</p>
             {visibility?.tone === "refused" && <p role="status" data-find-skip="" className="mt-1.5 text-xs text-fg-secondary">{visibility.text}</p>}
           </li>
           {request.cloud && (
@@ -180,7 +180,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
         </ol>
       </Stream>
       <LessonOffer id={request.id} />
-      <div className="mx-auto w-full max-w-[700px] shrink-0 px-7 pb-[18px]">
+      <div className={TALK_FOOT}><div className={TALK_WIDE}>
         {closed ? <>
           <Asks request={request} attached={false} />
           <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
@@ -192,7 +192,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
         </> : !writes ? <Asks request={request} attached={false} />
           : single ? <LaneComposer request={request} followed={followed!} above={<Asks request={request} attached />} />
           : <><Asks request={request} attached /><RequestComposer request={request} /></>}
-      </div>
+      </div></div>
       </div>
     </section>
   );

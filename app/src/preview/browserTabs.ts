@@ -1,6 +1,7 @@
 // Development only: browser tabs in the window's strip (BrowserPage.tsx), on any preview, answering as Rust would
 // (src-tauri/src/browser_tabs.rs):
 //   &web=empty            a new tab: the address and the dev servers running now (with ?preview=environment&state=running)
+//   &places=1             bookmarks and pages visited lately on the new tab
 //   &web=page             a page open
 //   &web=linked           a link of that page opened a tab after it
 //   &web=menu             the arrow beside + open over the page, which gives its place to its picture
@@ -77,6 +78,11 @@ export async function playBrowserTabs(store: Store) {
   const scene = new URLSearchParams(location.search).get("web");
   if (!scene) return;
   await pause(900);
+  if (new URLSearchParams(location.search).has("places")) {
+    store.browser.bookmark("https://github.com/acme/web/pulls", "Pull requests · acme/web");
+    store.browser.bookmark("https://linear.app/acme/team/web/active", "Web › Active issues");
+    store.browser.bookmark("https://staging.acme.test/refunds", "Refunds · Acme staging");
+  }
   store.browser.newPage();
   const { view } = store.get();
   if (scene === "empty" || view.kind !== "browser") return;

@@ -64,8 +64,12 @@ export const SETTINGS_INDEX: Partial<Record<SettingsPlace, readonly SettingsInde
     { group: "You", rows: ["Your Slack account", "Slack app", "Work updates"] },
     { group: ["How requests start and report", "Pilot"], rows: [["Which project", "Playbook"], ["Where results go", "Channel", "Thread"], "What Slack may do"] },
   ],
+  profile: [
+    { group: "You", rows: [["Picture", "Avatar", "Photo", "Profile picture"], ["Name", "Display name"]] },
+    { group: "Password", rows: [["Change password", "New password"]] },
+    { group: "Vixentio account", rows: [["Signed in", "Sign out", "Email"], ["Delete account", "Close account"], ["Not signed in", "Sign in"]] },
+  ],
   account: [
-    { group: "Vixentio account", rows: [["Signed in", "Sign out", "Email"], ["Not signed in", "Sign in"]] },
     { group: ["Invitations", "Join", "Decline"], rows: [] },
     { group: "Your teams", rows: [] },
     { group: ["Members", "Role", "Editor", "Commenter", "Viewer", "Seats", "Remove"], rows: [] },

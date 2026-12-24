@@ -577,7 +577,7 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
             else next[key] = shown.text!;
             return next;
           })} />
-        {open && thread && !thread.cloud && selected && <button type="button" className="text-fg-secondary hover:text-fg" onClick={() => laneView.quickEdit(thread.id, selected)}>Quick edit</button>}
+        {open && thread && !thread.cloud && selected && <button type="button" className="text-fg-secondary hover:text-fg" onClick={() => laneView.editFile(thread.id, selected)}>Edit file</button>}
         {ask && !collapsed && <button type="button" className="text-fg-secondary hover:text-fg" onClick={() => ask(null)}>Revert file</button>}
         <div className="ml-auto flex">
           {([-1, 1] as const).map(step => {

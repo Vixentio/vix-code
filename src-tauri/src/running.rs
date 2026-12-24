@@ -38,16 +38,16 @@ pub(crate) struct Running {
 
 /// One process as the system reports it.
 #[derive(Clone, Debug)]
-struct Process {
-    pid: i32,
+pub(crate) struct Process {
+    pub(crate) pid: i32,
     parent: i32,
     session: i32,
-    name: String,
-    cwd: Option<PathBuf>,
+    pub(crate) name: String,
+    pub(crate) cwd: Option<PathBuf>,
 }
 
 /// A name for the window: no control characters, at most 40.
-fn shown(name: &str) -> String {
+pub(crate) fn shown(name: &str) -> String {
     let name: String = name.chars().filter(|c| !c.is_control()).take(40).collect();
     if name.trim().is_empty() {
         "A program".into()
@@ -147,7 +147,7 @@ fn listening_ports(text: &str) -> HashMap<i32, Vec<u16>> {
 }
 
 /// The ports these processes listen on. Fixed words and process ids; nothing from the window or a project.
-async fn ports_of(pids: &[i32]) -> HashMap<i32, Vec<u16>> {
+pub(crate) async fn ports_of(pids: &[i32]) -> HashMap<i32, Vec<u16>> {
     let program = ["/usr/sbin/lsof", "/usr/bin/lsof"]
         .into_iter()
         .find(|path| Path::new(path).is_file());
@@ -226,7 +226,7 @@ fn process(_pid: i32) -> Option<Process> {
 }
 
 /// Every process this person's session can read.
-async fn processes() -> Vec<Process> {
+pub(crate) async fn processes() -> Vec<Process> {
     #[cfg(unix)]
     let pids = crate::terminal::session::pids;
     #[cfg(not(unix))]

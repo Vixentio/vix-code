@@ -22,7 +22,7 @@ import { useCloudTerminal } from "./useCloudTerminal.ts";
 import { Driver } from "./Team.tsx";
 import { Split } from "./Split.tsx";
 import { WorkerHeader } from "./WorkerHeader.tsx";
-import { TALK } from "./Voice.tsx";
+import { TALK, TALK_WIDE } from "./Voice.tsx";
 import { workerTask } from "../model/worker.ts";
 import { THIS_HOST, type StateWord } from "../model/words.ts";
 import { allPublished } from "../model/publication.ts";
@@ -263,7 +263,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
           <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} />
         </ol>
       </Stream>
-      <div className="mx-auto w-full max-w-[700px] shrink-0 px-5 pb-4"><LaneComposer request={request} followed={laneRef} /></div>
+      <div className="shrink-0 px-5 pb-4"><div className={TALK_WIDE}><LaneComposer request={request} followed={laneRef} /></div></div>
     </div>
   ) : <OutputBody thread={lane.thread} tab={shown} gone={gone} branch={laneBranch(request, laneRef)} review={review} onReview={onReview} big={big} name={name} />;
   const tabs: PaneTab<OutputTab | "Talk">[] = [

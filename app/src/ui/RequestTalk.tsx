@@ -33,7 +33,7 @@ export function RequestTalk({ request, said = [], continued = false }: { request
       <li key={first.id} className={`message ${arrived(first.id) ? "animate-vx-enter" : ""}`}>
         <Voice you at={first.at}>{first.to && <span className="min-w-0 truncate text-fg-tertiary">to {names.format(first.to)}</span>}</Voice>
         {first.attachments && <SentAttachments items={first.attachments} thread={first.thread} />}
-        <p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap">{first.text}</p>
+        <p className="selectable talk-words whitespace-pre-wrap">{first.text}</p>
       </li>
     );
     return (

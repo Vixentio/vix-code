@@ -1571,7 +1571,7 @@ export function teamBotRows(teams: readonly TeamBots[]): TeamBotRow[] {
   ]);
 }
 
-/** The most of this computer's bots the sidebar's Bots section shows; "All bots" opens the Bots page for the rest. */
+/** The most of this computer's bots the sidebar's Bots section shows; "All bots" opens the list to the rest. */
 export const BOTS_SHOWN = 4;
 
 /** A bot that waits on the person: it wrote to them (unread), or its last run failed or ran too long (and it isn't

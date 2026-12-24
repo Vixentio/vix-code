@@ -6,8 +6,9 @@ import { leaveSettings, matchesQuery, searchSettings, SETTINGS_NAV, SETTINGS_PLA
 
 test("Settings' column keeps its order: General, then Agents, Connections, Workspace and App", () => {
   assert.deepEqual(SETTINGS_NAV.map((group) => group.title), [null, "Agents", "Connections", "Workspace", "App"]);
-  assert.deepEqual(SETTINGS_PLACES.map((item) => item.id), ["general", "shortcuts", "agents", "accounts", "hosting", "connectors", "slack", "account", "projects", "workspaces", "team", "usage", "licences", "about"]);
-  // The account's page is named for what it holds; its old section name still opens it.
+  assert.deepEqual(SETTINGS_PLACES.map((item) => item.id), ["general", "profile", "shortcuts", "agents", "accounts", "hosting", "connectors", "slack", "account", "projects", "workspaces", "team", "usage", "licences", "about"]);
+  // The person's own page, and their teams' page, which kept its old section name.
+  assert.equal(settingsLabel("profile"), "Account");
   assert.equal(settingsLabel("account"), "Teams");
   // The team's prompts and variables are their own page, found by what it holds.
   assert.equal(settingsLabel("team"), "Team setup");
@@ -34,7 +35,7 @@ test("the search is a plain substring, case-insensitive, over names, groups and 
   // The Slack app has its own page; a bot's Slack account stays on Connectors.
   assert.deepEqual(searchSettings("Slack"), ["connectors", "slack"]);
   assert.deepEqual(searchSettings("pilot"), ["slack"]);
-  assert.deepEqual(searchSettings("sign out"), ["account"]);
+  for (const term of ["sign out", "change password", "display name", "avatar", "delete account"]) assert.deepEqual(searchSettings(term), ["profile"], term);
   for (const term of ["Invite", "Pending invites", "Members", "Seats", "Commenter", "Revoke", "Your teams"]) {
     assert.deepEqual(searchSettings(term), ["account"], `Teams' people: ${term}`);
   }

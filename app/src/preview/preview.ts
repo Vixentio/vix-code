@@ -81,7 +81,7 @@
 //                       &hostrun=share|shared|refused|continue|quit for hosted result actions and the review-only tray report.
 //                       &nofolder=1: on, but no registered folder is a clone of a team project, so no team is reported)
 //   &notes=1            what the person wrote about their computers, in any scenario; =unread: their others can't be read
-//   ?preview=settings   Settings (&section=general|agents|accounts|connectors|slack|projects|hosting|account|teams|about|licences; &update=ready|failed|unset for Updates;
+//   ?preview=settings   Settings (&section=general|agents|accounts|connectors|slack|projects|hosting|profile|account|teams|about|licences; &update=ready|failed|unset for Updates;
 //                       &login=on|off|approval|unavailable|fails for Launch at login; &q=words types them into the settings search;
 //                       &awake=off|unavailable|approval|waiting|battery|on|problem|fails for Keep awake with the lid closed,
 //                       whose "on" also shows the status bar's "Keeping awake")
@@ -151,7 +151,7 @@ import { requestTree } from "../ui/selectors.ts";
 import { botsPreview, seedBots } from "./bots.ts";
 import { handleComfortIpc, seedComfort } from "./comfort.ts";
 import { localBotsOld, localBotsSharing, NORTH_PROJECT, openPreviewCard, previewLocalBots, seedLocalBots } from "./localBots.ts";
-import { previewPages, previewPullStatus, seedPages } from "./pages.ts";
+import { previewPages, previewProfile, previewPullStatus, previewScheduled, seedPages } from "./pages.ts";
 import { previewFolderTry } from "./folderTry.ts";
 import { BASE_COMMANDS, previewBase, previewBaseMerge } from "./baseSync.ts";
 import { previewMergeCommand } from "./mergeRequest.ts";
@@ -1576,6 +1576,10 @@ export function installPreview(): string {
       if (page !== undefined) return page;
       const goals = previewGoals(command);
       if (goals !== undefined) return goals;
+      const scheduled = previewScheduled(command);
+      if (scheduled !== undefined) return scheduled;
+      const profile = previewProfile(command, a);
+      if (profile !== undefined) return profile;
       const night = previewNight(command);
       if (night !== undefined) return night;
       const variables = previewVariables(command, a);
@@ -2421,7 +2425,7 @@ async function seedScenario(store: Store, scenario: string) {
     if (section === "connectors" && !store.get().account?.signedIn) store.useLocally();
     // Old names open their pages too: `teams` is the account's page.
     store.show({ kind: "settings", section: section === "teams" ? "account" : section === "shortcuts" || section === "agents" || section === "accounts" || section === "projects" || section === "hosting" ||
-      section === "connectors" || section === "slack" || section === "account" || section === "about" || section === "licences" || section === "team" ? section : "general" });
+      section === "connectors" || section === "slack" || section === "account" || section === "profile" || section === "about" || section === "licences" || section === "team" ? section : "general" });
     if (section === "connectors") openPreviewCard();
     // `&q=…`: the settings search, typed.
     const typed = new URLSearchParams(location.search).get("q");

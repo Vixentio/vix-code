@@ -1,16 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { children, toDraft, commitPrompt } from "../src/model/files.ts";
-import { checkedText } from "../src/fileStore.ts";
+import { toDraft, commitPrompt } from "../src/model/files.ts";
+import { checkedText, diskText, editorText } from "../src/fileStore.ts";
+import { findFiles, folderIndex, foldersOf, treeRows } from "../src/model/fileTree.ts";
 
-test("tree collapses folders and marks changes below them", () => {
-  const files = ["src/a.ts", "src/b.ts", "README.md"];
-  assert.deepEqual(children(files, { "src/a.ts": " M" }, "", ""), [
-    { path: "src", directory: true, changed: true },
-    { path: "README.md", directory: false, changed: false },
+test("the file tree joins folders that hold only the next, and marks changes on the way down", () => {
+  const files = ["src/server/a.ts", "src/server/b10.ts", "src/server/b2.ts", "README.md"];
+  const index = folderIndex(files);
+  assert.deepEqual(treeRows(index, new Set(), { "src/server/a.ts": " M" }), [
+    { path: "src/server", name: "src/server", depth: 0, open: false, change: "in" },
+    { path: "README.md", name: "README.md", depth: 0, open: null, change: null },
   ]);
-  assert.equal(children(files, {}, "", "A.TS")[0]?.path, "src/a.ts");
-  assert.equal(children(files, {}, "src", "").length, 2);
+  assert.deepEqual(treeRows(index, new Set(["src/server"]), {}).map(({ name, depth }) => [name, depth]),
+    [["src/server", 0], ["a.ts", 1], ["b2.ts", 1], ["b10.ts", 1], ["README.md", 0]]);
+  assert.deepEqual(foldersOf("src/server/a.ts"), ["src", "src/server"]);
+});
+
+test("finding a file puts names before folders", () => {
+  const files = ["money/index.ts", "src/money.ts", "src/old-money.ts", "README.md"];
+  assert.deepEqual(findFiles(files, "money", 5).found, ["src/money.ts", "src/old-money.ts", "money/index.ts"]);
+  assert.deepEqual(findFiles(files, "src mon", 1), { found: ["src/money.ts"], more: 1 });
+});
+
+test("an edited text keeps the file's own line ends", () => {
+  assert.equal(editorText("a\r\nb"), "a\nb");
+  assert.equal(diskText("a\r\nb", "a\nc"), "a\r\nc");
+  assert.equal(diskText("a\nb", "a\nc"), "a\nc");
 });
 
 test("quotes keep the draft and never silently truncate a file", () => {

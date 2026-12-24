@@ -67,7 +67,7 @@ import {
 const teamKeyOf = (project: TeamProject) => `${project.share}:${project.project}`;
 
 /** The page's one reading width: the words in the middle and the box at the foot line up, centred. */
-const COLUMN = "mx-auto w-full max-w-[720px]";
+const COLUMN = "mx-auto w-full max-w-[920px]";
 
 /** The app's preferences, as the store keeps them (main.tsx's `preferences` port is the webview's storage). */
 function preferences(): Preferences | undefined {

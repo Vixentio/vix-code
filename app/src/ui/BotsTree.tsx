@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 
 import { characterOf } from "../model/avatars.ts";
 import {
-  BOTS_SHOWN, botsCount, botsCountTitle, botsSection, botsSectionOpen, botsWaiting, localBotRowTitle, localBotRowWords, rememberBotsSection,
+  BOTS_SHOWN, botsCount, botsInOrder, botsCountTitle, botsSection, botsSectionOpen, botsWaiting, localBotRowTitle, localBotRowWords, rememberBotsSection,
   shortAge, teamBotRows, whenWord, type LocalBot, type TeamBotRow,
 } from "../model/localBots.ts";
 import { BotAvatar } from "./BotAvatar.tsx";
@@ -21,7 +21,7 @@ const BOT_ROW = "min-h-[34px]! gap-2.5!";
 /**
  * The sidebar's bots, compact: a face, a name, and at the right when it last ran, or the working Cube. At most four: the
  * ones on this computer first (those that need you, then the most recent; `botsSection`), then the teams'. "All bots"
- * opens the Bots page for the rest. The label folds it all (remembered between launches); its "+" makes a new bot. What a
+ * opens the list downwards to every one. The label folds it all (remembered between launches); its "+" makes a new bot. What a
  * bot did, its settings and its runs are on its own page.
  */
 export function BotsTree() {
@@ -37,24 +37,26 @@ export function BotsTree() {
   // The section's fold is remembered between launches (the tree's own folds last while the app runs).
   const [open, setOpen] = useState(() => botsSectionOpen(uiPreferences()));
   const fold = { open, set: (next: boolean) => { setOpen(next); rememberBotsSection(uiPreferences(), next); } };
+  // "All bots" opens the list downwards, right here.
+  const [all, setAll] = useState(false);
   if (!available && !signedIn) return null;
   const selected = view.kind === "bots" ? view.select ?? null : null;
-  const shared = teams.slice(0, BOTS_SHOWN - section.shown.length);
+  const here = all ? botsInOrder(local) : section.shown;
+  const shared = all ? teams : teams.slice(0, BOTS_SHOWN - section.shown.length);
   // The page's own count (botsCount): this computer's bots and the teams' that are on.
   const total = botsCount(local, teamBots);
-  const hidden = section.hidden + teams.length - shared.length;
+  const more = all || section.hidden + teams.length > shared.length;
   // Folded, the label says how many of this computer's bots wait on the person, so one that does isn't out of sight.
   const waiting = fold.open ? 0 : botsWaiting(local);
   return (
     <TreeItem id="bots" name={rowName("Bots", waiting ? `${waiting} ${waiting === 1 ? "bot needs" : "bots need"} you` : null)} className={`${SECTION} tree-quiet`} rowClassName={`group ${SECTION_HEAD}`} fold={fold}
       row={<SectionHead label="Bots" fold={fold} action={{ label: "New bot", run: () => store.localBots.openSheet(), icon: <Plus size={14} /> }} note={<NeedsCount count={waiting} />} />}>
-      {section.shown.map((bot) => <LocalRow key={bot.id} bot={bot} open={openBot === bot.id} />)}
+      {here.map((bot) => <LocalRow key={bot.id} bot={bot} open={openBot === bot.id} />)}
       {shared.map((row) => <TeamRow key={row.key} row={row} open={selected === row.key} />)}
-      {hidden > 0 && (
-        <TreeItem id="bots-all" name={rowName("All bots", total)} title={botsCountTitle(local, teamBots)}
-          rowClassName="text-xs text-fg-tertiary hover:text-fg-secondary"
-          current={view.kind === "bots" && !selected} onActivate={() => store.show({ kind: "bots" })}
-          row={<><span className="pl-[34px]">All bots</span><span aria-hidden className="ml-auto tabular-nums">{total}</span></>} />
+      {more && (
+        <TreeItem id="bots-all" name={all ? "Show fewer bots" : rowName("All bots", total)} title={all ? undefined : botsCountTitle(local, teamBots)}
+          rowClassName="text-xs text-fg-tertiary hover:text-fg-secondary" onActivate={() => setAll(!all)}
+          row={<><span className="pl-[34px]">{all ? "Show fewer" : "All bots"}</span>{!all && <span aria-hidden className="ml-auto tabular-nums">{total}</span>}</>} />
       )}
     </TreeItem>
   );

@@ -1,35 +1,34 @@
-import { BusyRing, Button, OBJECT, OBJECT_QUIET, StateGlyph, StatusDot } from "@vixentio/ui";
-import { CalendarClock, Cloud, ExternalLink, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, Trash2, Webhook, Zap } from "lucide-react";
+import { Button, ICON_TRIGGER, Menu, MenuItem, StateGlyph, StatusDot } from "@vixentio/ui";
+import { Bot, CalendarClock, ChevronLeft, Cloud, Ellipsis, ExternalLink, KeyRound, Pause, Pencil, Play, Plus, RefreshCw, Trash2, Webhook, Zap } from "lucide-react";
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import {
   botState, costWord, dayWord, fromWord, lastWord, reachWord, runWord, runsByItselfWord,
-  type Bot, type Routine, type RoutineRun, type TeamAgent, type TeamBots,
+  type Bot as TeamBot, type Routine, type RoutineRun, type TeamAgent, type TeamBots,
 } from "../model/bots.ts";
 import { MAXIMUM_PROJECTS } from "../botStore.ts";
 import { canRunNow, routineRights } from "../model/routineEdit.ts";
-import { ago, THIS_HOST } from "../model/words.ts";
+import { ago } from "../model/words.ts";
 import { CloudEnvLink } from "./CloudEnvironment.tsx";
+import { EmptyState } from "./EmptyState.tsx";
 import { RoutineSheet } from "./RoutineSheet.tsx";
 import { RoutineTriggers } from "./RoutineTriggers.tsx";
 import { isTypingTarget } from "./shortcuts.ts";
-import { botsCount, botsCountTitle, statusLine } from "../model/localBots.ts";
+import { botsCount, botsCountTitle, botsInOrder, botStateWord, cadenceWord, statusLine } from "../model/localBots.ts";
 import { characterOf } from "../model/avatars.ts";
 import { LocalFace, UPDATE_ENGINE } from "./BotHome.tsx";
 import { BotAvatar } from "./BotAvatar.tsx";
 import { useStore } from "./useStore.ts";
 
-/** What Bots are, said wherever the page has none to show. */
-const WHAT_BOTS_ARE = `Your team’s bots are its always-on automations: routines that make a request on a schedule or when their webhook is called, and team agents with their own key. They run in the cloud, not on ${THIS_HOST.inSentence}.`;
 const MADE_ON_WEB = "Webhook routines and team agents are made and changed in Vixentio on the web.";
 
-const keyOf = (bot: Bot) => `${bot.kind}:${bot.id}`;
+const keyOf = (bot: TeamBot) => `${bot.kind}:${bot.id}`;
 const HEADING = "mt-8 mb-1 text-xs font-medium text-fg-secondary";
 
 /**
- * The teams' bots: routines and team agents, grouped by team, with the selected one beside the list. Keyboard first:
- * ↑ ↓ move through the list, R runs the selected routine now, N makes a new routine. Run now, Pause, Pause all and
- * changing a schedule routine are offered only where the server says this person may; it decides again on every call.
+ * All bots in one list going down the page: this computer's, then each team's routines and agents. A row says its name,
+ * what it does and when it runs; choosing one opens it on the whole page. ↑ ↓ move through the list, N makes a new
+ * routine, and R runs an open one. What the person may do is the server's word; it decides again on every call.
  */
 export function Bots() {
   const [state, store] = useStore();
@@ -41,197 +40,150 @@ export function Bots() {
     if (signedIn) void store.bots.load();
   }, [signedIn, store]);
 
-  const ordered = useMemo(() => bots.teams.flatMap((team) => [...team.routines, ...team.agents]), [bots.teams]);
+  const teams = signedIn ? bots.teams : [];
+  const ordered = useMemo(() => teams.flatMap((team) => [...team.routines, ...team.agents]), [signedIn, bots.teams]);
+  // A team bot, or a team's event triggers (`triggers:<share>[:<project>]`), chosen here, in the tree or by a link.
   const asked = state.view.kind === "bots" ? state.view.select ?? null : null;
-  const [selectedKey, setSelectedKey] = useState<string | null>(asked);
-  // A team bot (or `triggers:<share>[:<project>]`) chosen in the tree or preview opens here.
-  useEffect(() => { if (asked) setSelectedKey(asked); }, [asked]);
-  const triggersMatch = selectedKey?.startsWith("triggers:") ? selectedKey.slice("triggers:".length).split(":") : null;
-  const triggersTeam = triggersMatch ? bots.teams.find((t) => t.share === triggersMatch[0]) ?? null : null;
-  const triggersProject = triggersMatch?.[1] || undefined;
-  const selected = triggersTeam ? null : ordered.find((bot) => keyOf(bot) === selectedKey) ?? ordered[0] ?? null;
-  const team = triggersTeam ?? (selected ? bots.teams.find((t) => t.share === selected.share) ?? null : null);
-  const list = useRef<HTMLDivElement>(null);
-  // The team a new routine goes in: the selected bot's, when the person may make one there, else the first that lets them.
-  const newTeam = (team?.canEdit && state.teamProjects.some((l) => l.share === team.share) ? team : null)
-    ?? bots.teams.find((t) => t.canEdit && state.teamProjects.some((l) => l.share === t.share)) ?? null;
+  const show = (select?: string) => { store.bots.closeSheet(); store.show(select ? { kind: "bots", select } : { kind: "bots" }); };
+  const [triggersShare, triggersProject] = asked?.startsWith("triggers:") ? asked.slice("triggers:".length).split(":") : [];
+  const triggersTeam = triggersShare ? teams.find((t) => t.share === triggersShare) ?? null : null;
+  const selected = ordered.find((bot) => keyOf(bot) === asked) ?? null;
+  const team = triggersTeam ?? (selected ? teams.find((t) => t.share === selected.share) ?? null : null);
+  const hasProjects = (t: TeamBots) => state.teamProjects.some((link) => link.share === t.share);
+  // The team a new routine goes in: the open bot's, when the person may make one there, else the first that lets them.
+  const newTeam = [...(team ? [team] : []), ...teams].find((t) => t.canEdit && hasProjects(t)) ?? null;
 
-  // The routine being changed, or one just made, is selected once the list holds it.
+  // The routine being changed, or one just made, opens once the list holds it.
   const made = bots.sheet?.mode === "edit" ? bots.sheet.trigger : bots.result?.id;
+  const opened = useRef(made);
   useEffect(() => {
-    if (made && ordered.some((bot) => bot.kind === "routine" && bot.id === made)) setSelectedKey(`routine:${made}`);
-  }, [made, ordered]);
+    if (!made || made === opened.current || !ordered.some((bot) => bot.kind === "routine" && bot.id === made)) return;
+    opened.current = made;
+    store.show({ kind: "bots", select: `routine:${made}` });
+  }, [made, ordered, store]);
 
-  // N makes a new routine anywhere on the page, unless typing or a sheet is already open.
+  // N makes a new routine anywhere on the page, and R runs the open one, unless typing or a sheet is already open.
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
-      if ((event.key !== "n" && event.key !== "N") || event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented) return;
-      if (isTypingTarget(event.target) || store.get().bots.sheet || !newTeam) return;
+      if (event.repeat || event.metaKey || event.ctrlKey || event.altKey || event.defaultPrevented || isTypingTarget(event.target) || store.get().bots.sheet) return;
+      const key = event.key.toLowerCase();
+      if (key === "n" && newTeam) store.bots.openNew(newTeam.share);
+      else if (key === "r" && selected?.kind === "routine" && team && canRunNow(selected, team) && !store.get().bots.pending) void store.bots.runNow(selected.id);
+      else return;
       event.preventDefault();
-      store.bots.openNew(newTeam.share);
     };
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [newTeam?.share, store]);
+  }, [newTeam?.share, selected, team, store]);
 
   useEffect(() => {
     if (selected?.kind === "routine" && !bots.runs[selected.id]) void store.bots.runs(selected.id);
   }, [selected?.kind, selected?.id]);
 
-  const focusRow = (bot: Bot) => {
-    setSelectedKey(keyOf(bot));
-    list.current?.querySelector<HTMLElement>(`[data-row="${CSS.escape(keyOf(bot))}"]`)?.focus();
-  };
+  if (bots.sheet || selected || triggersTeam) return (
+    <Page>
+      <button type="button" onClick={() => show()} className="-ml-1.5 mb-5 flex h-7 items-center gap-1 rounded-control px-1.5 text-[13px] text-fg-secondary hover:bg-hover hover:text-fg">
+        <ChevronLeft size={14} aria-hidden />All bots</button>
+      {bots.sheet ? <RoutineSheet sheet={bots.sheet} /> : triggersTeam ? (
+        <RoutineTriggers
+          key={asked}
+          share={triggersTeam.share}
+          teamTitle={triggersTeam.teamTitle}
+          role={triggersTeam.role}
+          projects={state.teamProjects.filter((l) => l.share === triggersTeam.share)}
+          initialProject={triggersProject}
+        />
+      ) : selected && team && (selected.kind === "routine"
+        ? <RoutineDetail key={selected.id} routine={selected} team={team} onOpenTriggers={() => show(`triggers:${selected.share}:${selected.project}`)} />
+        : <AgentDetail key={selected.id} agent={selected} team={team} />)}
+    </Page>
+  );
 
-  function onListKey(event: KeyboardEvent) {
-    if (isTypingTarget(event.target) || !ordered.length || event.metaKey || event.ctrlKey || event.altKey) return;
-    const index = selected ? ordered.indexOf(selected) : -1;
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
-      event.preventDefault();
-      const next = ordered[Math.min(ordered.length - 1, Math.max(0, index + (event.key === "ArrowDown" ? 1 : -1)))];
-      if (next) focusRow(next);
-    } else if ((event.key === "r" || event.key === "R") && !event.repeat && selected?.kind === "routine" && team
-      && canRunNow(selected, team) && !bots.pending) {
-      event.preventDefault();
-      void store.bots.runNow(selected.id);
-    }
-  }
-
-  // The page's count is the sidebar's Show all's (botsCount): this computer's bots and the teams' that are on.
-  const local = state.engine.features?.bots === "available" ? state.localBots.list : [];
-  const teams = signedIn ? bots.teams : [];
+  // The page's count is the sidebar's (botsCount): this computer's bots and the teams' that are on.
+  const available = state.engine.features?.bots === "available";
+  const local = available ? state.localBots.list : [];
   const total = botsCount(local, teams);
-  const count = total > 0 && <span className="text-fg-tertiary tabular-nums" title={botsCountTitle(local, teams)}>{total}</span>;
-
-  if (!signedIn) {
-    return <Page><header className="flex items-center gap-2 px-3"><h1 className="title-pane">Bots</h1>{count}</header><LocalSection />
-      <p className="mt-6 px-3 text-fg-secondary">Sign in to see your team’s bots. {WHAT_BOTS_ARE}</p></Page>;
-  }
-
-  const loadedNothing = bots.loadedAt !== null && !bots.teams.length;
-  const header = (
-    <header className="flex items-center gap-2 px-3">
-      <h1 className="title-pane">Bots</h1>
-      {count}
-      <span className="ml-auto flex items-center gap-2">
-        {bots.loadedAt !== null && <span className="text-xs text-fg-tertiary">Updated {ago(bots.loadedAt)}</span>}
-        <Button size="sm" variant="plain" disabled={bots.loading} aria-label="Refresh" title="Refresh" onClick={() => void store.bots.load()}>
-          <RefreshCw size={13} className={bots.loading ? "animate-spin" : ""} />
-        </Button>
-      </span>
-    </header>
-  );
-
-  if (bots.failure && !bots.teams.some((t) => t.routines.length || t.agents.length)) {
-    return <Page>{header}<p role="alert" className="mt-3 px-3 text-danger">{bots.failure}</p></Page>;
-  }
-  if (!ordered.length && !bots.sheet && !triggersTeam) {
-    const why = loadedNothing ? "You’re not in a team with projects yet." : bots.loadedAt === null ? "Reading your teams’ bots…" : "Your teams have no bots yet.";
-    const triggerTarget = bots.teams.find((t) => state.teamProjects.some((l) => l.share === t.share)) ?? null;
-    return (
-      <Page>
-        {header}
-        <LocalSection />
-        <div className="mt-6 flex max-w-[60ch] flex-col gap-3 px-3 text-fg-secondary">
-          <p className="text-fg">{why}</p>
-          {bots.loadedAt !== null && <><p>{WHAT_BOTS_ARE}</p><p>{MADE_ON_WEB}</p></>}
-          <span className="flex flex-wrap gap-2">
-            {newTeam && <Button size="sm" onClick={() => store.bots.openNew(newTeam.share)}><Plus size={13} />New routine</Button>}
-            {triggerTarget && <Button size="sm" onClick={() => setSelectedKey(`triggers:${triggerTarget.share}`)}><Zap size={13} />Event triggers</Button>}
-          </span>
-          {bots.teams.flatMap((t) => t.problems).slice(0, 2).map((problem) => <p key={problem} className="text-danger">{problem}</p>)}
-        </div>
-      </Page>
-    );
-  }
-
   return (
-    <section aria-label="Bots" className="flex h-full min-h-0">
-      <div className="flex w-[clamp(260px,34%,360px)] shrink-0 flex-col overflow-auto border-r border-hairline pt-5 pb-10 pl-3 pr-2">
-        {header}
-        <p className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 px-3 text-xs text-fg-tertiary">
-          <span className="flex items-center gap-1.5 whitespace-nowrap"><kbd>↑</kbd><kbd>↓</kbd>Move</span>
-          <span className="flex items-center gap-1.5 whitespace-nowrap"><kbd>R</kbd>Run now</span>
-          {newTeam && <span className="flex items-center gap-1.5 whitespace-nowrap"><kbd>N</kbd>New routine</span>}
-        </p>
-        {bots.truncated && <p className="mt-2 px-3 text-xs text-fg-secondary">Showing routines from {MAXIMUM_PROJECTS} of your {state.teamProjects.length} team projects.</p>}
-        <LocalSection />
-        <div ref={list} onKeyDown={onListKey}>
-          {bots.teams.map((t) => (
-            <TeamGroup
-              key={t.share}
-              team={t}
-              selected={selected}
-              triggersOpen={triggersTeam?.share === t.share}
-              onSelect={(bot) => setSelectedKey(keyOf(bot))}
-              onOpenTriggers={() => {
-                store.bots.closeSheet();
-                setSelectedKey(`triggers:${t.share}`);
-              }}
-            />
-          ))}
-        </div>
+    <Page>
+      <header className="mb-4 flex min-h-8 items-center gap-2 px-3">
+        <h1 className="title-pane">Bots</h1>
+        {total > 0 && <span className="text-fg-tertiary tabular-nums" title={botsCountTitle(local, teams)}>{total}</span>}
+        <span className="ml-auto flex items-center gap-1">
+          {signedIn && <Button size="sm" variant="plain" disabled={bots.loading} aria-label="Refresh"
+            title={bots.loadedAt === null ? "Refresh" : `Refresh. Updated ${ago(bots.loadedAt)}`} onClick={() => void store.bots.load()}>
+            <RefreshCw size={13} className={bots.loading ? "animate-spin motion-reduce:animate-none" : ""} />
+          </Button>}
+          {available && <Button variant="quiet" onClick={() => store.localBots.openSheet()}><Plus size={13} aria-hidden />New bot</Button>}
+        </span>
+      </header>
+      <div onKeyDown={moveInList}>
+        <LocalBots />
+        {teams.map((t) => <TeamGroup key={t.share} team={t} hasProjects={hasProjects(t)} onOpen={show} />)}
       </div>
-      <div className="min-w-0 flex-1 overflow-auto px-6 pt-5 pb-16">
-        {bots.sheet ? <RoutineSheet sheet={bots.sheet} /> : triggersTeam ? (
-          <RoutineTriggers
-            key={`${triggersTeam.share}:${triggersProject ?? ""}`}
-            share={triggersTeam.share}
-            teamTitle={triggersTeam.teamTitle}
-            role={triggersTeam.role}
-            projects={state.teamProjects.filter((l) => l.share === triggersTeam.share)}
-            initialProject={triggersProject}
-          />
-        ) : selected && team && (selected.kind === "routine"
-          ? <RoutineDetail key={selected.id} routine={selected} team={team} onOpenTriggers={() => setSelectedKey(`triggers:${routineShareProject(selected)}`)} />
-          : <AgentDetail key={selected.id} agent={selected} team={team} />)}
-      </div>
-    </section>
+      {bots.failure && <p role="alert" className="mt-6 px-3 text-danger">{bots.failure}</p>}
+      {!signedIn && <p className="mt-6 px-3 text-xs text-fg-tertiary">Sign in to see your team’s bots here too.</p>}
+      {bots.truncated && <p className="mt-6 px-3 text-xs text-fg-tertiary">Showing routines from {MAXIMUM_PROJECTS} of your {state.teamProjects.length} team projects.</p>}
+    </Page>
   );
-}
-
-function routineShareProject(routine: Routine): string {
-  return `${routine.share}:${routine.project}`;
 }
 
 function Page({ children }: { children: ReactNode }) {
   return (
-    <section aria-label="Bots" className="h-full overflow-auto px-8">
-      <div className="mx-auto w-full max-w-[720px] pt-10 pb-24">{children}</div>
+    <section aria-label="Bots" className="@container h-full overflow-auto px-6">
+      <div className="mx-auto w-full max-w-[880px] pt-8 pb-24">{children}</div>
     </section>
   );
 }
 
-function TeamGroup({
-  team, selected, triggersOpen, onSelect, onOpenTriggers,
-}: {
-  team: TeamBots; selected: Bot | null; triggersOpen: boolean; onSelect: (bot: Bot) => void; onOpenTriggers: () => void;
-}) {
+/** ↑ ↓ move between the list's rows; Return opens the one with the focus. */
+function moveInList(event: KeyboardEvent<HTMLElement>) {
+  if ((event.key !== "ArrowDown" && event.key !== "ArrowUp") || !(event.target as HTMLElement).matches("[data-row]")) return;
+  event.preventDefault();
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>("[data-row]")];
+  rows[rows.indexOf(event.target as HTMLElement) + (event.key === "ArrowDown" ? 1 : -1)]?.focus();
+}
+
+/** One bot: its face, its name over what it does, and at the right when it runs, or what's wrong. */
+function Row({ id, face, name, line, end, onOpen }: { id: string; face: ReactNode; name: string; line: string; end: ReactNode; onOpen: () => void }) {
+  return (
+    <li>
+      <button type="button" data-row={id} onClick={onOpen}
+        className="flex w-full min-w-0 items-center gap-3.5 rounded-card px-3 py-2.5 text-left hover:bg-hover focus-visible:bg-hover">
+        {face}
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium text-fg">{name}</span>
+          {line && <span className="truncate text-[13px] text-fg-secondary">{line}</span>}
+        </span>
+        <span className="flex max-w-[45%] shrink-0 items-center gap-2 text-xs text-fg-tertiary">{end}</span>
+      </button>
+    </li>
+  );
+}
+
+function TeamGroup({ team, hasProjects, onOpen }: { team: TeamBots; hasProjects: boolean; onOpen: (select: string) => void }) {
   const [state, store] = useStore();
   const { pending, result } = state.bots;
   const [confirming, setConfirming] = useState(false);
   const paused = team.pause?.paused;
   const busy = pending === team.share;
   const said = result?.id === team.share ? result : null;
-  const hasProjects = state.teamProjects.some((link) => link.share === team.share);
-  const empty = !team.routines.length && !team.agents.length;
+  const list = [...team.routines, ...team.agents];
+  const mayAdd = team.canEdit && hasProjects;
   return (
     <section aria-labelledby={`bots-${team.share}`} className="mt-6">
       <div className="flex min-h-7 items-center gap-2 px-3">
-        <h2 id={`bots-${team.share}`} className="min-w-0 truncate text-xs font-medium text-fg-secondary">{team.teamTitle}</h2>
+        <h2 id={`bots-${team.share}`} className="min-w-0 truncate text-xs font-medium text-fg-tertiary">{team.teamTitle}</h2>
         {paused && <StatusDot tone="done" word="Agents paused" className="text-xs" />}
         <span className="ml-auto flex shrink-0 items-center gap-1">
-          {team.canEdit && state.teamProjects.some((link) => link.share === team.share) && (
-            <Button size="sm" variant="plain" disabled={!!state.bots.sheet?.saving} title="New routine (N)" aria-label={`New routine in ${team.teamTitle}`}
-              onClick={() => store.bots.openNew(team.share)}>
-              <Plus size={13} />New routine
-            </Button>
-          )}
-          {!paused && team.pause?.canPause && !confirming && (
-            <Button size="sm" variant="plain" disabled={!!pending} onClick={() => setConfirming(true)}>Pause all</Button>
-          )}
           {paused && team.pause?.canResume && (
             <Button size="sm" variant="plain" disabled={!!pending} onClick={() => void store.bots.resumeAll(team.share)}>Resume</Button>
+          )}
+          {(mayAdd || hasProjects || (!paused && team.pause?.canPause)) && (
+            <Menu label={`${team.teamTitle}’s bots`} triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={15} aria-hidden />} place="below-right" width="w-52">
+              {mayAdd && <MenuItem disabled={!!state.bots.sheet?.saving} onClick={() => store.bots.openNew(team.share)}><Plus size={14} aria-hidden />New routine<kbd className="ml-auto">N</kbd></MenuItem>}
+              {hasProjects && <MenuItem onClick={() => onOpen(`triggers:${team.share}`)}><Zap size={14} aria-hidden />Event triggers</MenuItem>}
+              {!paused && team.pause?.canPause && <MenuItem disabled={!!pending} onClick={() => setConfirming(true)}><Pause size={14} aria-hidden />Pause all…</MenuItem>}
+            </Menu>
           )}
         </span>
       </div>
@@ -252,56 +204,43 @@ function TeamGroup({
       )}
       {said && <p role="status" className={`px-3 text-xs ${said.tone === "failed" ? "text-danger" : "text-fg-secondary"}`}>{said.word}</p>}
       {team.problems.map((problem) => <p key={problem} className="px-3 text-xs text-danger">{problem}</p>)}
-      {empty && !team.problems.length && <p className="px-3 py-1.5 text-xs text-fg-tertiary">No bots in this team yet.</p>}
-      <ul className="mt-1 flex flex-col gap-0.5">
-        {hasProjects && (
-          <li>
-            <button
-              type="button"
-              aria-current={triggersOpen ? "true" : undefined}
-              onClick={onOpenTriggers}
-              className={`flex w-full min-w-0 items-center gap-3 px-2.5 py-2 text-left ${triggersOpen ? OBJECT : `${OBJECT_QUIET} hover:bg-hover`}`}
-            >
-              <span className="flex size-10 shrink-0 items-center justify-center rounded-full border border-hairline bg-surface-raised text-fg-secondary">
-                <Zap size={16} aria-hidden />
-              </span>
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-[13px] font-medium text-fg">Event triggers</span>
-                <span className="truncate text-xs text-fg-secondary">GitHub events, webhooks and deliveries</span>
-              </span>
-            </button>
-          </li>
-        )}
-        {[...team.routines, ...team.agents].map((bot) => (
-          <li key={keyOf(bot)}><BotRow bot={bot} team={team} current={selected === bot} onSelect={onSelect} /></li>
-        ))}
-      </ul>
+      {!list.length && !team.problems.length && <p className="px-3 py-1.5 text-[13px] text-fg-tertiary">No bots in this team yet.</p>}
+      <ul>{list.map((bot) => {
+        const key = keyOf(bot);
+        const now = botState(bot, team.pause);
+        const well = now.word === "On";
+        const [name, line, when] = bot.kind === "routine" ? [bot.title, bot.projectName, bot.when] : [bot.name, bot.role || reachWord(bot.reach), "When asked"];
+        return <Row key={key} id={key} name={name} line={line} onOpen={() => onOpen(key)}
+          face={<BotAvatar character={characterOf(bot.id)} size={36} ring={now.tone === "failed" ? "failed" : null} />}
+          end={well ? <span className="truncate">{when}</span> : <StatusDot tone={now.tone} word={now.word} />} />;
+      })}</ul>
     </section>
   );
 }
 
-function BotRow({ bot, team, current, onSelect }: { bot: Bot; team: TeamBots; current: boolean; onSelect: (bot: Bot) => void }) {
-  const state = botState(bot, team.pause);
-  // The dot already says Paused: the line says why (by whom, or the reason it paused itself).
-  const detail = bot.kind === "routine" ? (bot.enabled ? bot.when : bot.pausedWord?.replace(/^Paused:? ?/, "") || bot.when)
-    : bot.role || reachWord(bot.reach);
+/** Bots on this computer; each opens its own page. */
+function LocalBots() {
+  const [state, store] = useStore();
+  const { list, loadedAt, failure } = state.localBots;
+  if (state.engine.features?.bots !== "available") return <p className="px-3 py-1.5 text-[13px] text-fg-tertiary">{UPDATE_ENGINE}</p>;
+  if (failure) return <p role="alert" className="px-3 text-[13px] text-danger">{failure}</p>;
+  if (loadedAt === null) return <p className="px-3 py-1.5 text-[13px] text-fg-tertiary">Reading your bots…</p>;
+  if (!list.length) return <EmptyState icon={Bot} title="No bots on this computer yet" className="py-14"
+    action={<Button onClick={() => store.localBots.openSheet()}><Plus size={13} aria-hidden />New bot</Button>}>
+    A bot reads what you choose, such as your mail or your pull requests, and writes to you when something matters.
+  </EmptyState>;
   return (
-    <button type="button" data-row={keyOf(bot)} tabIndex={current ? 0 : -1} aria-current={current ? "true" : undefined}
-      className={`flex w-full min-w-0 items-center gap-3 px-2.5 py-2 text-left ${current ? OBJECT : `${OBJECT_QUIET} hover:bg-hover`}`}
-      onFocus={() => onSelect(bot)} onClick={() => onSelect(bot)}>
-      <BotAvatar character={characterOf(bot.id)} size={40} ring={state.tone === "failed" ? "failed" : null} />
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="flex min-w-0 items-baseline gap-2">
-          <span className="truncate text-[13px] font-medium text-fg">{bot.kind === "routine" ? bot.title : bot.name}</span>
-          {bot.kind === "routine" && <span className="ml-auto shrink-0 truncate font-mono text-[11px] text-fg-tertiary">{bot.projectName}</span>}
-        </span>
-        <span className="flex min-w-0 items-center gap-1.5 text-xs">
-          <StatusDot tone={state.tone} word={state.word} className="shrink-0" />
-          <span className="text-fg-tertiary">·</span>
-          <span className="truncate text-fg-secondary">{detail}</span>
-        </span>
-      </span>
-    </button>
+    <ul>{botsInOrder(list).map((bot) => {
+      const word = botStateWord(bot, Date.now());
+      const failed = bot.lastOutcome === "failed" || bot.lastOutcome === "timedOut";
+      return <Row key={bot.id} id={`bot:${bot.id}`} name={bot.name} line={bot.purpose.trim() || statusLine(bot)} onOpen={() => store.show({ kind: "bot", id: bot.id })}
+        face={<LocalFace bot={bot} size={36} plain />}
+        end={<>
+          {bot.unread > 0 && <span className="font-medium text-fg">{bot.unread} new</span>}
+          {bot.state === "running" ? <StatusDot tone="running" word="Working" /> : failed ? <StatusDot tone="failed" word="Last run failed" />
+            : !bot.enabled ? <span>{word.word}</span> : <span className="truncate">{cadenceWord(bot.schedule)}</span>}
+        </>} />;
+    })}</ul>
   );
 }
 
@@ -461,40 +400,5 @@ function AgentDetail({ agent, team }: { agent: TeamAgent; team: TeamBots }) {
       {team.pause?.paused && <p className="mt-1 text-fg-secondary">The team’s agents are paused.</p>}
       <p className="mt-8 text-xs text-fg-tertiary">{MADE_ON_WEB} Its grants and key are changed there.</p>
     </article>
-  );
-}
-
-/** Bots on this computer, on the overview: each opens its home; New bot is here too. */
-function LocalSection() {
-  const [state, store] = useStore();
-  const available = state.engine.features?.bots === "available";
-  const { list, loadedAt, failure } = state.localBots;
-  return (
-    <section aria-labelledby="bots-local" className="mt-6">
-      <div className="flex min-h-7 items-center gap-2 px-3">
-        <h2 id="bots-local" className="min-w-0 truncate text-xs font-medium text-fg-secondary">On {THIS_HOST.inSentence}</h2>
-        <span className="ml-auto flex shrink-0 items-center gap-1">
-          <Button size="sm" variant="plain" onClick={() => store.localBots.openSheet()}><Plus size={13} />New bot</Button>
-        </span>
-      </div>
-      {!available ? <p className="px-3 py-1.5 text-xs text-fg-tertiary">{UPDATE_ENGINE}</p>
-        : failure ? <p role="alert" className="px-3 text-xs text-danger">{failure}</p>
-        : loadedAt === null ? <p className="px-3 py-1.5 text-xs text-fg-tertiary">Reading your bots…</p>
-        : !list.length ? <p className="px-3 py-1.5 text-xs text-fg-tertiary">No bots here yet. A bot reads what this computer is signed in to and writes you one message; it changes nothing.</p>
-        : <ul className="mt-1 flex flex-col gap-0.5">{list.map((bot) => (
-          <li key={bot.id}>
-            <button type="button" className={`flex w-full min-w-0 items-center gap-3 px-2.5 py-2 text-left ${OBJECT_QUIET} hover:bg-hover`}
-              onClick={() => store.show({ kind: "bot", id: bot.id })}>
-              <LocalFace bot={bot} size={40} />
-              <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-                <span className="truncate text-[13px] font-medium text-fg">{bot.name}</span>
-                <span className="truncate text-xs text-fg-secondary">{statusLine(bot)}</span>
-              </span>
-              {bot.state === "running" && !bot.queued && <BusyRing className="size-3" />}
-              {bot.unread > 0 && <span className="shrink-0 font-mono text-[11px] text-fg-secondary" aria-label={`${bot.unread} unread`}>{bot.unread}</span>}
-            </button>
-          </li>
-        ))}</ul>}
-    </section>
   );
 }

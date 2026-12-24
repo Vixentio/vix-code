@@ -26,6 +26,7 @@ import { NeedsYou } from "./NeedsYou.tsx";
 import { Bots } from "./Bots.tsx";
 import { BotHome } from "./BotHome.tsx";
 import { NewBotSheet } from "./NewBotSheet.tsx";
+import { ScheduledSheet } from "./ScheduledSheet.tsx";
 import { Usage } from "./Usage.tsx";
 import { Elsewhere } from "./Elsewhere.tsx";
 import { useWindows } from "./useWindows.ts";
@@ -220,7 +221,7 @@ export function Workbench() {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented || event.isComposing || laneView.bigLane()) return;
       const at = event.target instanceof win.HTMLElement ? event.target : null;
-      if (at?.closest("input, textarea, select, [contenteditable]") || [...win.document.querySelectorAll("[aria-modal='true'], [role='menu'], [role='listbox'], [role='dialog']")].some((layer) => layer.checkVisibility())) return;
+      if (at?.closest("input, textarea, select, [contenteditable], [data-code-editor]") || [...win.document.querySelectorAll("[aria-modal='true'], [role='menu'], [role='listbox'], [role='dialog']")].some((layer) => layer.checkVisibility())) return;
       event.preventDefault();
       closePanel();
     };
@@ -497,6 +498,7 @@ export function Workbench() {
       {!own && <RemoteSheet />}
       {!own && <SavedCommands />}
       {over("newBot") && <NewBotSheet />}
+      {over("scheduled") && <ScheduledSheet />}
       {over("newProject") && <NewProjectSheet />}
       {over("restart") && <RestartEngine />}
       {commands.palette && <Palette context={commands.context} onClose={commands.closePalette} initialQuery={commands.initialQuery} />}

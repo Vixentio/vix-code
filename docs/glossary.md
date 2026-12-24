@@ -6,6 +6,9 @@ rest) come from `app/src/model/words.ts`, which keeps them the same as Vixentio'
 **Request.** What the person asks for in a project, in their own words. Its title is the first sentence of the words
 as typed. A request has one lane, or several when the planner proposes a plan (`app/src/model/request.ts`).
 
+**Scheduled task.** Words, a project, an agent and a time. When it's due, it starts a request of its own; unlike a bot, it
+changes code and has no conversation (`app/src/model/scheduled.ts`).
+
 **Thread.** The engine's record of one agent's work, named by a thread id. Each lane has one, and the engine's
 notifications (`thread.task`, `thread.activity`, `thread.question` and others) update it (`app/src/model/thread.ts`).
 

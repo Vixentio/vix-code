@@ -121,7 +121,12 @@ pub(crate) fn addresses(pull: &Value) -> Vec<(String, String)> {
 
 /// What came, as a small PNG without metadata. None for anything that isn't a picture of a kind and a size taken.
 fn small(bytes: &[u8]) -> Option<Vec<u8>> {
-    if bytes.len() > MOST_BYTES {
+    drawn(bytes, MOST_BYTES)
+}
+
+/// The same for a picture of at most `most` bytes (the person's own, `profile.rs`).
+pub(crate) fn drawn(bytes: &[u8], most: usize) -> Option<Vec<u8>> {
+    if bytes.len() > most {
         return None;
     }
     let drawn = draw(Kind::of(bytes)?, bytes)?;

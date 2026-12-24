@@ -24,6 +24,7 @@ export interface SettingsNavGroup {
 export const SETTINGS_NAV: readonly SettingsNavGroup[] = [
   { title: null, items: [
     { id: "general", label: "General" },
+    { id: "profile", label: "Account", terms: ["My account", "Profile"] },
     { id: "shortcuts", label: "Shortcuts", terms: ["Keyboard shortcuts", "Keys", "Reset all", "Hotkeys"] },
   ] },
   { title: "Agents", items: [

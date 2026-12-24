@@ -1,6 +1,8 @@
 // A finished request's change in one line: how many files, the lines, and its checks, each only when it's known. Pure.
 
-import type { Proof } from "./proof.ts";
+import { racing } from "./race.ts";
+import type { ChangedFile } from "./diff.ts";
+import type { CheckState, Proof, ProofVersion } from "./proof.ts";
 import { cloudReviewLanes, reviewable, writers } from "./publication.ts";
 import type { Request } from "./request.ts";
 
@@ -40,4 +42,39 @@ export function checksWord(proofs: readonly (Proof | null)[]): "passed" | "faile
   const now = proofs.map((proof) => (proof && proof.checksVersion === "current" ? proof.checks : []));
   if (now.some((checks) => checks.some((check) => check.state === "failed"))) return "failed";
   return now.length > 0 && now.every((checks) => checks.length > 0 && checks.every((check) => check.state === "passed")) ? "passed" : null;
+}
+
+/** What an agent of the finished change said it did: its own last words, which it writes to whoever asked. */
+export interface Overview { lane: string; name: string; text: string }
+
+/** One per agent that changed something and said so, in the request's order. */
+export function overviews(request: Request): Overview[] {
+  // Work that only answered changed no file: whoever wrote says what it found.
+  const [lanes = []] = [cloudReviewLanes(request), writers(request), racing(request) ? [] : request.lanes].filter((each) => each.length);
+  return lanes.flatMap((lane) => {
+    const text = lane.thread?.items.findLast((item) => item.kind === "agent" && item.text.trim());
+    return text?.kind === "agent" ? [{ lane: lane.threadId, name: lane.name, text: text.text.trim() }] : [];
+  });
+}
+
+/** The agents' lists of changed files as one: a file two agents changed is one row, its lines added up. */
+export function oneList(lists: readonly { lane: string; files: readonly ChangedFile[] }[]): (ChangedFile & { lane: string })[] {
+  const all = new Map<string, ChangedFile & { lane: string }>();
+  const sum = (a: number | null, b: number | null) => (a === null || b === null ? null : a + b);
+  for (const { lane, files } of lists) for (const file of files) {
+    const before = all.get(file.path);
+    all.set(file.path, before ? { ...before, added: sum(before.added, file.added), removed: sum(before.removed, file.removed) } : { ...file, lane });
+  }
+  return [...all.values()];
+}
+
+/** Each check once, though several agents ran it: failed when one's failed, not run when one's didn't. */
+export function oneOfEach(proofs: readonly (Proof | null)[]): { name: string; state: CheckState; failedBefore: boolean; version: ProofVersion }[] {
+  const worst: Record<CheckState, number> = { passed: 0, notRun: 1, failed: 2 };
+  const all = new Map<string, { name: string; state: CheckState; failedBefore: boolean; version: ProofVersion }>();
+  for (const proof of proofs) for (const check of proof?.checks ?? []) {
+    const before = all.get(check.name);
+    if (!before || worst[check.state] > worst[before.state]) all.set(check.name, { ...check, version: proof!.checksVersion });
+  }
+  return [...all.values()];
 }

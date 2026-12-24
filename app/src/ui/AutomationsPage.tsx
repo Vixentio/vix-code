@@ -19,7 +19,7 @@ import { WaitingPicture } from "./WaitingPicture.tsx";
 const ROUTINES_READ = 20;
 
 /**
- * Automations: this computer's bots that run on a schedule and the team's routines, then their runs with four counters,
+ * Automations: the person's scheduled tasks, this computer's bots that run on a schedule and the team's routines, then their runs with four counters,
  * in tabs with Filters and a search over a table; templates when there is nothing yet.
  * Drawn from what the window holds; the lists are read again quietly when the page opens.
  */
@@ -30,7 +30,7 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
   const [result, setResult] = useState<"all" | RunResult>("all");
   const signedIn = !!state.account?.signedIn;
   const available = state.engine.features?.bots === "available";
-  const { localBots, bots } = state;
+  const { localBots, bots, scheduled, requests, projects } = state;
   const now = Date.now();
 
   // Each refresh publishes loading and results to the whole window. Paint the cached rows before starting those reads.
@@ -51,17 +51,19 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
 
   const local = available ? localBots.list : [];
   const teams = signedIn ? bots.teams : [];
-  const automations = useMemo(() => tab === "automations" ? automationRows(local, teams, now) : [], [tab, local, teams, now]);
+  const tasks = { tasks: scheduled.tasks, requests, projects };
+  const automations = useMemo(() => tab === "automations" ? automationRows(local, teams, now, tasks) : [], [tab, local, teams, now, scheduled.tasks, requests, projects]);
   const runs = useMemo(() => tab === "runs" ? runRows(local, {
     messages: Object.fromEntries(Object.entries(localBots.messages).map(([id, conversation]) => [id, conversation.items])),
     observed: localBots.observed,
-  }, teams, bots.runs) : [], [tab, local, localBots.messages, localBots.observed, teams, bots.runs]);
+  }, teams, bots.runs, tasks) : [], [tab, local, localBots.messages, localBots.observed, teams, bots.runs, scheduled.tasks, requests, projects]);
   const loading = localBots.loading || bots.loading || routines.some((routine) => bots.runs[routine.id]?.loading);
 
   const open = (target: AutomationOpen) =>
-    target.kind === "bot" ? store.show({ kind: "bot", id: target.id }) : store.show({ kind: "bots", select: `routine:${target.id}` });
+    target.kind === "task" ? store.scheduled.openSheet(target.id) : target.kind === "request" ? store.show({ kind: "thread", id: target.id }) : target.kind === "bot" ? store.show({ kind: "bot", id: target.id }) : store.show({ kind: "bots", select: `routine:${target.id}` });
   const clear = () => { setQuery(""); setWhere("all"); setResult("all"); };
   const newBot = available ? () => store.localBots.openSheet() : null;
+  const newTask = scheduled.loaded && !scheduled.locked && projects.length ? () => store.scheduled.openSheet() : null;
 
   return (
     <section aria-label="Automations" className="@container flex h-full min-h-0 flex-col">
@@ -74,7 +76,8 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
             }}>
             <RefreshCw size={13} className={loading ? "animate-spin motion-reduce:animate-none" : ""} />
           </Button>
-          {newBot && <Button variant="quiet" onClick={newBot}><Plus size={13} aria-hidden />New bot</Button>}
+          {newBot && <Button variant="plain" onClick={newBot}>New bot</Button>}
+          {newTask && (tab === "runs" || automations.length > 0) && <Button variant="primary" disabled={store.scheduled.full()} onClick={newTask}><Plus size={13} aria-hidden />New scheduled task</Button>}
         </>} />
       <PageTabs label="Automations" tabs={AUTOMATIONS_TABS} value={tab} onChange={(next) => store.show({ kind: "automations", tab: next })}>
         <FilterMenu groups={[
@@ -84,6 +87,7 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
         <SearchField value={query} onChange={setQuery} label={tab === "runs" ? "Search runs" : "Search automations"}
           placeholder={tab === "runs" ? "Search runs" : "Search automations"} />
       </PageTabs>
+      {scheduled.problem && <p role="alert" className="shrink-0 px-6 pt-2 text-xs text-warning">{scheduled.problem}</p>}
       {signedIn && bots.failure && <p className="shrink-0 px-6 pt-2 text-xs text-fg-secondary">Couldn’t read your teams’ routines: {bots.failure}</p>}
       <div role="tabpanel" aria-label={tab === "runs" ? "Runs" : "Automations"} className="min-h-0 flex-1 overflow-auto">
         {tab === "runs" ? (<>
@@ -91,7 +95,7 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
           <RunsTable rows={filterRuns(runs, { query, where, result })} empty={!runs.length} open={open} clear={clear} now={now} />
         </>) : (
           <AutomationsTable rows={filterAutomations(automations, { query, where })} empty={!automations.length} open={open} clear={clear}
-            now={now} newBot={newBot} query={query} templates={available ? (id) => store.localBots.openSheet(id, state.projects[0]?.id ?? null) : null} />
+            now={now} newBot={newBot} newTask={newTask} query={query} templates={available ? (id) => store.localBots.openSheet(id, state.projects[0]?.id ?? null) : null} />
         )}
       </div>
     </section>
@@ -99,6 +103,7 @@ export function AutomationsPage({ tab = "automations" }: { tab?: AutomationsTab 
 }
 
 function Face({ face, size = 24 }: { face: AutomationFace; size?: number }) {
+  if ("task" in face) return <span aria-hidden className={`grid shrink-0 place-items-center text-fg-secondary ${size > 20 ? "size-6 rounded-[7px] border border-edge" : "size-4"}`}><CalendarClock size={size > 20 ? 14 : 13} /></span>;
   return "bot" in face
     ? <BotAvatar character={botCharacter(face.bot)} size={size} />
     : <BotAvatar character={characterOf(face.seed)} size={size} />;
@@ -122,9 +127,9 @@ function NoMatch({ colSpan, clear }: { colSpan: number; clear: () => void }) {
 
 type Templates = ((id: TemplateID) => void) | null;
 
-function AutomationsTable({ rows, empty, open, clear, now, newBot, query, templates }: {
+function AutomationsTable({ rows, empty, open, clear, now, newBot, newTask, query, templates }: {
   rows: ReturnType<typeof filterAutomations>; empty: boolean; open: (target: AutomationOpen) => void; clear: () => void; now: number;
-  newBot: (() => void) | null; query: string; templates: Templates;
+  newBot: (() => void) | null; newTask: (() => void) | null; query: string; templates: Templates;
 }) {
   return (<>
     <table className="w-full table-fixed border-collapse">
@@ -155,8 +160,9 @@ function AutomationsTable({ rows, empty, open, clear, now, newBot, query, templa
           </tr>
         ))}
         {!rows.length && (empty
-          ? <EmptyTable colSpan={5} icon={CalendarClock} title="No automations yet">
-              A bot on this computer that runs on a schedule, or a routine of one of your teams, is listed here.
+          ? <EmptyTable colSpan={5} icon={CalendarClock} title="No automations yet"
+              action={newTask && <Button variant="primary" onClick={newTask}><Plus size={13} aria-hidden />New scheduled task</Button>}>
+              Have an agent do something every day, week or month. Its change waits for your review.
             </EmptyTable>
           : <NoMatch colSpan={5} clear={clear} />)}
       </tbody>
@@ -188,7 +194,7 @@ function TemplateList({ query, use, newBot }: { query: string; use: (id: Templat
   return (
     <section aria-labelledby={heading} className="mx-auto w-full max-w-[960px] px-6 pb-16">
       <div className="mb-2 flex h-8 items-center gap-2 px-1">
-        <h2 id={heading} className="mr-auto text-[13px] font-medium text-fg">Start from a template</h2>
+        <h2 id={heading} className="mr-auto text-[13px] font-medium text-fg">Or let a bot watch and write to you</h2>
         {newBot && <Button size="sm" variant="quiet" onClick={newBot}><Plus size={13} aria-hidden />Blank bot</Button>}
       </div>
       {all.length === 0
@@ -289,11 +295,11 @@ function RunsTable({ rows, empty, open, clear, now }: {
             </span></td>
             <td className={`${TD} ${WIDE_ONLY} truncate font-mono text-[11px] text-fg-secondary`} title={row.project ?? undefined}>{row.project}</td>
             <td className={`${TD} text-right font-mono text-[11px] text-fg-secondary tabular-nums`}
-              title={row.cost ? undefined : row.where ? "Nothing was charged" : "Runs on this computer use your own agent and report no cost"}>{row.cost}</td>
+              title={row.cost ? undefined : row.where ? "Nothing was charged" : "Runs on this computer use your own agent"}>{row.cost}</td>
           </tr>
         ))}
         {!rows.length && (empty
-          ? <EmptyTable colSpan={5} icon={History} title="No runs yet">Runs are listed here once a bot or one of your teams’ routines has run.</EmptyTable>
+          ? <EmptyTable colSpan={5} icon={History} title="No runs yet">Runs are listed here once a scheduled task, a bot or one of your teams’ routines has run.</EmptyTable>
           : <NoMatch colSpan={5} clear={clear} />)}
       </tbody>
     </table>

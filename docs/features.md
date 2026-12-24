@@ -83,6 +83,9 @@ something hasn't been tried against the real service yet, this page says so.
   written over, and git isn't touched.
 - **Only part of a big repository.** Choose the folders agents get in Settings › Projects, and their copies hold those
   and the files at the top. What isn't there is never treated as deleted.
+- **Files.** The Files page beside a conversation opens the agent's copy as a tree with tabs. Click a file and type: it's
+  an editor with undo, search and highlighting, and ⌘S saves. A file the agent changed meanwhile says so and is never
+  written over without asking.
 - **Your variables.** Names and values for one project on this computer (Settings › Projects), kept in the credential
   store and given to its setup and dev server.
   - Vix Code gives them to agents only when you switch that on, but an agent could still get at a value while setup or the
@@ -129,7 +132,9 @@ something hasn't been tried against the real service yet, this page says so.
   `vixentio_web_*` tools under the guard), with optional sign-in profiles per lane, and a separate preview window for the
   lane's dev server.
 - **Browser tabs (macOS).** New browser tab, in the arrow beside the tab strip's + (or ⇧⌘B), opens a page as a tab beside
-  your requests and terminals. An empty one takes an address and lists the dev servers running now. A link that opens a
+  your requests and terminals. An empty one lists the web servers running on
+  your computer, your bookmarks (the star beside an address) and the pages you visited lately, which stay on this computer
+  and leave out addresses that carry a key. A link that opens a
   new window opens another tab. The button at the end of the address row gives the page a window of its own. Tabs keep no
   sign-ins and don't come back after a restart. Agents can't use them, and Pick an element stays in a lane's browser,
   where there is a message to add to.
@@ -156,6 +161,9 @@ something hasn't been tried against the real service yet, this page says so.
 - **Local bots.** A bot runs a coding agent read-only on a schedule, over git history, GitHub, Vercel, local lanes or
   connected accounts, and writes one digest message, or nothing when nothing is new. Claude Code runs it unless you choose
   another agent.
+- **Scheduled tasks.** Automations › New scheduled task has an agent do a job in one project every hour, day, week or
+  month, with no bot. It works in a copy of its own and what it changes waits in Needs you. It runs while Vix Code is open;
+  a time it missed runs once when you're back.
 - **Talk with one.** It answers in its thread, drafts the mail for you to send, and starts a coding request when you ask
   for a change.
 - **Team routines and team agents.** With a Vixentio account, the Bots page manages these too.
@@ -207,6 +215,8 @@ something hasn't been tried against the real service yet, this page says so.
 
 ## Help and your data
 
+- **Your account.** Settings › Account changes your name, your picture and your password, and signs you out. Deleting the
+  account is on vixentio.ai.
 - **Getting started.** Checks that a coding agent, a project folder and `gh` are ready, and offers Invite your team when
   you own a team.
 - **Send feedback.** In Settings › About, the Help menu and the command palette. It opens a new GitHub issue on

@@ -36,6 +36,15 @@ export function attachFile(lane: string, file: File) {
   add(file);
 }
 
-// Keep an unsaved edit across panel changes, never in persistent storage.
-export const edits = new Map<string, { project: boolean; path: string; original: TextFile; draft: string }>();
+/** A file open in a lane's Files page: of the lane's copy, or of the project folder. */
+export interface OpenFile { project: boolean; path: string }
+export const fileKey = (lane: string, { project, path }: OpenFile) => `${lane}:${project ? "project" : "copy"}:${path}`;
+
+// What's open and what isn't saved, across panel changes; never in persistent storage.
+export const openFiles = new Map<string, { files: OpenFile[]; shown: string | null }>();
+export const edits = new Map<string, { original: TextFile; draft: string }>();
+
+/** A file's text as the editor has it, and an edited text with the file's own line ends. */
+export const editorText = (text: string) => text.replace(/\r\n?/g, "\n");
+export const diskText = (original: string, draft: string) => (original.includes("\r\n") ? draft.replace(/\n/g, "\r\n") : draft);
 export const problem = (error: unknown) => isFailure(error) || error instanceof Error ? error.message : "Couldn’t finish that action.";

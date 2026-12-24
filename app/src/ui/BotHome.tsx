@@ -61,7 +61,7 @@ export function BotHome({ id, tab = "home" }: { id: string; tab?: BotTab }) {
 
   if (!available) return <Empty>{state.engine.state === "ready" ? UPDATE_ENGINE : "Waiting for the engine…"}</Empty>;
   if (!bot) {
-    if (localBots.loadedAt === null) return <section className="h-full bg-surface-content px-8 pt-16"><TalkLoading label="Reading your bots…" className="mx-auto max-w-[720px]" /></section>;
+    if (localBots.loadedAt === null) return <section className="h-full bg-surface-content px-8 pt-16"><TalkLoading label="Reading your bots…" className="mx-auto max-w-[1240px]" /></section>;
     return <Empty>{localBots.failure ?? "This bot isn’t on this computer any more."}</Empty>;
   }
   // An older engine keeps no memory: the tab isn't there, and an address that names it opens Home.
@@ -153,7 +153,7 @@ function Conversation({ bot }: { bot: LocalBot }) {
     seen.current = { bot: bot.id, id: latest };
   }, [bot.id, bot.name, latest, thread?.loading, thread?.items.length]);
   return (
-    <div className="flex min-w-0 flex-1 flex-col">
+    <div className="@container flex min-w-0 flex-1 flex-col">
       <PaneTabs label={`${bot.name}’s views`} value="conversation" onChange={() => undefined} drag
         tabs={[{ value: "conversation", label: bot.name, title: `${bot.name} · ${header.word}`, busy: (bot.state === "running" && !bot.queued) || !!bot.answering,
           icon: <LocalFace bot={bot} size={16} plain /> }]} />
@@ -162,8 +162,8 @@ function Conversation({ bot }: { bot: LocalBot }) {
       <p role="status" className="sr-only">{arrived}</p>
       {said && <Said word={said.word} tone={said.tone} />}
       {/* The top edge fades, so a row half scrolled under the strip reads as scrolled, not cut. */}
-      <div role="tabpanel" aria-label={bot.name} className="min-h-0 flex-1 overflow-auto px-8 pt-3 pb-8 [mask-image:linear-gradient(to_bottom,transparent,black_24px)]">
-        <div className="mx-auto flex max-w-[720px] flex-col">
+      <div role="tabpanel" aria-label={bot.name} className="min-h-0 flex-1 overflow-auto px-8 pt-3 pb-8 @4xl:px-12 [mask-image:linear-gradient(to_bottom,transparent,black_24px)]">
+        <div className="mx-auto flex max-w-[1240px] flex-col">
           {thread?.more && (
             <Button size="sm" variant="plain" className="mt-4 self-center" disabled={thread.loading} onClick={() => void store.localBots.older(bot.id)}>
               Show earlier messages
@@ -237,7 +237,7 @@ function Digest({ bot, message, now }: { bot: LocalBot; message: BotMessage; now
   return (
     <article aria-label={`${bot.name}, ${when}`} data-chat={message.id} tabIndex={-1} className="mt-8 scroll-mt-4 outline-none">
       <p className="mb-2 text-xs text-fg-tertiary"><time dateTime={new Date(message.at).toISOString()}>{when}</time>{by && ` · ${by}`}</p>
-      <Markdown text={message.text} known={message.addresses} className="text-[14px] leading-6" />
+      <Markdown text={message.text} known={message.addresses} className="talk-words" />
       {message.suggestions.length > 0 && (
         <ul aria-label="Suggestions" className="mt-4 flex flex-col gap-2">
           {message.suggestions.map((suggestion, index) => {
@@ -302,7 +302,7 @@ function Note({ message, now }: { message: BotMessage; now: number }) {
   const when = whenWord(message.at, now);
   return (
     <article aria-label={`Your note, ${when}`} title={`Your note · ${when}`} className={`${OBJECT} mt-8 ml-auto max-w-[80%] px-3.5 py-2.5`}>
-      <p className="text-[14px] leading-6 whitespace-pre-wrap">{message.text}</p>
+      <p className="talk-words whitespace-pre-wrap">{message.text}</p>
     </article>
   );
 }
@@ -323,11 +323,11 @@ function NoteComposer({ bot }: { bot: LocalBot }) {
   };
   const ready = !busy && !!text.trim();
   return (
-    <div className="shrink-0 px-8 pt-2 pb-4">
-      <div className={`${COMPOSER_BOX} mx-auto flex max-w-[720px] flex-col`}>
+    <div className="shrink-0 px-8 pt-2 pb-4 @4xl:px-12">
+      <div className={`${COMPOSER_BOX} mx-auto flex max-w-[1240px] flex-col`}>
         <textarea aria-label={`Note for ${bot.name}`} rows={2} maxLength={LIMITS.note} value={text} onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
           placeholder={`Tell ${bot.name} what you want more or less of…`}
-          className="min-h-16 resize-none bg-transparent px-4 pt-3.5 text-[14px] leading-[22px] text-fg outline-none placeholder:text-fg-tertiary" />
+          className="min-h-16 resize-none bg-transparent px-4 pt-3.5 talk-words text-fg outline-none placeholder:text-fg-tertiary" />
         <div className="flex items-center justify-end px-2 pb-2">
           <button type="button" aria-label="Save note" title="Save note (Return)" disabled={!ready} onClick={() => void save()}
             className={sendClass(ready)}>
@@ -335,7 +335,7 @@ function NoteComposer({ bot }: { bot: LocalBot }) {
           </button>
         </div>
       </div>
-      <p className="mx-auto mt-2 max-w-[720px] px-1 text-xs text-fg-tertiary">Kept as your preference for its next runs. Nothing is sent anywhere.</p>
+      <p className="mx-auto mt-2 max-w-[1240px] px-1 text-xs text-fg-tertiary">Kept as your preference for its next runs. Nothing is sent anywhere.</p>
     </div>
   );
 }

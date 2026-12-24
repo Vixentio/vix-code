@@ -24,23 +24,6 @@ export type GitAction = { kind: "status" | "fetch" | "push" | "pull" } | { kind:
   // Only with an engine without syncBaseV1 (baseStore.ts has the way since).
   | { kind: "sync"; lane: string; base: string };
 
-// Build a single level on demand. Searching returns full paths even for unopened folders.
-export function children(files: string[], changes: Record<string, string>, folder: string, query: string) {
-  const prefix = folder ? folder + "/" : "";
-  const needle = query.trim().toLowerCase();
-  const rows = new Map<string, { path: string; directory: boolean; changed: boolean }>();
-  for (const file of files) {
-    if (needle ? !file.toLowerCase().includes(needle) : !file.startsWith(prefix)) continue;
-    const slash = needle ? -1 : file.indexOf("/", prefix.length);
-    const path = slash < 0 ? file : file.slice(0, slash);
-    const row = rows.get(path);
-    const changed = Object.hasOwn(changes, file);
-    if (row) row.changed ||= changed;
-    else rows.set(path, { path, directory: slash >= 0, changed });
-  }
-  return [...rows.values()].sort((a, b) => Number(b.directory) - Number(a.directory) || a.path.localeCompare(b.path));
-}
-
 export function toDraft(draft: string, path: string, text: string, limit: number): string {
   const next = (draft.trimEnd() ? draft.trimEnd() + "\n\n" : "") + path + "\n" + text.replace(/^/gm, "> ") + "\n\n";
   if (next.length > limit) throw Error("Choose fewer lines or attach the whole file.");

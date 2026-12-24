@@ -109,13 +109,16 @@ export async function seedFiles(store: Store) {
     const id = view.kind === "thread" && requests[view.id]?.followed;
     if (!id) continue;
     if (panel === "edit" || panel === "stale") {
-      laneView.quickEdit(id, "refund.ts");
+      laneView.editFile(id, "refund.ts");
       for (let j = 0; j < 50; j++) {
         await new Promise(resolve => setTimeout(resolve, 80));
-        const editor = document.querySelector<HTMLTextAreaElement>('textarea[aria-label="Quick edit"]');
-        if (!editor) continue;
-        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, "value")!.set!.call(editor, source.replace("balance", "available").replace("0, balance", "0, available"));
-        editor.dispatchEvent(new Event("input", { bubbles: true }));
+        const { EditorView } = await import("@codemirror/view");
+        const root = document.querySelector("[data-code-editor]")?.shadowRoot;
+        const editor = root?.querySelector<HTMLElement>(".cm-content");
+        const view = editor && EditorView.findFromDOM(editor);
+        if (!view) continue;
+        view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: source.replace("balance", "available").replace("0, balance", "0, available") } });
+        view.focus();
         await new Promise(resolve => setTimeout(resolve, 80));
         if (panel === "stale") [...document.querySelectorAll<HTMLButtonElement>("button")].find(b => b.textContent === "Save")?.click();
         return;
@@ -126,7 +129,7 @@ export async function seedFiles(store: Store) {
     if (panel === "tree") return;
     for (let j = 0; j < 50; j++) {
       await new Promise(resolve => setTimeout(resolve, 80));
-      const row = document.querySelector<HTMLButtonElement>(`button[title="${names[panel] ?? "refund.ts"}"]`);
+      const row = document.querySelector<HTMLButtonElement>(panel === "git" ? 'button[title="refund.ts"]' : `[data-row="${names[panel]}"]`);
       if (row) {
         if (panel === "git") document.querySelector<HTMLInputElement>('input[aria-label="Include refund.ts"]')?.click();
         const hook = new URLSearchParams(location.search).get("hook");

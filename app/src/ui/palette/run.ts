@@ -346,6 +346,9 @@ export function runTarget(target: PaletteTarget, context: CommandContext): boole
     case "bots":
       store.show({ kind: "bots" });
       return true;
+    case "newScheduled":
+      store.scheduled.openSheet();
+      return true;
     case "newBot":
       store.localBots.openSheet();
       return true;

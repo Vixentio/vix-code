@@ -6,31 +6,3 @@
 :is(.hljs-string, .hljs-regexp, .hljs-symbol, .hljs-char, .hljs-number, .hljs-literal) { color: var(--vx-syn-string); }
 :is(.hljs-comment, .hljs-quote, .hljs-meta) { color: var(--vx-syn-comment); }
 .hljs-subst { color: var(--vx-text-primary); }
-
-/* The editor's coloured copy (FileEditor.tsx) lies exactly over the field: the same font, wrapping, tabs and room on
-   every side. Only the colours differ. */
-.vx-numbered {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 12px 12px 12px calc(4ch + 26px);
-  border: 0;
-  white-space: pre-wrap;
-  overflow-wrap: break-word;
-  word-break: normal;
-  tab-size: 4;
-  letter-spacing: normal;
-}
-.vx-field[data-coloured] { color: transparent; caret-color: var(--vx-text-primary); }
-.vx-copy > span { position: relative; display: block; }
-.vx-copy > span::before {
-  content: attr(data-n);
-  position: absolute;
-  left: calc(-4ch - 26px);
-  box-sizing: border-box;
-  width: calc(4ch + 26px);
-  padding-right: 12px;
-  color: var(--vx-syn-line);
-  text-align: right;
-}
-.vx-composing > span { visibility: hidden; }
-.vx-composing > span::before { visibility: visible; }

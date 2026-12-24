@@ -889,7 +889,7 @@ const RUST_SHARING_ACTIONS: &[&str] = &[
 ];
 /// Sent only by Rust: a shared session's messages in the team project's channel (`session_share.rs`), and their removal by
 /// the ids Rust made. Never reachable through `backend_call`, so page script neither posts nor deletes a chat message.
-const RUST_CHAT_ACTIONS: &[&str] = &["projectChannel", "send", "delete"];
+const RUST_CHAT_ACTIONS: &[&str] = &["projectChannel", "send", "delete", "profile", "setAvatar"];
 /// The only `ai-gateway` feature Vix Code may call. Every other feature stays closed.
 const AI_FEATURES: &[&str] = &["work.plan"];
 pub const PLAN_FEATURE: &str = "work.plan";

@@ -542,7 +542,8 @@ when the lane opens and when a turn ends, and every ten seconds while the agent 
   last change and at quit. A lane keeps its request and newest 400 chat items there; a long lane's items between go
   to `LaneHistory/<thread>.jsonl` beside it (`lane_history.rs`), read back a page at a time when the person scrolls
   up (`requests_history`), and removed with the lane's request. `goals.json` holds the goals (`goals.rs`,
-  `docs/goals.md`), written whole after each change. `night.json` holds the night shift (`night.rs`,
+  `docs/goals.md`), written whole after each change. `scheduled.json` holds the scheduled tasks with their last runs
+  (`scheduled.rs`; `model/scheduled.ts` decides when one is due). `night.json` holds the night shift (`night.rs`,
   `docs/night-shift.md`). `variables.json` holds the names of the person's own variables per project and whether agents
   are given them (`personal_env.rs`); each value is one item in the platform's credential store.
   `shell-variables.json` holds the names a project takes from the person's login shell and direnv (`shell_env.rs`);

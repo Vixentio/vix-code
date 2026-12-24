@@ -377,6 +377,19 @@ async fn open_password_reset_with(launch: impl AsyncFnOnce(&str) -> bool) -> Res
     }
 }
 
+/// The website's account page, where an account is deleted. A fixed address: the webview gives nothing.
+const ACCOUNT_PAGE: &str = "https://vixentio.ai/app/settings/account";
+
+/// Opens the website's account page, from Settings › Account.
+#[tauri::command]
+pub async fn account_open_web() -> Result<(), Failure> {
+    if system_open(ACCOUNT_PAGE).await {
+        Ok(())
+    } else {
+        Err(Failure::new("browserUnavailable", "Vix Code couldn't open your browser."))
+    }
+}
+
 /// The website's plans page. A fixed address: the webview gives nothing.
 const PLANS_PAGE: &str = "https://vixentio.ai/pricing";
 
@@ -391,7 +404,7 @@ pub async fn open_plans() -> Result<(), Failure> {
 }
 
 pub(crate) async fn system_open(link: &str) -> bool {
-    // Call only with a checked pull request URL or new pull request page, Rust's own vixentio.ai request address, password reset or plans page, Stripe's API keys page, a
+    // Call only with a checked pull request URL or new pull request page, Rust's own vixentio.ai request address, password reset, account or plans page, Stripe's API keys page, a
     // Rust-generated preview URL, a mail draft built from checked fields (bot_chat.rs), a checked connector or Google authorization URL, or a web address the person clicked in
     // a terminal that printed it. The webview has no shell or general opener permission.
     #[cfg(target_os = "macos")]

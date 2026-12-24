@@ -16,7 +16,8 @@ interface LaneView {
   rawScroll?: number | null;
   /** The changed file open in Changes (its diff), or null for the list. */
   file?: string | null;
-  edit?: string | null;
+  /** A file asked for in Files, to open in its editor. */
+  edit?: { path: string; project: boolean } | null;
   /** Another of its views was asked for, so its conversation steps aside in the panel; false once it's asked for again. */
   away?: boolean;
   /** What was there before Terminal was asked for, for the same key to go back to: the tab, whether its conversation
@@ -106,7 +107,8 @@ export const laneView = {
     big = null;
     change(lane, {});
   },
-  quickEdit(lane: string, edit: string) { asked(lane, { tab: "Files", edit }); },
+  /** Open a file in Files, ready to type in: the lane's copy of it, or the project folder's own. */
+  editFile(lane: string, path: string, project = false) { asked(lane, { tab: "Files", edit: { path, project } }); },
   edit: (lane: string) => views.get(lane)?.edit,
   clearEdit(lane: string) { if (views.get(lane)?.edit) change(lane, { edit: null }); },
   file: (lane: string): string | null => views.get(lane)?.file ?? null,

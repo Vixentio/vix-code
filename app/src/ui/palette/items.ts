@@ -105,6 +105,7 @@ export type PaletteTarget =
   | { kind: "asks" }
   | { kind: "bots" }
   | { kind: "newBot" }
+  | { kind: "newScheduled" }
   | { kind: "bot"; botId: string }
   | { kind: "goal"; goalId: string }
   | { kind: "savedCommand"; commandId: string }
@@ -162,7 +163,7 @@ export interface PaletteItem {
 
 export type CommandState = Pick<State,
   "account" | "localOnly" | "view" | "requests" | "order" | "projects" | "environments" | "host" | "moves"> &
-  Partial<Pick<State, "goals" | "checklistPreference" | "checkpoints" | "engine" | "inboxDone" | "laneControls" | "localBots" | "previewWindows" | "bots" | "recent" | "history" | "terminalPages" | "browser" | "composing" | "projectGroups" | "teamProjects" | "teamMemory">>;
+  Partial<Pick<State, "goals" | "checklistPreference" | "checkpoints" | "engine" | "inboxDone" | "laneControls" | "localBots" | "scheduled" | "previewWindows" | "bots" | "recent" | "history" | "terminalPages" | "browser" | "composing" | "projectGroups" | "teamProjects" | "teamMemory">>;
 
 export interface CommandEnv {
   state: CommandState;
@@ -749,6 +750,9 @@ export function paletteItems(env: CommandEnv): PaletteItem[] {
   }
   if (Object.keys(state.goals?.team?.shares ?? {}).length) {
     makers.push({ id: "goal:archived", group: "commands", label: "Archived team goals", keywords: "goal archive team bring back", target: { kind: "archivedGoals" } });
+  }
+  if (state.scheduled?.loaded && !state.scheduled.locked && state.projects.length) {
+    makers.push({ id: "scheduled:new", group: "commands", label: "New scheduled task", keywords: "schedule automation weekly daily monthly cron repeat", target: { kind: "newScheduled" } });
   }
   makers.push({ id: "bot:new", group: "commands", label: "New bot", keywords: "bot brief schedule watch digest automation",
     disabled: botsHere ? undefined : "Update the engine first", target: { kind: "newBot" } });

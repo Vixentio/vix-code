@@ -18,6 +18,7 @@ import { DEFAULT_AGENT, type AgentKind } from "./model/agents.ts";
 import type { Snapshot } from "./model/restore.ts";
 import type { Goal } from "./model/goals.ts";
 import type { Night } from "./model/night.ts";
+import type { ScheduledTask } from "./model/scheduled.ts";
 import type { GoalTemplate } from "./model/goalTemplates.ts";
 import type { Inspection } from "./model/environment.ts";
 import type { ProjectGroup } from "./model/projectGroups.ts";
@@ -164,6 +165,17 @@ export const account = {
   signInWithGoogle: () => call<AccountSummary>("account_sign_in_with_google"),
   cancelSignIn: () => call<void>("account_cancel_sign_in"),
   signOut: () => call<void>("account_sign_out"),
+};
+
+/** The person's name, picture and password (src-tauri/src/profile.rs). The picture's bytes are what the window drew. */
+export const profile = {
+  read: () => call<unknown>("account_profile"),
+  setName: (name: string) => call<string | null>("account_set_name", { name }),
+  setPicture: (type: "image/png" | "image/jpeg", bytes: Uint8Array) => call<unknown>("account_set_picture", bytes, { headers: { "x-vix-type": type } }),
+  clearPicture: () => call<unknown>("account_clear_picture"),
+  setPassword: (password: string) => call<void>("account_set_password", { password }),
+  /** The website's account page; Rust names it. */
+  openWeb: () => call<void>("account_open_web"),
 };
 
 export interface PlanContext {
@@ -435,6 +447,8 @@ export const extraWindows = {
  */
 export const browser = {
   support: () => call<unknown>("browser_support"),
+  /** The web servers running on this computer (src-tauri/src/local_servers.rs). */
+  servers: () => call<unknown>("local_servers"),
   state: (thread: string) => call<unknown>("browser_state", { thread }),
   /** `address` null: the lane's dev server. */
   open: (thread: string, address: string | null) => call<unknown>("browser_open", { thread, address }),
@@ -777,6 +791,14 @@ export const night = {
   save: (night: Night | null) => call<void>("night_save", { night }),
   watch: (on: boolean) => call<void>("night_watch", { on }),
   onTick: (handler: () => void): Promise<UnlistenFn> => listen("night://tick", () => handler()),
+};
+
+/** The person's scheduled tasks on this computer (src-tauri/src/scheduled.rs), read and written whole; while one is on,
+ *  the core tells the time. */
+export const scheduled = {
+  load: () => call<unknown>("scheduled_load"),
+  save: (tasks: ScheduledTask[]) => call<void>("scheduled_save", { tasks }),
+  onTick: (handler: () => void): Promise<UnlistenFn> => listen("scheduled://tick", () => handler()),
 };
 
 /** A session shared with the team (src-tauri/src/session_share.rs): Rust keeps the messages' ids and sends the text as it is. */

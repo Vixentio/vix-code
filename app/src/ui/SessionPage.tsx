@@ -100,7 +100,7 @@ export function SessionPage({ agent, session, at }: { agent: AgentKind; session:
         )}
       </header>
       <div className="min-h-0 flex-1 overflow-auto px-5 sm:px-8">
-        <div className="mx-auto w-full max-w-[700px] pt-5 pb-24 pl-7">
+        <div className="mx-auto w-full max-w-[1240px] pt-5 pb-24 pl-7">
           {shownFirst > page.first && <p className="mb-4 text-center"><Button size="sm" variant="plain" disabled={busy !== null} onClick={() => void more("earlier")}>{busy === "earlier" ? "Reading…" : "Earlier messages"}</Button></p>}
           {shownFirst === page.first && page.first > 0 && <p className="mb-4 text-center text-xs text-fg-tertiary">A long session: only its newest messages are kept in the index.</p>}
           <ol className="flex flex-col gap-4">

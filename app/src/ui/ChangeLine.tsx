@@ -6,27 +6,27 @@ import { proof as engineProof } from "../ipc.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { serverControls } from "../model/environment.ts";
 import { checksWord, oneChange } from "../model/oneChange.ts";
-import { parseProof } from "../model/proof.ts";
+import { parseProof, type Proof } from "../model/proof.ts";
 import { writers } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
 import { openDevServer } from "./Environment.tsx";
 import { useAppeared } from "./motion.ts";
 import { useStore } from "./useStore.ts";
 
-/** What the checks said of the finished change, read once it's finished. An engine that keeps no checks says nothing. */
-function useChecks(request: Request, finished: boolean): "passed" | "failed" | null {
+/** What each agent's checks and pictures say of the finished change, read once it's finished. An engine that keeps no checks says nothing. */
+export function useProofs(request: Request, finished: boolean): (Proof | null)[] {
   const [state] = useStore();
   const agents = finished && laneFeature(state.engine, "proof") ? writers(request) : [];
   const of = agents.map(({ thread, threadId }) => [threadId, thread?.task?.state, thread?.task?.added, thread?.task?.removed].join(":")).join(" ");
-  const [read, setRead] = useState<{ of: string; word: "passed" | "failed" | null }>({ of: "", word: null });
+  const [read, setRead] = useState<{ of: string; proofs: (Proof | null)[] }>({ of: "", proofs: [] });
   useEffect(() => {
     if (!of) return;
     let now = true;
     void Promise.all(agents.map((lane) => engineProof.read(lane.threadId).then(parseProof, () => null)))
-      .then((proofs) => { if (now) setRead({ of, word: checksWord(proofs) }); });
+      .then((proofs) => { if (now) setRead({ of, proofs }); });
     return () => { now = false; };
   }, [of]);
-  return read.of === of ? read.word : null;
+  return read.of === of ? read.proofs : [];
 }
 
 /** The agents finished: their work as one change, with what's known of it, and what to do with it. Try it opens the dev
@@ -34,7 +34,7 @@ function useChecks(request: Request, finished: boolean): "passed" | "failed" | n
 export function ChangeLine({ request, onReview }: { request: Request; onReview: () => void }) {
   const [{ environments }, store] = useStore();
   const change = oneChange(request);
-  const checks = useChecks(request, !!change);
+  const checks = checksWord(useProofs(request, !!change));
   const entering = useAppeared(!!change);
   if (!change) return null;
   const servers = writers(request).map((lane) => lane.threadId).filter((thread) => environments.lanes[thread]?.configured);

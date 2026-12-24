@@ -473,6 +473,8 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "night::night_load",
         "night::night_save",
         "night::night_watch",
+        "scheduled::scheduled_load",
+        "scheduled::scheduled_save",
         "personal_env::project_variables",
         "personal_env::project_variable_set",
         "personal_env::project_variable_reference",
@@ -523,6 +525,13 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "terminal::terminal_new",
         "terminal::terminal_tabs",
         "terminal::terminal_rename",
+        "local_servers::local_servers",
+        "profile::account_profile",
+        "profile::account_set_name",
+        "profile::account_set_picture",
+        "profile::account_clear_picture",
+        "profile::account_set_password",
+        "publish::account_open_web",
         "running::running_list",
         "running::running_stop",
         "running::running_open",
@@ -617,7 +626,7 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
 }
 
 /// The system browser opens only from Rust: a checked pull request or merge request link, Rust's own request address on vixentio.ai,
-/// a team's Connections page there, a Slack thread or a Linear issue Rust builds from a request's checked source, a checked connector link, a preview, a lane's own port on this computer, Google sign-in, a mail draft built from a bot's checked fields, the website's sign-in page for a password reset, and a web
+/// a team's Connections page there, a Slack thread or a Linear issue Rust builds from a request's checked source, a checked connector link, a preview, a lane's own port on this computer, Google sign-in, a mail draft built from a bot's checked fields, the website's sign-in page for a password reset and its account page, and a web
 /// address a terminal printed and the person clicked. The
 /// command that opens work on the web takes nothing but the work's id, and the reset command takes nothing. Rust
 /// supplies the address, its host and its path.

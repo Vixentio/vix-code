@@ -1,5 +1,5 @@
-// The Automations page's rows (AutomationsPage.tsx): this computer's bots that run on a schedule and the team's
-// routines, then their runs with four counters. Everything comes from what the window holds (the engine's bot list and
+// The Automations page's rows (AutomationsPage.tsx): the person's scheduled tasks, this computer's bots that run on a
+// schedule and the team's routines, then their runs with four counters. Everything comes from what the window holds (the engine's bot list and
 // the runs it saw, a bot's conversation once read, the routines' lists and the runs read for them); a cell the records
 // don't fill stays empty.
 
@@ -9,6 +9,8 @@ import { botState, costWord, fromWord, lastWord, runWord, type LastEvent, type R
 import {
   botStateWord, cadenceWord, outcomeWord, recentRuns, sourceName, type BotMessage, type BotRun, type LocalBot,
 } from "../model/localBots.ts";
+import type { Request } from "../model/request.ts";
+import { runWord as scheduledRunWord, whenWords, type ScheduledTask } from "../model/scheduled.ts";
 import type { StateWord } from "../model/words.ts";
 
 export type AutomationsTab = "automations" | "runs";
@@ -33,9 +35,10 @@ export const RESULTS: readonly { value: "all" | RunResult; label: string }[] = [
   { value: "other", label: "Skipped or stopped" },
 ];
 
-export type AutomationOpen = { kind: "bot"; id: string } | { kind: "routine"; id: string };
-/** A face to draw: a bot here by its own choice, or a team's routine by its id (as the palette and Bots draw them). */
-export type AutomationFace = { bot: LocalBot["face"] } | { seed: string };
+export type AutomationOpen = { kind: "task"; id: string } | { kind: "request"; id: string } | { kind: "bot"; id: string } | { kind: "routine"; id: string };
+/** A face to draw: a bot here by its own choice, or a team's routine by its id (as the palette and Bots draw them). A
+ *  scheduled task has none: it's a clock. */
+export type AutomationFace = { task: true } | { bot: LocalBot["face"] } | { seed: string };
 
 export interface AutomationRow {
   key: string;
@@ -81,9 +84,19 @@ function doesOf(bot: LocalBot): string {
   return bot.sources.length ? `Reads ${bot.sources.map(sourceName).join(", ")}` : "";
 }
 
-/** Bots on a schedule here, then each team's routines, in the order each list keeps. A bot that runs only when asked
+/** What the scheduled tasks' rows are made from. */
+export interface ScheduledRows { tasks: readonly ScheduledTask[]; requests: Readonly<Record<string, Request | undefined>>; projects: readonly { id: string; name: string }[] }
+const NO_TASKS: ScheduledRows = { tasks: [], requests: {}, projects: [] };
+const projectOf = ({ projects }: ScheduledRows, task: ScheduledTask) => projects.find(({ id }) => id === task.project)?.name ?? null;
+
+/** Scheduled tasks, bots on a schedule here, then each team's routines, in the order each list keeps. A bot that runs only when asked
  *  isn't an automation; it stays on its own page. A team's agents aren't either (they act when asked). */
-export function automationRows(bots: readonly LocalBot[], teams: readonly TeamBots[], now: number): AutomationRow[] {
+export function automationRows(bots: readonly LocalBot[], teams: readonly TeamBots[], now: number, scheduled: ScheduledRows = NO_TASKS): AutomationRow[] {
+  const tasks: AutomationRow[] = scheduled.tasks.map((task) => ({
+    key: `task:${task.id}`, name: task.title, face: { task: true }, does: task.text.trim() === task.title ? "" : task.text.trim().split("\n")[0]!, when: whenWords(task),
+    last: task.runs[0] ? { ...scheduledRunWord(task.runs[0], scheduled.requests), at: task.runs[0].at } : null,
+    project: projectOf(scheduled, task), where: null, state: task.enabled ? { word: "On", tone: "review" } : { word: "Paused", tone: "done" }, open: { kind: "task", id: task.id },
+  }));
   const here: AutomationRow[] = bots.filter((bot) => bot.schedule.cadence !== "manual").map((bot) => {
     const state = botStateWord(bot, now);
     return {
@@ -101,7 +114,7 @@ export function automationRows(bots: readonly LocalBot[], teams: readonly TeamBo
       project: routine.projectName || null, where: t.teamTitle || null, state: botState(routine, t.pause), open: { kind: "routine", id: routine.id },
     };
   }));
-  return [...here, ...team];
+  return [...tasks, ...here, ...team];
 }
 
 const matches = (query: string, fields: (string | null)[]) => {
@@ -133,8 +146,15 @@ const RUNS_PER_BOT = 50;
 /** Every run the window knows of, newest first: each bot's (its digests, the runs seen ending, the engine's last) and
  *  each routine's read history. A run without a time isn't listed: its place in the list would be a guess. */
 export function runRows(bots: readonly LocalBot[], local: LocalRunsRead, teams: readonly TeamBots[],
-  routineRuns: Record<string, { runs: RoutineRun[] } | undefined>): RunRow[] {
-  const rows: RunRow[] = [];
+  routineRuns: Record<string, { runs: RoutineRun[] } | undefined>, scheduled: ScheduledRows = NO_TASKS): RunRow[] {
+  const rows: RunRow[] = scheduled.tasks.flatMap((task) => task.runs.map((run): RunRow => {
+    const result = scheduledRunWord(run, scheduled.requests);
+    return {
+      key: `task:${task.id}:${run.at}`, at: run.at, how: null, automation: task.title, face: { task: true }, result,
+      outcome: result.tone === "failed" ? "failure" : run.request && result.tone !== "running" ? "success" : "other", project: projectOf(scheduled, task), where: null, cost: null,
+      open: run.request && scheduled.requests[run.request] ? { kind: "request", id: run.request } : { kind: "task", id: task.id },
+    };
+  }));
   for (const bot of bots) {
     for (const run of recentRuns(bot, local.messages[bot.id] ?? [], local.observed[bot.id] ?? [], RUNS_PER_BOT)) {
       rows.push({

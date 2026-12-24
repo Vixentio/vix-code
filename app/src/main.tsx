@@ -10,7 +10,7 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
+import { acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, scheduled, profile, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
 import { encodePicture } from "./ui/pictureEncode.ts";
 import { ErrorBoundary } from "./ui/ErrorBoundary.tsx";
 import { linkAttention } from "./attentionLink.ts";
@@ -40,6 +40,8 @@ const store = createStore({
   running,
   goals,
   night,
+  scheduled,
+  profile,
   links,
   sessionShare,
   teamPage,
@@ -165,6 +167,7 @@ void runStartup(async (wait) => {
   await wait("engine", () => engine.onStatus((status) => store.engineStatus(status)));
   await wait("core", () => presence.listen(store.presence));
   await wait("core", () => night.onTick(() => void store.night.tick()));
+  await wait("core", () => scheduled.onTick(() => store.scheduled.tick()));
   await wait("core", () => teamLive.listen(store.teamLiveEvent));
   await wait("core", () => onConnectionCompleted(store.localBots.connectionCompleted));
   await wait("core", () => onLinearConnected(store.linearReplies.connected));
