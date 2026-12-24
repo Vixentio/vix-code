@@ -116,6 +116,8 @@ import {
   stoppedByRestart, stopping, type Coordinator, type CoordinatorChoice,
 } from "./model/coordinator.ts";
 import type { ArchivedLane } from "./model/workspaces.ts";
+import { agentWords } from "./model/agentWords.ts";
+import { replies } from "./model/replies.ts";
 import { apply, copyBranch, idOf, isRunning, newThread, notice, said, withEarlier, type Sender, type Thread } from "./model/thread.ts";
 import { refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
 import {
@@ -2744,6 +2746,7 @@ export function createStore(ports: Ports) {
           if (lanes.some((lane, index) => lane !== request.lanes[index])) save({ ...request, lanes });
         }
         laneControls.engineStopped();
+        replies.clear();
         aiReviews.engineStopped();
         walkthroughs.engineStopped();
         acrossPlans.engineStopped();
@@ -3953,7 +3956,12 @@ export function createStore(ports: Ports) {
 
     notification(method: string, params: Record<string, unknown>) {
       if (method === "host.willSleep") return moving.open();
-      if (method === "coordinator.activity") return coordinatorActivity(params);
+      if (method === "coordinator.activity") {
+        const coordinator = idOf(params.coordinator);
+        if (params.kind === "writing") return replies.write(coordinator, agentWords(params.text));
+        if (params.kind === "message" || params.kind === "end") replies.end(coordinator);
+        return coordinatorActivity(params);
+      }
       if (method === "plan.acrossActivity") return acrossPlans.notification(params);
       if (method === "thread.laneMessage") return laneMessages.notification(params);
       if (method.startsWith("host.")) return hosting.notification(method, params);
@@ -4003,7 +4011,11 @@ export function createStore(ports: Ports) {
         return;
       }
       if (method === "thread.sideActivity") {
-        if (owners.has(id)) laneControls.notification(params);
+        if (!owners.has(id)) return;
+        const side = idOf(params.side);
+        if (params.kind === "writing") return replies.write(side, agentWords(params.text));
+        replies.end(side);
+        laneControls.notification(params);
         return;
       }
       if (method === "thread.reviewActivity") {
@@ -4028,10 +4040,23 @@ export function createStore(ports: Ports) {
         checkpointing.notification(id, params);
         void tries.settled(owners.get(id)!);
       }
+      if (method === "thread.writing") {
+        if (state.threads[id]) replies.write(id, agentWords(params.text));
+        return;
+      }
       if (method === "thread.task" && owners.has(id)) laneControls.taskChanged(id);
+      // A turn that ended in the middle of a message keeps what was already read of it.
+      if (method === "thread.failed" || (method === "thread.task" && ["needsReview", "complete", "failed", "stopped"].includes(String(params.status)))) {
+        const left = replies.end(id);
+        if (left) updateThread(id, (thread) => apply(thread, "thread.activity", { kind: "narration", text: left, at: params.at }, now));
+      }
       const previousStatus = state.threads[id]?.task?.status;
       const before = state.threads[id];
       updateThread(id, (thread) => apply(thread, method, params, now));
+      if (method === "thread.activity" && params.kind === "narration" && replies.end(id)) {
+        const whole = state.threads[id]?.items.at(-1);
+        if (whole?.kind === "agent") replies.read(whole.id);
+      }
       const sent = queueing.turn(id, before);
       if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
       const owner = owners.get(id);

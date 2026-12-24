@@ -8,9 +8,10 @@ import { ArrowUp, CornerDownLeft, MessagesSquare, Square, X } from "lucide-react
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { SIDE_NOT_SAVED, SIDE_PLACEHOLDER, SIDE_QUESTION_LIMIT, sideInFlight, type SideExchange } from "../model/laneControls.ts";
+import { LiveReply, useReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Stream } from "./Events.tsx";
-import { matchesShortcut, shortcutText } from "./shortcuts.ts";
+import { sends, shortcutText } from "./shortcuts.ts";
 import { useStore } from "./useStore.ts";
 
 export function SideChatSheet({ thread, agent }: { thread: string; agent: string }) {
@@ -71,7 +72,7 @@ export function SideChatSheet({ thread, agent }: { thread: string; agent: string
             className="selectable block max-h-32 min-h-7 min-w-0 flex-1 resize-none bg-transparent py-1 text-[14px] leading-5 outline-none placeholder:text-fg-tertiary"
             onKeyDown={(event) => {
               if (event.nativeEvent.isComposing) return;
-              if (matchesShortcut(event, "send")) {
+              if (sends(event)) {
                 event.preventDefault();
                 void send();
               }
@@ -92,6 +93,7 @@ export function SideChatSheet({ thread, agent }: { thread: string; agent: string
 
 function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideExchange; agent: string }) {
   const [, store] = useStore();
+  const writing = !!useReply(exchange.side);
   const working = exchange.status === "asking" || exchange.status === "answering";
   return (
     <li className="mt-4 first:mt-2">
@@ -101,9 +103,10 @@ function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideE
         <p className="mt-3 text-xs font-medium text-fg-secondary">{agent}</p>
       )}
       {exchange.answer && <Markdown className="selectable mt-0.5" text={exchange.answer} />}
+      {working && <LiveReply of={exchange.side} className="mt-0.5" />}
       {working && (
         <div className="mt-1.5 flex items-center gap-2 text-xs text-fg-secondary" role="status">
-          <span>{exchange.answer ? "Answering…" : "Reading the lane’s copy…"}</span>
+          <span>{exchange.answer || writing ? "Answering…" : "Reading the lane’s copy…"}</span>
           <Button variant="plain" size="sm" disabled={!exchange.side} onClick={() => void store.lanes.stopSide(thread)}>
             <Square size={9} fill="currentColor" />Stop
           </Button>

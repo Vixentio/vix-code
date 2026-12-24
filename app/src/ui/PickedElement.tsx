@@ -24,7 +24,7 @@ function PickPicture({ shot }: { shot: Attachment | undefined }) {
 }
 
 /** The elements picked in the lane's preview window, under its composer: each with its picture, its component and
- * where its code is, and a note of the person's; they all go with the next message (⌘↩ or ⌥↩). Every word here but
+ * where its code is, and a note of the person's; they all go with the next message (↩ or ⌥↩). Every word here but
  * the note is the page's own, shown as text only. */
 export function PickedElements({ picks, note, remove }: {
   picks: readonly Pick[];

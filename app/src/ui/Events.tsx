@@ -10,9 +10,11 @@ import { DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
 import { writtenBy } from "../model/botAgents.ts";
 import { laneRows, rowKey } from "../model/findInLane.ts";
 import { agentLabel } from "../model/laneMessages.ts";
+import { replies } from "../model/replies.ts";
 import type { ChatItem } from "../model/thread.ts";
 import { askedAbout, rowChanges, rowTools, turnFilesWords, type MergedEdits, type RowChange } from "../model/toolRows.ts";
 import { findTurn, type TurnFile } from "../model/turns.ts";
+import { LiveReply, useReply } from "./LiveReply.tsx";
 import { Markdown, OwnWords } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
 import { groupFolding, turnModel, workGroups, workLine, type WorkGroup } from "../model/turnWork.ts";
@@ -242,10 +244,20 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
   }
 }, sameRow);
 
+/** `name`: whose words they are when nothing above says it ("" is Vix Code). */
+function Writing({ of, name }: { of: string; name: string | null }) {
+  if (!useReply(of)) return null;
+  return <>
+    {name !== null && <li aria-hidden="true" data-find-skip="" className="message said-by"><Voice name={name || undefined} /></li>}
+    <li className="message"><LiveReply of={of} /></li>
+  </>;
+}
+
 /** `voice`: the name the agent's words stand under (an agent of several, by its work); absent, Vix Code. `continued`: words
- *  of the same voice stand right above, so its first line needs no name. */
-export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false }: {
-  items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind; voice?: string; continued?: boolean;
+ *  of the same voice stand right above, so its first line needs no name. `writing`: the lane whose message, while its agent
+ *  writes it, stands after the last row. */
+export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false, writing }: {
+  items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind; voice?: string; continued?: boolean; writing?: string;
 }) {
   // Rewind to here's confirmation or result, once: in the column it was asked from, under the turn's own divider.
   const [state] = useStore();
@@ -315,7 +327,7 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
       speaking = true;
       rows.push({ ...base, row: { kind: "voice", id: item.kind + item.id, name: voice }, enter: "" });
     }
-    const enter = fresh[index] && index > lastShownAtOpen ? " animate-vx-enter" : "";
+    const enter = fresh[index] && index > lastShownAtOpen && !(item.kind === "agent" && replies.wasRead(item.id)) ? " animate-vx-enter" : "";
     while (next < groups.length && groups[next]!.at === index) {
       const group = groups[next++]!;
       // Its key is the group's own ("work" and its first row's key), so it keeps its place as the turn grows.
@@ -333,5 +345,8 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   };
   // Always through the window, which draws a short list whole: the tree keeps its shape at any length.
   const keep = rows.flatMap((props, index) => props.row.kind === "rewind" ? [index] : []);
-  return <EventWindow keys={rows.map((props) => props.row.kind + props.row.id)} draw={draw} keep={keep} />;
+  return <>
+    <EventWindow keys={rows.map((props) => props.row.kind + props.row.id)} draw={draw} keep={keep} />
+    {writing && <Writing of={writing} name={speaking ? null : voice ?? ""} />}
+  </>;
 }

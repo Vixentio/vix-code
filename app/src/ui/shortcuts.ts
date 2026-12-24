@@ -143,7 +143,7 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   inboxReply: { label: "Reply to the agent", scope: "needsYou", key: "r", keys: ["R"], where: "Needs you" },
   inboxOpen: { label: "Open the item", scope: "needsYou", key: "o", keys: ["O"], where: "Needs you" },
   inboxDone: { label: "Done: take a review or a stop off the list", scope: "needsYou", key: "e", keys: ["E"], where: "Needs you" },
-  send: { label: "Send", scope: "composer", key: "Enter", mod: true, keys: ["⌘", "↩"], where: "The composer" },
+  send: { label: "Send", scope: "composer", key: "Enter", keys: ["↩"], where: "The composer; ⇧↩ starts a new line" },
   queue: { label: "Queue for when the agent’s turn ends", scope: "composer", key: "Enter", alt: true, keys: ["⌥", "↩"],
     where: "The composer, a diff comment" },
   promptHistory: { label: "Earlier messages in this project", scope: "composer", key: "h", mod: true, shift: true, keys: ["⇧", "⌘", "H"],
@@ -326,6 +326,13 @@ function matchesBinding(event: KeyFields, binding: ShortcutBinding, id?: Shortcu
  * modifier. */
 export function matchesShortcut(event: KeyFields, id: ShortcutId): boolean {
   return matchesBinding(event, shortcutBinding(id), id);
+}
+
+/** Whether a key sends what is written: the Send shortcut, or ⌘↩, which sends in every box. Never the ↩ that chooses an
+ *  input method's word (WebKit says 229 for it after the composition has ended). */
+export function sends(event: KeyFields & { keyCode?: number }): boolean {
+  if (event.keyCode === 229) return false;
+  return matchesShortcut(event, "send") || (event.key === "Enter" && !!(event.metaKey || event.ctrlKey) && !event.shiftKey && !event.altKey);
 }
 
 function bindingIsSingleKey(binding: ShortcutBinding): boolean {
@@ -616,6 +623,7 @@ const SCOPES_REQUIRING_MODIFIER: ReadonlySet<ShortcutScope> = new Set(["app", "c
 /** Returns a plain-English reason if a key combination belongs to macOS or typing and cannot be taken, else null. */
 export function reservedKeyReason(binding: ShortcutBinding, targetId: ShortcutId): string | null {
   const sig = normalizedChord(binding);
+  if (sig === normalizedChord(defaultBinding(targetId))) return null;
   if (RESERVED_MACOS[sig]) return RESERVED_MACOS[sig]!;
 
   const hasCmdOrCtrl = Boolean(binding.mod || binding.ctrl || binding.only);

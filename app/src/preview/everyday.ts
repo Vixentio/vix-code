@@ -10,6 +10,7 @@
 //                     &done=1 presses Done, so the composer holds the marked copy
 // &everyday=replies   an agent's reply with diagrams and math, one diagram that can't be drawn and one that tries to
 //                     link, script and load (?preview=threads); &part=2 for the second half
+// &everyday=writing   an agent's reply as it's written, word by word (?preview=threads); &hold=1 stops before its end
 // &everyday=name      New request with a name and its branch; &menu=1 opens the Project menu with "No project (scratch)"
 // &everyday=scratch   New request in the scratch project
 // &everyday=pictures  a changed picture in the diff, before and now; &file=new, &file=pdf, &file=video or
@@ -174,6 +175,19 @@ export async function seedEveryday(store: Store) {
         "```mermaid", "flowchart LR", "  A --", "```"],
     ];
     store.notification("thread.activity", { thread: id, kind: "narration", text: parts[search().get("part") === "2" ? 1 : 0]!.join("\n").replaceAll("\\n", "\n") });
+    return;
+  }
+  if (scene === "writing") {
+    const thread = Object.values(store.get().threads).find((each) => each.instruction.startsWith("Make the revenue"))?.id;
+    if (!thread) return;
+    const words = "The chart read its colours from two places, so dark mode only changed half of them.\n\n- **Tokens**: `src/theme/tokens.ts` has five chart colours now, each with a dark value.\n- **Chart**: every series asks the theme, so it follows a switch at once.\n\n```ts\nconst fill = token(`chart.${index + 1}`);\n```\n\nI checked both themes, and the legend matches the bars in each.".split(/(?<= )/);
+    // `&hold`: stops before the last words, for a picture.
+    const shown = search().has("hold") ? words.length - 6 : words.length;
+    for (let i = 1; i <= shown; i += 1) {
+      store.notification("thread.writing", { thread, text: words.slice(0, i).join("") });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+    }
+    if (!search().has("hold")) store.notification("thread.activity", { thread, kind: "narration", text: words.join("") });
     return;
   }
   if (scene === "markup") {

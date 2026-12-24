@@ -8,6 +8,7 @@ import {
 } from "../model/coordinator.ts";
 import type { Request } from "../model/request.ts";
 import { MessageTime } from "./Events.tsx";
+import { LiveReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { RequestTalk } from "./RequestTalk.tsx";
 import { rightPanel } from "./rightPanel.ts";
@@ -142,6 +143,7 @@ export function CoordinatorPlan({ request }: { request: Request }) {
   return <>
     {(waits || !said.length) && <li className="message"><Voice at={coordinator.startedAt} />{waits && <p role="status" className="text-fg-secondary">{waits}</p>}</li>}
     <RequestTalk request={request} said={said} continued={!!waits || !said.length} />
+    <li className="message empty:hidden"><LiveReply of={coordinator.id} /></li>
     <li className="message"><Footer request={request} coordinator={coordinator} /></li>
   </>;
 }

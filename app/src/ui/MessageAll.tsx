@@ -6,6 +6,7 @@ import { messageAll } from "../model/messageAll.ts";
 import type { Request } from "../model/request.ts";
 import { useDialogFocus } from "./dialogFocus.ts";
 import { requestTitle } from "./selectors.ts";
+import { sends } from "./shortcuts.ts";
 import { useStore } from "./useStore.ts";
 
 const nameList = new Intl.ListFormat("en", { type: "conjunction" });
@@ -38,7 +39,7 @@ function Sheet({ request }: { request: Request }) {
         <h2 id="message-all-title" className={`mt-1 ${SHEET_TITLE}`}>Message every agent</h2>
         <textarea autoFocus rows={4} aria-label="Message" placeholder="What should they all know?" value={text} disabled={busy}
           className={`mt-4 h-auto! w-full resize-none py-1.5 ${FIELD}`} onChange={(event) => setText(event.target.value)}
-          onKeyDown={(event) => { if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) { event.preventDefault(); send(); } }} />
+          onKeyDown={(event) => { if (!event.nativeEvent.isComposing && sends(event)) { event.preventDefault(); send(); } }} />
         <div id="message-all-to" className={`mt-2 space-y-1 ${SHEET_TEXT}`}>
           <p>{to.length ? `Goes to ${nameList.format(to.map((lane) => lane.name))} now.` : "No agent takes a message now."}</p>
           {not.map(({ lane, why }) => <p key={lane.id}>{why || `${lane.name} doesn’t get it.`}</p>)}

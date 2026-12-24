@@ -31,6 +31,7 @@ something hasn't been tried against the real service yet, this page says so.
 - **Race.** Run two or more agents on the same request and compare their diffs before keeping one.
 - **Goals.** A goal's tasks can go to a coordinator that starts, follows and steers their agents ([goals](goals.md)).
 - **Steering a lane.**
+  - Answers appear word by word as the agent writes them. ↩ sends, ⇧↩ starts a new line.
   - Send follow-ups while an agent works, and keep a **queue** of up to five. It is held automatically when the turn ends
     in a question, a failure or a stop.
   - Open **side chats** that ask about a lane's work read-only.

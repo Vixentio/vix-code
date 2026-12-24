@@ -8,7 +8,7 @@ import { HERE } from "../model/computerNotes.ts";
 import type { HostComputer } from "../model/computers.ts";
 import { MODES, type ModeID } from "../model/words.ts";
 import { CLOUD_HOST, HOST } from "./selectors.ts";
-import { matchesShortcut, shortcutText } from "./shortcuts.ts";
+import { matchesShortcut, sends, shortcutText } from "./shortcuts.ts";
 import { sideCommand } from "../model/laneControls.ts";
 import { WORDS as ATTACHMENT_WORDS, type Attachment } from "../model/attachments.ts";
 import { AttachmentChips, SecretFindings } from "./Attachments.tsx";
@@ -146,7 +146,7 @@ interface Props {
   queueHint?: string | null;
   /** `/side ` opens the lane's side chat with what follows (engine `sideChatV1`); absent: `/` is just text. */
   onSide?: (question: string) => void;
-  /** false: the box draws no send arrow of its own, because its sheet's primary button sends (⌘↩ still does). */
+  /** false: the box draws no send arrow of its own, because its sheet's primary button sends (↩ still does). */
   sendButton?: boolean;
   /** What the box is called to a screen reader; absent: "Message to the agent" (or "Request"). */
   fieldLabel?: string;
@@ -396,7 +396,7 @@ export function Composer({
             else if (history && matchesShortcut(event, "promptHistory")) {
               event.preventDefault();
               setSearching(true);
-            } else if (matchesShortcut(event, "send")) {
+            } else if (sends(event)) {
               event.preventDefault();
               void send();
             } else if (onQueue && matchesShortcut(event, "queue")) {

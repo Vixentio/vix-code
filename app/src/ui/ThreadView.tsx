@@ -157,7 +157,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
           ))}
           {single && thread && facts && <>
             <EarlierItems thread={thread.id} />
-            <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} continued={!!request.proposal} />
+            <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} continued={!!request.proposal} writing={thread.id} />
           </>}
           {live.map(lane => (
             <Suggestions key={lane.id} thread={lane.id} request={lane.id === thread?.id ? undefined : request}

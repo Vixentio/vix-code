@@ -1276,6 +1276,9 @@ A request, a terminal, a pull request or Tasks can have a window of its own (mac
 An edit's lines, a search's pattern and a command's output (engine `toolResultV1`, `app/src/model/toolResults.ts`) can
 hold anything the project or a command prints.
 
+- **A message as it's written.** What arrives before a message is whole goes through the same redaction each time, up to
+  its last whole word: half a token, a private key without its end or the beginning of a variable's value is held back.
+  It's shown on this computer only, never saved, and never sent to a team or by an engine on another Mac.
 - **Hidden in the engine, whole.** The engine's secret scanner and the person's own variables are checked before anything
   is sent. A possible secret hides the whole output, pattern or file change; the row says so. Output is checked before it
   is cut, over at most its last 16 KB. A file that may hold secrets (`.env` and its like, by the policy's own list)

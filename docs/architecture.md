@@ -398,6 +398,9 @@ select's list, the windowed list's gaps) are set through the CSSOM, never as a `
    draw them (`app/src/ui/Events.tsx`, `ThreadView.tsx`, `RequestTalk.tsx`, `RequestPanel.tsx`). Questions and plans to approve show above the
    request's message box (`Asks.tsx`) and on Needs you (`app/src/attention.ts`, `app/src/ui/NeedsYou.tsx`); the person answers with `thread_answer` or
    `thread_approve_plan`, and steers with `thread_steer`.
+   An agent's message also comes while it's written (`thread.writing`, the words so far, at most about 20 times a second).
+   It's kept beside the store (`app/src/model/replies.ts`), so only the row that shows it (`LiveReply.tsx`) draws again;
+   the whole message that follows takes its place. A coordinator's and a side chat's words come the same way.
 5. **Review.** When the lanes finish, Review (`app/src/ui/Review.tsx`, `app/src/model/publication.ts`) shows the
    request's change (`thread_request_diff`) and the pull request's draft (what each lane's agent said at the end of its
    turns that changed files; never over text the person edited), after a preflight

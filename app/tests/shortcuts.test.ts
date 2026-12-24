@@ -4,7 +4,7 @@ import { test } from "node:test";
 
 import { COMMAND_IDS, isCommandId } from "../src/ui/palette/items.ts";
 import {
-  ALWAYS_ON, chordOf, isSingleKey, isTypingTarget, leavesField, matchesShortcut, SCOPE_LABELS, sequenceStart, SHORTCUT_ORDER, SHORTCUTS,
+  ALWAYS_ON, chordOf, isSingleKey, isTypingTarget, leavesField, matchesShortcut, SCOPE_LABELS, sends, sequenceStart, SHORTCUT_ORDER, SHORTCUTS,
   shortcutFor, shortcutsOf, shortcutText, type ShortcutId, type ShortcutScope,
 } from "../src/ui/shortcuts.ts";
 
@@ -16,7 +16,16 @@ test("primary shortcuts take ⌘ or Ctrl, but not both, and no other modifier", 
   assert.equal(matchesShortcut({ key: "k", metaKey: true, altKey: true }, "palette"), false);
   assert.equal(matchesShortcut({ key: "k" }, "palette"), false);
   assert.equal(matchesShortcut({ key: ",", metaKey: true }, "settings"), true);
-  assert.equal(matchesShortcut({ key: "Enter", metaKey: true }, "send"), true);
+});
+
+test("Return sends and ⇧Return doesn't; ⌘Return still sends, and a word being composed is never sent", () => {
+  assert.equal(sends({ key: "Enter" }), true);
+  assert.equal(sends({ key: "Enter", shiftKey: true }), false);
+  assert.equal(sends({ key: "Enter", metaKey: true }), true);
+  assert.equal(sends({ key: "Enter", metaKey: true, shiftKey: true }), false); // the big terminal's
+  assert.equal(sends({ key: "Enter", altKey: true }), false); // Queue
+  assert.equal(sends({ key: "Enter", keyCode: 229 }), false);
+  assert.equal(shortcutText("send"), "↩");
 });
 
 test("⌃⌘S needs both keys", () => {

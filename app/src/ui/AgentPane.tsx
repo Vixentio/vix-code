@@ -260,7 +260,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
       <Stream>
         <ol className={`${TALK} pt-5 pb-4`}>
           <EarlierItems thread={laneId} />
-          <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} />
+          <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} writing={lane.thread.id} />
         </ol>
       </Stream>
       <div className="shrink-0 px-5 pb-4"><div className={TALK_WIDE}><LaneComposer request={request} followed={laneRef} /></div></div>
