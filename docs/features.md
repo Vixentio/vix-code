@@ -74,7 +74,7 @@ something hasn't been tried against the real service yet, this page says so.
 
 ## Projects and your files
 
-- **New project.** Name one and Vix Code makes the folder with git set up, clone one by address or from your GitHub
+- **New project** (the + beside Projects in the sidebar). Name one and Vix Code makes the folder with git set up, clone one by address or from your GitHub
   repositories, or open a folder.
   - A folder without git shows what its commit would hold before anything changes, with `.env` files, keys, packages and
     build output left out.

@@ -285,7 +285,7 @@ function Place({ icon, label, name, current = false, title, onClick, children }:
 
 /**
  * The one column beside the work: Search, New request, Needs you and Automations, then the bots, the goals (when there are
- * any) and each project's requests under its name. At its foot Getting started, Settings and More, which holds the
+ * any) and the projects ("+" adds one), each with its requests under its name. At its foot Getting started, Settings and More, which holds the
  * places opened now and then. Agents are never listed here: they are in their request's conversation.
  */
 export function Sidebar({ hidden, onSearch, onShortcuts }: { hidden: boolean; onSearch: () => void; onShortcuts: () => void }) {
@@ -339,13 +339,17 @@ export function Sidebar({ hidden, onSearch, onShortcuts }: { hidden: boolean; on
         <Tree label="Bots and projects" reveal={`${selected}|${hidden}|${hosted}`}>
           <BotsTree />
           <GoalsTree />
+          {!empty && (
+            <TreeItem id="projects" name="Projects, add one" title="New project…" className={SECTION} rowClassName={SECTION_HEAD} onActivate={() => store.newProject.open()}
+              row={<><span className="min-w-0 flex-1 truncate">Projects</span><HeadButton title="New project…" onClick={() => store.newProject.open()}><Plus size={14} /></HeadButton></>} />
+          )}
           {/* This computer's projects in the person's groups (a group where its first project stood), then the cloud's. */}
           {sections.map(({ group, folders: grouped, count }, index) => group ? (
             <GroupItem key={group.id} group={group} folders={grouped} count={count} moreOpen={state.moreOpen}
               selected={selected} held={held} asks={asks} store={store} />
           ) : grouped.map((folder, place) => {
             const before = place > 0 ? grouped[place - 1] : sections[index - 1]?.group ? undefined : sections[index - 1]?.folders.at(-1);
-            return <FolderItem key={folder.id} folder={folder} tight={!!before && !before.requests.length && !folder.requests.length} title={`${folder.root ?? folder.name} · ${HOST}`} open={!!state.moreOpen[folder.id]}
+            return <FolderItem key={folder.id} folder={folder} tight={(!index && !place) || (!!before && !before.requests.length && !folder.requests.length)} title={`${folder.root ?? folder.name} · ${HOST}`} open={!!state.moreOpen[folder.id]}
               selected={selected} held={held} asks={asks} store={store} />;
           }))}
           {cloudFolders.map((folder) => (

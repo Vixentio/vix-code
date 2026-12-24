@@ -1831,7 +1831,9 @@ address, so two things are worked out on this computer:
 - **Use this address.** A repository renamed or given to another account has another fingerprint, and then no folder
   matches. The team's owner is offered the one folder here that has the project's name. A native question names the
   address each time, and only then the new fingerprint is sent (`teamLinkProject`, one of the confirmed actions the page
-  can't call); the server checks the owner again.
+  can't call); the server checks the owner again. For a project added from GitHub, whose repository the server already
+  knows by name, the repository's `owner/name` is sent instead (`cloudProjectConfigure`, confirmed the same way), and the
+  server takes it only when GitHub says it's the same repository.
 
 ## Agent updates
 

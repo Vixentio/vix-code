@@ -113,7 +113,7 @@ fn github_name(key: &str) -> Option<&str> {
 /// The server's refusals here, in words that say what to do.
 fn said(failure: Failure) -> Failure {
     let words = match failure.reason.as_str() {
-        "cloud_repository_not_connected" => "Vixentio's GitHub app can't see this repository. Give it access on GitHub, then try again.",
+        "cloud_repository_not_connected" => "This team isn't connected to the GitHub account that has this repository. A GitHub account is connected to one team at a time, so it may be connected to another of yours.",
         "project_not_found" | "cloud_not_enabled" | "cloud_repository_mismatch" => {
             "The team's project can't be moved to this address. Remove it from the team on vixentio.ai and add it again."
         }
