@@ -873,6 +873,7 @@ const CONFIRMED_SHARING_ACTIONS: &[&str] = &[
     "agentChangeSettingsSet",
     "runPublishWithoutReview",
     "teamLinkProject",
+    "cloudProjectConfigure",
 ];
 /// Sent by Rust with bodies it builds itself, for answers it keeps: a guidance picture's upload (`guidance_pictures.rs`),
 /// which `backend_call` never reaches, so no page names an attachment, a size or a digest; and a request's playbook run

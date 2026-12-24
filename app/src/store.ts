@@ -2872,7 +2872,9 @@ export function createStore(ports: Ports) {
       try {
         await ports.teamFolders?.moved(link.share, link.project, folder);
         await store.loadTeams();
-        return null;
+        // The server can accept the repository and still keep the address a computer gave the project first.
+        const still = state.teamProjects.some((each) => each.share === link.share && each.project === link.project && each.moved);
+        return still ? "The team still has the old address. Remove the project from the team on vixentio.ai and add it again." : null;
       } catch (error) {
         const { reason, message } = failureOf(error);
         return reason === "declined" ? null : message;

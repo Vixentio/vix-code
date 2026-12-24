@@ -89,19 +89,70 @@ pub async fn team_project_moved(
     let hash = host::repository_fingerprint(&key).ok_or_else(missing)?;
     let (backend, account) = state.account()?;
     confirmations.require(Some(confirm::moved_question(&link.name, &key))).await?;
-    backend::call_confirmed(
-        &state.http,
-        backend,
-        account,
-        json!({"action": "teamLinkProject", "share": share, "project": project, "name": link.name, "repository": hash}),
-    )
-    .await
-    .map(|_| ())
+    let relink = json!({"action": "teamLinkProject", "share": share, "project": project, "name": link.name, "repository": hash});
+    let answer = match backend::call_confirmed(&state.http, backend, account, relink).await {
+        // Only a project linked from a computer that still has its saved record can be linked again. One added from
+        // GitHub never had one: the server takes its new address when its repository is chosen again.
+        Err(failure) if failure.reason == "project_not_found" => match github_name(&key) {
+            Some(name) => {
+                let choose = json!({"action": "cloudProjectConfigure", "share": share, "project": project, "repository": name});
+                backend::call_confirmed(&state.http, backend, account, choose).await
+            }
+            None => Err(failure),
+        },
+        answer => answer,
+    };
+    answer.map(|_| ()).map_err(said)
+}
+
+/// `owner/name` of a repository on github.com.
+fn github_name(key: &str) -> Option<&str> {
+    key.strip_prefix("github.com/").filter(|name| name.split('/').count() == 2)
+}
+
+/// The server's refusals here, in words that say what to do.
+fn said(failure: Failure) -> Failure {
+    let words = match failure.reason.as_str() {
+        "cloud_repository_not_connected" => "Vixentio's GitHub app can't see this repository. Give it access on GitHub, then try again.",
+        "project_not_found" | "cloud_not_enabled" | "cloud_repository_mismatch" => {
+            "The team's project can't be moved to this address. Remove it from the team on vixentio.ai and add it again."
+        }
+        _ => return failure,
+    };
+    Failure::new(&failure.reason, words)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_github_address_names_a_repository_to_choose_again() {
+        assert_eq!(github_name("github.com/acme/web"), Some("acme/web"));
+        for key in [
+            "gitlab.com/acme/web",
+            "github.com/acme",
+            "github.com/acme/web/more",
+            "github.company.com/acme/web",
+        ] {
+            assert_eq!(github_name(key), None, "{key}");
+        }
+    }
+
+    #[test]
+    fn a_refusal_says_what_to_do_and_keeps_its_reason() {
+        for reason in [
+            "project_not_found",
+            "cloud_not_enabled",
+            "cloud_repository_mismatch",
+            "cloud_repository_not_connected",
+        ] {
+            let failure = said(Failure::new(reason, "Vixentio refused the request."));
+            assert_eq!(failure.reason, reason);
+            assert_ne!(failure.message, "Vixentio refused the request.");
+        }
+        assert_eq!(said(Failure::new("offline", "No connection.")).message, "No connection.");
+    }
 
     #[test]
     fn a_moved_repository_is_offered_to_the_owner_by_name_alone() {

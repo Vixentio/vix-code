@@ -62,6 +62,16 @@ test("the owner's moved repository is read from the core's own words only", asyn
   assert.equal(await setUp({ teamFolders: folders({ reason: "server", message: "Try again." }) } as unknown as Partial<Ports>).store.teamProjectMoved(link!, "p-web"), "Try again.");
 });
 
+test("an address the server accepted but didn't take is said, not passed off as done", async () => {
+  const [link] = teamProjects({ projects: [web] });
+  const listed = (moved: boolean) => ({
+    teamFolders: { repository: async () => null, moved: async () => {} },
+    sharing: async (action: string) => (action === "teamProjects" ? { projects: [{ ...web, ...(moved ? { moved: { id: PROJECT, repository: "github.com/acme/web" } } : { localProjectIds: [PROJECT] }) }] } : {}),
+  }) as unknown as Partial<Ports>;
+  assert.match(await setUp(listed(true)).store.teamProjectMoved(link!, "p-web") ?? "", /still has the old address/);
+  assert.equal(await setUp(listed(false)).store.teamProjectMoved(link!, "p-web"), null);
+});
+
 test("an agent updated while its models were being asked for is asked again, and the old version's answer is dropped", async () => {
   const answers: ((models: unknown) => void)[] = [];
   const store = createStore({
