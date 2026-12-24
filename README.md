@@ -1,7 +1,7 @@
 <h1 align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-    <img src="docs/images/hero-light.webp" width="824" alt="Vix Code. All your coding agents, in one conversation. Each one in its own copy of your project, on your Mac.">
+    <img src="docs/images/hero-light.webp" width="824" alt="Vix Code. Multiplayer coding agents, in one conversation. Your agents and your team, on your Mac.">
   </picture>
 </h1>
 
