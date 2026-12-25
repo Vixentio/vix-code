@@ -260,7 +260,11 @@ step "Building the DMG"
 mkdir "$work/dmg"
 ditto "$app" "$work/dmg/Vix Code.app"
 ln -s /Applications "$work/dmg/Applications"
-hdiutil create -volname "Vix Code" -srcfolder "$work/dmg" -ov -format UDZO "$out/$dmg" >/dev/null
+# The picture behind the two icons, and the window's size and places.
+mkdir "$work/dmg/.background"
+cp "$root/scripts/dmg/background.tiff" "$work/dmg/.background/background.tiff"
+python3 -I "$root/scripts/dmg/layout.py" "Vix Code $version" "$work/dmg/.DS_Store" || fail "The disk image's layout couldn't be written."
+hdiutil create -volname "Vix Code $version" -srcfolder "$work/dmg" -ov -format UDZO "$out/$dmg" >/dev/null
 rm -rf "$work/dmg"
 if [ "$identity" = - ]; then
   codesign --sign - "$out/$dmg"

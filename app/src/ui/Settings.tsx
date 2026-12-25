@@ -12,7 +12,8 @@ import {
 } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { agentName, agentState, LEVELS, listedAgents, usableChoice, type AgentInfo } from "../model/agents.ts";
+import { effortLabel } from "../model/laneOptions.ts";
+import { agentName, agentState, LEVELS, listedAgents, modelsForAgent, modelSupport, startModel, usableChoice, type AgentInfo } from "../model/agents.ts";
 import { comfortStore, useComfort } from "../comfortStore.ts";
 import { comfort } from "../ipc.ts";
 import { CODE_SIZES, codeFontOptions, ZOOM_LEVELS, type CodeSize } from "../model/comfort.ts";
@@ -29,7 +30,7 @@ import { splitCommand } from "../terminal/presets.ts";
 import { projectOfTerminal } from "./palette/items.ts";
 import { ProductMark } from "./AgentMarks.tsx";
 import { CopyLinkItem } from "./CopyLink.tsx";
-import { useAgents } from "./AgentPicker.tsx";
+import { ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { AiAccounts } from "./AiAccounts.tsx";
 import { CodeSample, ThemeRow } from "./Appearance.tsx";
 import { ConnectorSettings } from "./ConnectorSettings.tsx";
@@ -475,7 +476,7 @@ function NewRequestsGroup({ agents }: { agents: readonly AgentInfo[] | null }) {
   const usable = listedAgents(agents).filter((kind) => agentState(kind, agents).usable);
   const firstName = agentName(first, agents);
   return (
-    <SettingsGroup title="New requests" terms={["Default agent", firstName, "Permissions", "Never ask", "Run without asking", "Auto"]}
+    <SettingsGroup title="New requests" terms={["Default agent", firstName, "Default model", "Effort", "Permissions", "Never ask", "Run without asking", "Auto"]}
       more="You can pick another agent or mode for one request. A project, or an agent below, can keep its own mode. Requests from your teams, bots and cloud runs keep their own rules.">
       <Setting label="Default agent" search={`Default agent ${firstName}`}>
         <span className="flex items-center gap-2 text-fg-secondary">
@@ -486,8 +487,28 @@ function NewRequestsGroup({ agents }: { agents: readonly AgentInfo[] | null }) {
             : firstName}
         </span>
       </Setting>
+      <DefaultModel kind={first} agents={agents} />
       <PermissionCards />
     </SettingsGroup>
+  );
+}
+
+/** What new requests with the default agent start with; setup asks the same. */
+function DefaultModel({ kind, agents }: { kind: string; agents: readonly AgentInfo[] | null }) {
+  const { settings } = useComfort();
+  const kept = settings.agentDefaults[kind];
+  const model = startModel(kind, kept?.model, agents) ?? "";
+  const { efforts } = modelSupport(kind, agents, model || null);
+  const effort = kept?.effort && efforts.includes(kept.effort) ? kept.effort : "";
+  return (
+    <Setting label="Default model" search={`Default model effort ${agentName(kind, agents)}`}>
+      <span className="flex items-center gap-1">
+        <ModelPicker options={modelsForAgent(kind, agents)} value={model} agent={kind} choose={(next) => comfortStore.setAgentDefault(kind, { model: next, effort: kept?.effort ?? null })} />
+        {efforts.length > 0 && <Select<string> label="Default effort" size="sm" width="w-40" value={effort}
+          options={[{ value: "", label: "Default effort" }, ...efforts.map((word) => ({ value: word, label: effortLabel(word) }))]}
+          onChange={(next) => comfortStore.setAgentDefault(kind, { model, effort: next || null })} />}
+      </span>
+    </Setting>
   );
 }
 
@@ -761,8 +782,11 @@ function General({ openShortcuts }: { openShortcuts: () => void }) {
         </Setting>
       </SettingsGroup>
       <SessionSearchSettings />
-      <SettingsGroup title="App" terms={["Launch at login", "Show Getting started", "Notifications", "Engine", "Keyboard shortcuts", "Export your data", "Backup", "Markdown"]}>
+      <SettingsGroup title="App" terms={["Launch at login", "Setup", "Show Getting started", "Notifications", "Engine", "Keyboard shortcuts", "Export your data", "Backup", "Markdown"]}>
         <LaunchAtLogin />
+        <Setting label="Setup" detail="Your agents, default model and sign-in, as on the first open.">
+          <Button size="sm" onClick={() => store.openSetup()}>Open setup</Button>
+        </Setting>
         <Setting label="Show Getting started" detail="Setup steps in the Projects sidebar.">
           <SettingSwitch label="Show Getting started" on={showChecklist} onChange={(on) => store.setChecklistShown(on)} />
         </Setting>

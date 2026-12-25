@@ -1352,3 +1352,26 @@ async fn result_actions_require_their_own_capability_and_the_exact_listed_pair()
         }
     }
 }
+
+#[test]
+fn a_policy_names_a_hosted_agent_and_a_model_only_with_one() {
+    let policy = |change: Value| {
+        let mut wire = json!({"acceptance":"editors","people":[],"modes":["auto"],"agentLimit":null});
+        wire.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+        parse_policy(wire)
+    };
+    let chosen = policy(json!({"agent":"codex","model":"gpt-6.3-astra"})).unwrap();
+    let wire = serde_json::to_value(&chosen).unwrap();
+    assert_eq!((&wire["agent"], &wire["model"]), (&json!("codex"), &json!("gpt-6.3-astra")));
+    assert_eq!(serde_json::from_value::<HostPolicy>(wire).unwrap(), chosen);
+    let none = serde_json::to_value(policy(json!({"model":""})).unwrap()).unwrap();
+    assert!(none.get("agent").is_none() && none.get("model").is_none());
+    for refused in [
+        json!({"agent":"cursor"}),
+        json!({"model":"gpt-6.3-astra"}),
+        json!({"agent":"codex","model":"a\nb"}),
+        json!({"agent":"codex","model":"x".repeat(201)}),
+    ] {
+        assert!(policy(refused.clone()).is_err(), "{refused}");
+    }
+}

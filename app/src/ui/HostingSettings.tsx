@@ -3,11 +3,13 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { HostAccess } from "../hostStore.ts";
 import { HOSTING_ON_WINDOWS, withheldHere } from "../model/engineFeatures.ts";
+import { agentName, agentState, DEFAULT_AGENT, modelsForAgent, startModel } from "../model/agents.ts";
 import { HERE, NOTE_LIMIT } from "../model/computerNotes.ts";
-import { DEFAULT_HOST_POLICY, formatMinutes, hostingIdleReason, policyProblem, teammateReach, type HostPolicy, type PolicyPerson } from "../model/host.ts";
+import { DEFAULT_HOST_POLICY, formatMinutes, HOSTED_AGENTS, hostingIdleReason, policyProblem, teammateReach, type HostPolicy, type PolicyPerson } from "../model/host.ts";
 import { pickHostingTeam, rememberedHostingTeam, rememberHostingTeam } from "../model/onboarding.ts";
 import { MODES, THIS_HOST } from "../model/words.ts";
 import type { Store } from "../store.ts";
+import { ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { uiPreferences } from "./GettingStarted.tsx";
 import { KeepAwake } from "./KeepAwake.tsx";
 import { Chip, SETTING, Setting, SettingsGroup, SettingsPage, SettingSwitch } from "./SettingsRows.tsx";
@@ -167,6 +169,10 @@ function TeamSettings({ team, teamName, picker }: { team: string; teamName: stri
   const sharing = access ?? result?.access;
   const problem = policyProblem(policy);
   const editors = result?.editors ?? [];
+  const agents = useAgents();
+  const agent = policy.agent ?? DEFAULT_AGENT;
+  const here = agentState(agent, agents);
+  const problemWith = agents && !here.usable ? here.note : null;
   const busy = !!host.pending;
   const reach = teammateReach({
     enabled: host.enabled,
@@ -269,7 +275,7 @@ function TeamSettings({ team, teamName, picker }: { team: string; teamName: stri
       </SettingsGroup>
 
       <SettingsGroup title={`Rules for ${teamName} on ${THIS_HOST.inSentence}`}
-        terms={[`On ${THIS_HOST.inSentence}`, "Accept requests", "Allowed modes", "Limit hours", "Agents at once"]}
+        terms={[`On ${THIS_HOST.inSentence}`, "Accept requests", "Agent", "Model", "Allowed modes", "Limit hours", "Agents at once"]}
         note={!storedPolicy ? "Defaults, not saved yet" : undefined}
         footer={
           <div className="flex flex-wrap items-center justify-end gap-3">
@@ -306,6 +312,11 @@ function TeamSettings({ team, teamName, picker }: { team: string; teamName: stri
               <p className="mt-1.5 text-xs text-fg-secondary">They must also be allowed to ask.</p>
             </div>
           )}
+        </Setting>
+        <Setting label="Agent" detail={problemWith ? <span className="text-warning">{problemWith}</span> : "Teammates’ requests run with this one, on your plan."}>
+          <Select<string> label="Agent" value={agent} onChange={(kind) => edit({ agent: kind, model: "" })}
+            options={HOSTED_AGENTS.filter((kind) => kind === agent || agentState(kind, agents).usable).map((kind) => ({ value: kind, label: agentName(kind, agents) }))} />
+          <ModelPicker options={modelsForAgent(agent, agents)} value={startModel(agent, policy.model, agents) ?? ""} agent={agent} choose={(model) => edit({ agent, model })} />
         </Setting>
         <Setting label="Allowed modes" detail={policy.modes.includes("bypassPermissions")
           ? <span className="text-warning">In Never ask, agents work without asking you. What is never allowed is still refused.</span> : undefined}>

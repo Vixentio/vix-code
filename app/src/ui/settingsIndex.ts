@@ -33,9 +33,11 @@ export const SETTINGS_INDEX: Partial<Record<SettingsPlace, readonly SettingsInde
     { group: "Sounds", rows: ["Play sounds", "An agent needs you", "Finished"] },
     { group: "Session search", rows: [["Search Claude Code and Codex sessions", "Transcripts", "History"], "Agents can search them", ["Index", "Delete the index"]] },
     { group: "App", rows: [["Launch at login", "Start at login"], "Show Getting started", "Notifications", "Engine", "Keyboard shortcuts", ["Export your data", "Backup", "Markdown"]] },
+    { group: "App", rows: [["Launch at login", "Start at login"], ["Setup", "Onboarding"], "Show Getting started", "Notifications", "Engine", "Keyboard shortcuts", ["Export your data", "Backup", "Markdown"]] },
   ],
   agents: [
     { group: "New requests", rows: ["Default agent", ["Permissions", "Never ask", "Run without asking", "Auto"]] },
+    { group: "New requests", rows: ["Default agent", ["Default model", "Effort"], ["Permissions", "Never ask", "Run without asking", "Auto"]] },
     { group: "Team requests", rows: [["Learn from finished requests", "Memory", "Claude limit"]] },
     { group: ["Agent presets", "New preset"], rows: [] },
     { group: ["What buttons ask for", "Prompts"], rows: ["Wording for the agent", ...BUTTON_ASKS.map((ask) => ask.label)] },
@@ -55,7 +57,7 @@ export const SETTINGS_INDEX: Partial<Record<SettingsPlace, readonly SettingsInde
     { group: ["Team projects without a folder here", "Clone", "Repository moved"], rows: [] },
     { group: ["Your computers", "What each computer is good for", "has the iOS simulator", "always on"], rows: [] },
     { group: "Team settings", rows: ["Team", "Who may ask", "Teammates now"] },
-    { group: "Rules", rows: ["Accept requests", "Allowed modes", `Limit hours on ${THIS_HOST.inSentence}`, "Agents at once"] },
+    { group: "Rules", rows: ["Accept requests", ["Agent", "Model"], "Allowed modes", `Limit hours on ${THIS_HOST.inSentence}`, "Agents at once"] },
   ],
   connectors: [
     { group: [ACCOUNT_WORDS.heading, ACCOUNT_WORDS.disconnect, "Connect an app", "Bots", "Composio"], rows: TOOLKITS.map((app) => app.name) },

@@ -9,6 +9,7 @@ import { Check, ChevronDown, ChevronRight } from "lucide-react";
 import { closeMenu, FIELD, Menu, MenuItem, PICKER_SM, Select } from "@vixentio/ui";
 import { useEffect, useState, type ReactNode } from "react";
 
+import { useComfort } from "../comfortStore.ts";
 import { LEVELS, agentLevel, agentLists, agentName, agentState, modelRows, type AgentInfo, type AgentKind, type ModelOption } from "../model/agents.ts";
 import { modelLabel } from "../model/cloud.ts";
 import { THIS_HOST, type ModeID } from "../model/words.ts";
@@ -69,6 +70,10 @@ export function AgentPicker({ value, agents, choose, mode, compact = false, labe
   const total = agentLists(agents).rest.length;
   const { installed, rest } = agentLists(agents, query);
   const searching = !!query.trim();
+  // The ones picked in setup come first; the others on this computer stay one heading below.
+  const mine = useComfort().settings.agents;
+  const first = mine ? installed.filter((kind) => mine.includes(kind) || kind === value) : installed;
+  const also = installed.filter((kind) => !first.includes(kind));
   const pick = (kind: AgentKind) => { setQuery(""); setAll(false); choose(kind); };
   const row = (kind: AgentKind) => <PickerRow key={kind} kind={kind} value={value} agents={agents} mode={mode} refusal={refuse?.(kind) ?? null} toolless={!!refuse} choose={pick} />;
   const listed = [...installed, ...(all || searching ? rest : [])];
@@ -89,8 +94,10 @@ export function AgentPicker({ value, agents, choose, mode, compact = false, labe
       )}
       {installed.length > 0 && (
         <div role="group" aria-label="Installed">
-          {total > 0 && <p className={HEADING}>Installed</p>}
-          {installed.map(row)}
+          {first.length > 0 && also.length > 0 ? <p className={HEADING}>Yours</p> : total > 0 && <p className={HEADING}>Installed</p>}
+          {first.map(row)}
+          {first.length > 0 && also.length > 0 && <p className={HEADING}>Also installed</p>}
+          {also.map(row)}
         </div>
       )}
       {total > 0 && !installed.length && !searching && <p className="px-2 py-1.5 text-xs text-fg-secondary">No agent found on {THIS_HOST.inSentence} yet.</p>}

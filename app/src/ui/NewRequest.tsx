@@ -129,9 +129,9 @@ export function NewRequest() {
   /** The request's own pick; until there is one it starts with the agent chosen in Settings › Agents. */
   const [botAgent] = useState(state.requestPrefill?.agent ?? null);
   const [agentChoice, setAgentChoice] = useState<AgentKind | null>(botAgent?.kind ?? null);
-  const [localModel, setLocalModel] = useState(botAgent?.model ?? "");
+  const [modelPick, setLocalModel] = useState<string | null>(botAgent ? botAgent.model ?? "" : null);
   // Effort, thinking and fast mode for the first turn (`laneOptionsV1`); only what the chosen agent takes is sent.
-  const [localOptions, setLocalOptions] = useState<LaneChoice>(DEFAULT_CHOICE);
+  const [optionsPick, setLocalOptions] = useState<LaneChoice | null>(botAgent ? DEFAULT_CHOICE : null);
   // Named agent presets (comfortStore, made in Settings › Agents): active preset id, and any pending Bypass confirmation
   // on a project default.
   const comfort = useComfort();
@@ -279,6 +279,10 @@ export function NewRequest() {
   // A choice that stops being usable (uninstalled since) falls back in Vixentio's order, never silently to a worse one.
   const agent = usableChoice(agentChoice ?? comfort.settings.defaultAgent, agents);
   const modelOptions = modelsForAgent(agent, agents);
+  // Until something is picked for this request, the agent's own default (setup, Settings › Agents).
+  const agentDefault = comfort.settings.agentDefaults[agent];
+  const localModel = modelPick ?? agentDefault?.model ?? "";
+  const localOptions = optionsPick ?? (modelPick === null && agentDefault?.effort ? { ...DEFAULT_CHOICE, effort: agentDefault.effort } : DEFAULT_CHOICE);
   const model = startModel(agent, localModel, agents) ?? "";
   const hasAnyTarget = host !== "local" ? !!teamProject : !!localProject;
   const headingProject = host !== "local" ? teamProject?.name : localProject?.name;
@@ -322,7 +326,7 @@ export function NewRequest() {
     }
     setAgentChoice(applied.agent);
     setLocalModel(applied.model);
-    setLocalOptions((prev) => ({ ...prev, effort: applied.effort }));
+    setLocalOptions((prev) => ({ ...(prev ?? DEFAULT_CHOICE), effort: applied.effort }));
     setModePick(applied.mode);
     setPendingPresetBypass(applied.pendingBypass ? found : null);
   }, [host, localProject?.id, projectDefaultPresetId, agents, presets, baseProjectMode]);
@@ -349,7 +353,7 @@ export function NewRequest() {
     }
     setAgentChoice(applied.agent);
     setLocalModel(applied.model);
-    setLocalOptions((prev) => ({ ...prev, effort: applied.effort }));
+    setLocalOptions((prev) => ({ ...(prev ?? DEFAULT_CHOICE), effort: applied.effort }));
     setModePick(applied.mode);
   }
   // Another computer runs a request in the modes its person takes from others; what was picked holds while it's one.
@@ -586,7 +590,7 @@ export function NewRequest() {
             ) : (
               <>
                 {/* Upwards: the composer sits at the window's bottom, where a list opening below was cut off. */}
-                <AgentPicker place="above-left" value={agent} agents={agents} mode={mode} choose={(kind) => { setAgentChoice(kind); setLocalModel(""); setLocalOptions(DEFAULT_CHOICE); setActivePresetId(null); setPendingPresetBypass(null); }}
+                <AgentPicker place="above-left" value={agent} agents={agents} mode={mode} choose={(kind) => { setAgentChoice(kind); setLocalModel(null); setLocalOptions(null); setActivePresetId(null); setPendingPresetBypass(null); }}
                   presets={presets.length > 0 && presets.map((preset) => (
                     <MenuItem key={preset.id} role="menuitemradio" aria-checked={activePreset?.id === preset.id} onClick={(event) => { closeMenu(event.currentTarget); void choosePreset(preset); }}>
                       <span className="flex scale-90"><ProductMark kind={preset.agent} /></span>

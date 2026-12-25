@@ -88,6 +88,7 @@ import { Settings } from "./Settings.tsx";
 import { shortcutText } from "./shortcuts.ts";
 import { ShortcutsSheet } from "./ShortcutsSheet.tsx";
 import { Sidebar, StatusBar } from "./Sidebar.tsx";
+import { FirstRun } from "./onboarding/FirstRun.tsx";
 import { SignIn } from "./SignIn.tsx";
 import { Split } from "./Split.tsx";
 import { People } from "./Team.tsx";
@@ -231,6 +232,7 @@ export function Workbench() {
   }, [panelOpen, closePanel, win]);
 
   if (state.account === null) return <div className="h-full bg-surface-content" data-tauri-drag-region />;
+  if (state.setup && !own) return <FirstRun />;
   if (!state.account.signedIn && !state.localOnly) return <SignIn />;
   const lane = request?.lanes.find((item) => item.threadId === request.followed);
   const thread = lane?.thread;

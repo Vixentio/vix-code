@@ -58,6 +58,8 @@ export function codeFontOptions(here: readonly string[], chosen: string | null):
   ];
 }
 
+export interface AgentDefault { model: string; effort: string | null }
+
 export interface ComfortSettings {
   version: typeof COMFORT_VERSION;
   theme: ThemeId;
@@ -67,6 +69,10 @@ export interface ComfortSettings {
   codeFont: string | null;
   /** The agent New request starts with, while it can run here. */
   defaultAgent: string;
+  /** The agents picked in setup, offered first wherever one is chosen; null: every one here alike. */
+  agents: string[] | null;
+  /** What a new request with an agent starts with, until one is picked for it. An agent that isn't here uses its own. */
+  agentDefaults: Record<string, AgentDefault>;
   /** Whether the agents' usage limits read as what's used or what's left, everywhere they show. */
   limitView: LimitView;
   sounds: SoundSettings;
@@ -76,6 +82,8 @@ export interface ComfortSettings {
   projectPresets: Record<string, string>;
 }
 
+const MAX_AGENTS = 200;
+
 export const DEFAULT_COMFORT: ComfortSettings = {
   version: COMFORT_VERSION,
   theme: "system",
@@ -83,6 +91,8 @@ export const DEFAULT_COMFORT: ComfortSettings = {
   codeSize: 12,
   codeFont: null,
   defaultAgent: DEFAULT_AGENT,
+  agents: null,
+  agentDefaults: {},
   limitView: "used",
   sounds: { ...DEFAULT_SOUNDS },
   shortcuts: {},
@@ -139,19 +149,19 @@ export function resolveThemeAttributes(theme: ThemeId, systemDark: boolean): { d
 
 /** Parses a versioned comfort JSON string; any damaged JSON, wrong version or malformed field falls back safely to defaults. */
 export function parseComfort(raw: string | null | undefined): ComfortSettings {
-  if (typeof raw !== "string" || !raw.trim()) return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {} };
+  if (typeof raw !== "string" || !raw.trim()) return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {}, agentDefaults: {} };
   let parsed: unknown;
   try {
     parsed = JSON.parse(raw);
   } catch {
-    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {} };
+    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {}, agentDefaults: {} };
   }
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {} };
+    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {}, agentDefaults: {} };
   }
   const obj = parsed as Record<string, unknown>;
   if (obj.version !== COMFORT_VERSION) {
-    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {} };
+    return { ...DEFAULT_COMFORT, sounds: { ...DEFAULT_SOUNDS }, shortcuts: {}, presets: [], projectPresets: {}, agentDefaults: {} };
   }
 
   const theme: ThemeId = typeof obj.theme === "string" && THEME_IDS.has(obj.theme) ? (obj.theme as ThemeId) : DEFAULT_COMFORT.theme;
@@ -173,12 +183,31 @@ export function parseComfort(raw: string | null | undefined): ComfortSettings {
     codeSize,
     codeFont: fontName(obj.codeFont),
     defaultAgent: agentKindOf(obj.defaultAgent) ?? DEFAULT_AGENT,
+    agents: parseAgents(obj.agents),
+    agentDefaults: parseAgentDefaults(obj.agentDefaults),
     limitView: obj.limitView === "left" ? "left" : "used",
     sounds,
     shortcuts,
     presets,
     projectPresets,
   };
+}
+
+function parseAgents(raw: unknown): string[] | null {
+  if (!Array.isArray(raw)) return null;
+  const kinds = [...new Set(raw.slice(0, MAX_AGENTS).flatMap((item) => agentKindOf(item) ?? []))];
+  return kinds.length ? kinds : null;
+}
+
+function parseAgentDefaults(raw: unknown): Record<string, AgentDefault> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  return Object.fromEntries(Object.entries(raw).slice(0, MAX_AGENTS).flatMap(([kind, value]) => {
+    const item = value && typeof value === "object" ? value as Record<string, unknown> : null;
+    if (!item || !agentKindOf(kind)) return [];
+    const model = typeof item.model === "string" && item.model.length <= 200 && !/[\p{Cc}]/u.test(item.model) ? item.model : "";
+    const effort = typeof item.effort === "string" && /^[a-z]{1,16}$/.test(item.effort) ? item.effort : null;
+    return model || effort ? [[kind, { model, effort }]] : [];
+  }));
 }
 
 export function serializeComfort(settings: ComfortSettings): string {

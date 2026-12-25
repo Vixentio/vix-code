@@ -1955,3 +1955,26 @@ fn only_the_main_windows_page_opens_the_microphone_and_words_go_only_there() {
         }
     }
 }
+
+/// Opened from its disk image, Vix Code is only an installer: a process that serves three commands, none of which takes
+/// anything from the page, so the page can't name what is copied or where.
+#[test]
+fn the_installer_serves_three_commands_that_take_nothing() {
+    let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/self_install.rs")).unwrap();
+    let code = text.split("#[cfg(test)]").next().unwrap();
+    let handler = code.split("generate_handler![").nth(1).unwrap().split(']').next().unwrap();
+    let served: Vec<&str> = handler.split(',').map(str::trim).filter(|name| !name.is_empty()).collect();
+    assert_eq!(served, ["install_state", "install_move", "install_open"]);
+    let commands: Vec<&str> = code.split("#[tauri::command]").skip(1).collect();
+    assert_eq!(commands.len(), 3);
+    for command in commands {
+        let parameters = command.split_once('(').unwrap().1.split_once(')').unwrap().0;
+        let names: Vec<&str> = parameters
+            .split(", ")
+            .filter_map(|part| part.split_once(':'))
+            .map(|(name, _)| name.trim())
+            .collect();
+        assert_eq!(names, ["app", "source"], "{parameters}");
+    }
+    assert!(!code.contains(".plugin("));
+}

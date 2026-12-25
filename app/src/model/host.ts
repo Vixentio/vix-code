@@ -49,7 +49,13 @@ export interface HostPolicy {
   modes: ModeID[];
   hours: HostHours | null;
   agentLimit: number | null;
+  /** What teammates' requests run with here: one of `HOSTED_AGENTS` (null: Claude Code) and its model ("": its own). */
+  agent: AgentKind | null;
+  model: string;
 }
+
+/** The agents the server lets a team's request run with (`HOSTED_AGENTS` in src-tauri/src/host.rs). */
+export const HOSTED_AGENTS: readonly AgentKind[] = ["claudeCode", "codex", "gemini"];
 
 export const DEFAULT_HOST_POLICY: HostPolicy = {
   acceptance: "ask",
@@ -57,6 +63,8 @@ export const DEFAULT_HOST_POLICY: HostPolicy = {
   modes: ["alwaysAsk", "auto"],
   hours: null,
   agentLimit: null,
+  agent: null,
+  model: "",
 };
 
 export function policyProblem(policy: HostPolicy): string | null {
@@ -652,12 +660,16 @@ function parsePolicy(raw: unknown): HostPolicy | null {
     }
     hours = { start, end };
   }
+  const agent = p.agent === undefined || p.agent === null ? null : agentKindOf(p.agent);
+  if (p.agent && (!agent || !HOSTED_AGENTS.includes(agent))) return null;
   return {
     acceptance: acceptance as HostPolicy["acceptance"],
     people,
     modes,
     agentLimit,
     hours,
+    agent,
+    model: agent ? text(p.model, 200) : "",
   };
 }
 

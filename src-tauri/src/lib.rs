@@ -100,6 +100,8 @@ mod rollout;
 pub mod rpc;
 mod running;
 mod scheduled;
+#[cfg(target_os = "macos")]
+mod self_install;
 mod session_index;
 mod session_search;
 mod session_share;
@@ -149,13 +151,17 @@ use rpc::RequestHandler;
 pub fn run() {
     #[cfg(target_os = "macos")]
     comfort::leave_typed_text_alone();
+    let context = tauri::generate_context!();
+    #[cfg(target_os = "macos")]
+    if let Some(source) = self_install::source() {
+        return self_install::run(context, source);
+    }
     // Updates exist only in a release build made with a feed and a key (updater.rs); otherwise the plugin isn't there.
     let feed = updater::feed_for_this_build();
     let builder = match &feed {
         Some(feed) => tauri::Builder::default().plugin(tauri_plugin_updater::Builder::new().pubkey(feed.pubkey.clone()).build()),
         None => tauri::Builder::default(),
     };
-    let context = tauri::generate_context!();
     builder
         // Before setup: a link that opened the app can come first.
         .manage(links::Links::new(links::scheme(context.config())))

@@ -651,7 +651,7 @@ test("a declined native confirmation leaves hosting as it was, without an error"
   assert.equal(await store.hosting.enabled(true), false);
   assert.equal(store.get().host.enabled, false);
   assert.equal(store.get().host.error, null);
-  const policy = { acceptance: "editors" as const, people: [], modes: ["auto" as const], hours: null, agentLimit: null };
+  const policy = { acceptance: "editors" as const, people: [], modes: ["auto" as const], hours: null, agentLimit: null, agent: null, model: "" };
   assert.equal(await store.hosting.policy("cccc0000-cccc-4ccc-8ccc-000000000003", policy), false);
   assert.equal(store.get().host.error, null);
   // Who may ask goes through the core, which confirms a widening natively; never the plain sharing proxy.

@@ -647,6 +647,16 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
   - `github_recover` takes only `"installCli"` or `"signIn"`, re-checks `gh auth status` first, and launches the fixed
     Terminal recovery script (`host/platform.rs`) only when `gh` is still missing or signed out.
 
+## Installing from the disk image
+
+Opened from a disk it can't write to (its disk image, or the read-only copy macOS runs a download from), Vix Code is only
+an installer (`src-tauri/src/self_install.rs`): no engine, account, links or plugins, one window with a page of its own,
+and three commands that take nothing from it, so the page can't name what is copied or where.
+
+The copy is made in a new folder of its own inside Applications, without the download mark (macOS checked the app when it
+opened it), and its signature is verified before it takes the app's name in one step. A different app with that name, a
+link in its place or a running Vix Code is refused, and a failure leaves Applications as it was.
+
 ## Hosting and the account
 
 - **Every host call is fenced in Rust.** The engine's `host.backendCall` goes out only with the token of the account
@@ -664,6 +674,8 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
 - **Tokens.** Sign-out ends the session on the server even with no access token cached (one refresh gets one), and
   forgets it here either way. A 401 forgets the access token only if it's still the one refused, so calls refused
   together refresh once.
+- **The owner's agent.** Settings › Hosting sets the agent and model teammates' requests run with. The rule is kept on the
+  computer and applied by the engine: a request that names another agent fails instead of running with one of them.
 
 ## The sleep helper (keep awake with the lid closed)
 

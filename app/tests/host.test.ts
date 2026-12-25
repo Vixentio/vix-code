@@ -25,7 +25,7 @@ const policy: HostPolicy = {
   modes: ["auto"],
   hours: null,
   people: [],
-  agentLimit: null,
+  agentLimit: null, agent: null, model: "",
 };
 
 test("the hosted product is distinct from a plan slot and defaults only on older engines", () => {
@@ -170,7 +170,14 @@ test("host snapshots parse exact HostWire.swift shapes and preserve only reporte
     modes: ["alwaysAsk", "auto"],
     agentLimit: null,
     hours: { start: 540, end: 1080 },
+    agent: null,
+    model: "",
   });
+  // The agent for teammates' requests: one the server hosts, or the policy isn't read; a model only with an agent.
+  const chosen = (change: object) => parseHost({ policies: { [c]: { acceptance: "ask", people: [], modes: ["auto"], agentLimit: null, ...change } } }).policies[c];
+  assert.deepEqual([chosen({ agent: "codex", model: "gpt-6.3-astra" })?.agent, chosen({ agent: "codex", model: "gpt-6.3-astra" })?.model], ["codex", "gpt-6.3-astra"]);
+  assert.equal(chosen({ agent: "cursor" }), undefined);
+  assert.equal(chosen({ model: "gpt-6.3-astra" })?.model, "");
   assert.equal(state.live.online, true);
   assert.equal(state.live.sleeping, false);
   assert.equal(state.live.holdsWork, true);

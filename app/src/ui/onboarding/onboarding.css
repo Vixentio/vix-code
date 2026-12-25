@@ -1,0 +1,176 @@
+/* First-run setup, sign-in and the installer window. The mark's nine lanes carry the motion: they come in along their
+   own axes, fill as choices are made, and close into the app's icon. Everything animates transform, opacity or a mask;
+   under Reduce Motion each state simply shows (base.css). Colours are the theme's tokens. */
+
+.ob-root {
+  position: relative;
+  height: 100%;
+  overflow: hidden;
+  container-type: size;
+  isolation: isolate;
+  background: var(--ob-ground);
+  --ob-ground: var(--vx-surface-content);
+  --ob-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ob-faint: 0.05;
+}
+:root[data-theme="dark"] .ob-root { --ob-faint: 0.07; }
+
+.ob-display {
+  font-family: "Inter Tight Variable", var(--font-display);
+  font-weight: 640;
+  letter-spacing: -0.032em;
+  text-wrap: balance;
+}
+.ob-hero { font-size: clamp(44px, 5.6cqw, 72px); line-height: 1; }
+.ob-title { font-size: 44px; line-height: 1.04; }
+.ob-lead { font-size: 16px; line-height: 24px; letter-spacing: -0.006em; color: var(--vx-text-secondary); text-wrap: pretty; }
+
+/* The camera: one 980 px mark, placed by its centre. */
+.ob-camera {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: -1;
+  width: 980px;
+  height: 980px;
+  transform-origin: 0 0;
+  --x: 50cqw; --y: 42cqh; --s: 1;
+  transform: translate(calc(var(--x) - 490px * var(--s)), calc(var(--y) - 490px * var(--s))) scale(var(--s));
+  transition: transform 1000ms var(--ob-expo), opacity 500ms var(--ob-expo);
+}
+/* Beside the choices, never under them: they end at 7cqw + 536px, and the mark is 830px wide at full size. */
+.ob-camera[data-at="steps"] { --s: 0.63; --x: max(74cqw, 7cqw + 584px + 415px * var(--s)); --y: 50cqh; }
+.ob-camera[data-at="signIn"] { --x: 50cqw; --y: 46cqh; --s: 1.16; }
+.ob-camera[data-at="ready"] { --x: 50cqw; --y: 25cqh; --s: 0.155; }
+.ob-camera[data-at="open"] { --x: 50cqw; --y: 50cqh; --s: 5; opacity: 0; transition: transform 900ms cubic-bezier(0.7, 0, 0.2, 1), opacity 260ms linear 520ms; }
+
+.ob-cube { display: block; width: 100%; height: 100%; overflow: visible; }
+.ob-camera > *, .ob-light > * { position: absolute; inset: 0; }
+.ob-watermark { opacity: var(--ob-faint); }
+.ob-light {
+  opacity: 0;
+  transition: opacity 600ms var(--ob-expo);
+  -webkit-mask-image: radial-gradient(circle 190px at var(--lx, 50%) var(--ly, 35%), #000, transparent);
+  mask-image: radial-gradient(circle 190px at var(--lx, 50%) var(--ly, 35%), #000, transparent);
+}
+.ob-light[data-lit] { opacity: 1; }
+.ob-watermark-lit { opacity: 0.09; }
+
+/* The watermark and the cube being built are two layers of the same mark; the camera moves both. */
+.ob-layer { transition: opacity 500ms var(--ob-expo); }
+.ob-layer[data-hidden] { opacity: 0; }
+
+.ob-lane-faint { opacity: 0.075; }
+:root[data-theme="dark"] .ob-lane-faint { opacity: 0.11; }
+.ob-lane-ink {
+  transform: translate(calc(var(--ox) * 168px), calc(var(--oy) * 168px));
+  transition: transform 700ms var(--ob-expo) calc(var(--delay, 0) * 1ms);
+}
+.ob-lane-ink[data-on] { transform: none; }
+.ob-lane-content { color: var(--vx-surface-content); fill: currentColor; font: 620 16px "Inter Tight Variable", var(--font-display); letter-spacing: -0.02em; }
+.ob-lane-swap { animation: ob-swap 520ms var(--ob-expo) both; }
+@keyframes ob-swap { from { opacity: 0; transform: translateX(22px); } }
+
+/* The lanes arrive from outside, each along its axis, and lock. */
+.ob-assemble .ob-lane { animation: ob-arrive 1100ms var(--ob-expo) calc(80ms + var(--i) * 55ms) both; }
+@keyframes ob-arrive {
+  from { opacity: 0; transform: translate(calc(var(--ox) * 240px), calc(var(--oy) * 240px)); }
+  40% { opacity: 1; }
+}
+
+/* A step's content comes in one after another and leaves together, more quietly. */
+.ob-in > * { animation: ob-in 620ms var(--ob-expo) both; animation-delay: calc(var(--base, 0ms) + var(--n, 0) * 60ms); }
+.ob-in > :nth-child(2) { --n: 1; }
+.ob-in > :nth-child(3) { --n: 2; }
+.ob-in > :nth-child(4) { --n: 3; }
+.ob-in > :nth-child(5) { --n: 4; }
+.ob-in > :nth-child(n + 6) { --n: 5; }
+@keyframes ob-in { from { opacity: 0; transform: translateY(12px); filter: blur(5px); } }
+.ob-out { animation: ob-out 180ms cubic-bezier(0.4, 0, 1, 1) both; pointer-events: none; }
+@keyframes ob-out { to { opacity: 0; transform: translateY(-6px); filter: blur(3px); } }
+.ob-swap-in { animation: ob-in 320ms var(--ob-expo) both; }
+
+/* Controls: one radius (10) for everything pressed or typed in. */
+.ob-button {
+  display: inline-flex; align-items: center; justify-content: center; gap: 8px;
+  height: 44px; padding: 0 20px; border-radius: 10px; white-space: nowrap;
+  font-size: 15px; font-weight: 550; letter-spacing: -0.01em;
+  transition: background-color 150ms, color 150ms, transform 150ms var(--ob-expo), opacity 150ms;
+}
+.ob-button:active { transform: scale(0.98); }
+.ob-button:disabled { opacity: 0.4; pointer-events: none; }
+.ob-primary { background: var(--vx-accent-fill); color: var(--vx-accent-label); }
+.ob-primary:hover { background: var(--vx-accent-fill-hover); }
+.ob-primary:disabled { opacity: 1; background: color-mix(in srgb, var(--vx-accent-fill) 42%, var(--vx-surface-content)); }
+.ob-secondary { background: var(--vx-surface-content); color: var(--vx-text-primary); box-shadow: inset 0 0 0 1px var(--vx-edge); }
+.ob-secondary:hover { background: color-mix(in srgb, var(--vx-text-primary) 5%, var(--vx-surface-content)); }
+.ob-plain { padding: 0 14px; color: var(--vx-text-secondary); }
+.ob-plain:hover { color: var(--vx-text-primary); }
+.ob-link { border-radius: 4px; color: var(--vx-text-primary); text-decoration: underline; text-decoration-color: var(--vx-border-control); text-underline-offset: 3px; }
+.ob-link:hover { text-decoration-color: currentColor; }
+
+.ob-field {
+  width: 100%; height: 46px; padding: 0 14px; border-radius: 10px; font-size: 15px; outline: none;
+  background: var(--vx-surface-content); color: var(--vx-text-primary);
+  box-shadow: inset 0 0 0 1px var(--vx-border-control);
+  transition: box-shadow 150ms;
+}
+.ob-field:focus { box-shadow: inset 0 0 0 2px var(--vx-focus); }
+.ob-field[aria-invalid="true"] { box-shadow: inset 0 0 0 1.5px var(--vx-danger); }
+
+/* A choice: an agent or a model. */
+.ob-choice {
+  position: relative; display: flex; align-items: center; gap: 12px; width: 100%; padding: 0 14px; text-align: left;
+  border-radius: 10px; background: var(--vx-surface-content); box-shadow: inset 0 0 0 1px var(--vx-edge);
+  transition: box-shadow 160ms, transform 160ms var(--ob-expo), background-color 160ms;
+}
+.ob-choice:hover { background: color-mix(in srgb, var(--vx-text-primary) 3%, var(--vx-surface-content)); }
+.ob-choice:active { transform: scale(0.985); }
+.ob-choice[aria-checked="true"] { box-shadow: inset 0 0 0 1.75px var(--vx-text-primary); }
+.ob-tick {
+  display: grid; place-items: center; width: 20px; height: 20px; flex: none; border-radius: 6px;
+  color: var(--vx-accent-label); box-shadow: inset 0 0 0 1px var(--vx-border-control); transition: background-color 160ms, box-shadow 160ms;
+}
+.ob-tick svg { opacity: 0; transform: scale(0.7); transition: opacity 160ms, transform 220ms var(--ob-expo); }
+[aria-checked="true"] > .ob-tick { background: var(--vx-accent-fill); box-shadow: none; }
+[aria-checked="true"] > .ob-tick svg { opacity: 1; transform: none; }
+.ob-tick[data-round] { border-radius: 99px; }
+
+/* The list's shape while the computer is looked through. */
+.ob-looking { background: color-mix(in srgb, var(--vx-text-primary) 5%, transparent); animation: ob-looking 1400ms ease-in-out infinite alternate; }
+@keyframes ob-looking { from { opacity: 0.45; } }
+
+.ob-scroll { display: flex; min-height: 0; flex-direction: column; overflow-y: auto; scrollbar-gutter: stable; margin: 24px -14px 0 -4px; padding: 4px 4px 28px;
+  -webkit-mask-image: linear-gradient(#000 calc(100% - 32px), transparent); mask-image: linear-gradient(#000 calc(100% - 32px), transparent); }
+
+@container (max-width: 1200px) { .ob-camera[data-at="steps"] { --s: 0.48; } }
+.ob-pane { padding: max(92px, 17cqh) 0 32px; }
+@container (max-height: 760px) {
+  .ob-pane { padding-top: 84px; }
+  .ob-title { font-size: 38px; }
+  .ob-camera[data-at="ready"] { --y: 22cqh; --s: 0.115; }
+}
+
+/* The disk image's picture. A disk image has one picture for light and dark, and Finder writes the icons'
+   names on it itself. */
+.ob-root.ob-disk { --ob-ground: #f4f4f3; color: #0c0c0b; }
+.ob-disk-mark { position: absolute; left: 50%; top: 50%; width: 640px; height: 640px; margin: -300px 0 0 -320px; opacity: 0.045; }
+
+/* The install window: the app's icon travels three lanes into Applications. */
+.ob-track { position: relative; width: 420px; height: 128px; }
+.ob-track img { position: absolute; top: 0; width: 128px; height: 128px; }
+.ob-track-folder { right: 0; transition: transform 420ms var(--ob-expo); }
+.ob-track-app { left: 0; transition: transform 1500ms cubic-bezier(0.65, 0, 0.2, 1), opacity 200ms linear 1300ms; }
+.ob-track[data-phase="moving"] .ob-track-app, .ob-track[data-phase="done"] .ob-track-app { transform: translateX(292px) scale(0.5); opacity: 0; }
+.ob-track[data-phase="done"] .ob-track-folder { transform: scale(1.05); }
+.ob-track-lanes { position: absolute; inset: 34px 142px 34px 142px; display: grid; gap: 9px; }
+.ob-track-lanes i { position: relative; overflow: hidden; transform: skewX(-30deg); background: color-mix(in srgb, var(--vx-text-primary) 10%, transparent); }
+.ob-track-lanes b { position: absolute; inset: 0; background: var(--vx-text-primary); transform: translateX(-101%); transition: transform 1100ms cubic-bezier(0.65, 0, 0.2, 1); }
+.ob-track[data-phase="moving"] b, .ob-track[data-phase="done"] b { transform: none; }
+.ob-track-lanes i:nth-child(2) b { transition-delay: 110ms; }
+.ob-track-lanes i:nth-child(3) b { transition-delay: 220ms; }
+
+/* Reduce Motion: base.css stops the movement; nothing may wait for its turn either. */
+@media (prefers-reduced-motion: reduce) {
+  .ob-root *, .ob-root { animation-delay: 0ms !important; transition-delay: 0ms !important; }
+}

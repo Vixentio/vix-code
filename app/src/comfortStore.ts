@@ -19,6 +19,7 @@ import {
   type ComfortSettings,
   type ThemeId,
   type ZoomLevel,
+  type AgentDefault,
 } from "./model/comfort.ts";
 import { cleanPresetName, MAX_PRESETS, type AgentPreset } from "./model/presets.ts";
 import type { SoundSettings, SystemSound } from "./model/sounds.ts";
@@ -120,6 +121,12 @@ export interface ComfortSnapshot {
   loaded: boolean;
   systemDark: boolean;
   highContrast: boolean;
+}
+
+/** The agent's own default isn't kept: there's nothing to remember. */
+function withDefault(all: Record<string, AgentDefault>, agent: string, choice: AgentDefault): Record<string, AgentDefault> {
+  const { [agent]: _, ...rest } = all;
+  return choice.model || choice.effort ? { ...rest, [agent]: choice } : rest;
 }
 
 export function createComfortStore(ports: ComfortPorts = defaultPorts, applyGlobals = true) {
@@ -228,6 +235,13 @@ export function createComfortStore(ports: ComfortPorts = defaultPorts, applyGlob
     },
     setDefaultAgent(defaultAgent: string): void {
       if (defaultAgent !== snapshot.settings.defaultAgent) update({ ...snapshot.settings, defaultAgent });
+    },
+    /** What setup chose, in one save. */
+    setUp({ agents, agent, model, effort }: { agents: string[]; agent: string; model: string; effort: string | null }): void {
+      update({ ...snapshot.settings, agents: agents.length ? agents : null, defaultAgent: agent, agentDefaults: withDefault(snapshot.settings.agentDefaults, agent, { model, effort }) });
+    },
+    setAgentDefault(agent: string, choice: AgentDefault): void {
+      update({ ...snapshot.settings, agentDefaults: withDefault(snapshot.settings.agentDefaults, agent, choice) });
     },
     setLimitView(limitView: ComfortSettings["limitView"]): void {
       if (limitView !== snapshot.settings.limitView) update({ ...snapshot.settings, limitView });

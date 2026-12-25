@@ -223,6 +223,9 @@ something hasn't been tried against the real service yet, this page says so.
 
 - **Your account.** Settings › Account changes your name, your picture and your password, and signs you out. Deleting the
   account is on vixentio.ai.
+- **Setup.** The first open: pick among the coding agents already on this computer, set the agent, model and effort new
+  requests start with, sign in or go on without an account, and open a project. Every step can be skipped. Settings ›
+  General opens it again, and Settings › Agents has the same defaults.
 - **Getting started.** Checks that a coding agent, a project folder and `gh` are ready, and offers Invite your team when
   you own a team.
 - **Send feedback.** In Settings › About, the Help menu and the command palette. It opens a new GitHub issue on

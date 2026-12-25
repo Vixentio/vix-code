@@ -112,7 +112,14 @@ pub(crate) struct HostPolicy {
     pub(crate) modes: BTreeSet<Mode>,
     pub(crate) agent_limit: Option<u16>,
     pub(crate) hours: Option<Hours>,
+    /// The agent teammates' requests run with here, and its model (none: the agent's own); none: Claude Code.
+    pub(crate) agent: Option<String>,
+    pub(crate) model: Option<String>,
 }
+
+/// The agents the server lets a team's request run with.
+const HOSTED_AGENTS: [&str; 3] = ["claudeCode", "codex", "gemini"];
+const MAX_MODEL: usize = 200;
 
 fn deserialize_present_option<'de, D>(deserializer: D) -> Result<Option<Option<u16>>, D::Error>
 where
@@ -134,6 +141,10 @@ struct WireHostPolicy {
     max_agents: Option<u16>,
     #[serde(default)]
     hours: Option<Hours>,
+    #[serde(default)]
+    agent: Option<String>,
+    #[serde(default)]
+    model: Option<String>,
 }
 
 impl<'de> Deserialize<'de> for HostPolicy {
@@ -149,13 +160,18 @@ impl<'de> Deserialize<'de> for HostPolicy {
             modes: wire.modes,
             agent_limit,
             hours: wire.hours,
+            agent: wire.agent,
+            model: wire.model.filter(|model| !model.is_empty()),
         })
     }
 }
 
 impl Serialize for HostPolicy {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let len = if self.hours.is_some() { 6 } else { 5 };
+        let len = 5 + [self.hours.is_some(), self.agent.is_some(), self.model.is_some()]
+            .into_iter()
+            .filter(|set| *set)
+            .count();
         let mut s = serializer.serialize_struct("HostPolicy", len)?;
         s.serialize_field("acceptance", &self.acceptance)?;
         s.serialize_field("people", &self.people)?;
@@ -164,6 +180,12 @@ impl Serialize for HostPolicy {
         s.serialize_field("modes", &self.modes)?;
         if let Some(hours) = &self.hours {
             s.serialize_field("hours", hours)?;
+        }
+        if let Some(agent) = &self.agent {
+            s.serialize_field("agent", agent)?;
+        }
+        if let Some(model) = &self.model {
+            s.serialize_field("model", model)?;
         }
         s.end()
     }
@@ -194,6 +216,11 @@ impl HostPolicy {
                 .hours
                 .as_ref()
                 .is_some_and(|h| h.start >= 1440 || h.end >= 1440 || h.start == h.end)
+            || self.agent.as_deref().is_some_and(|agent| !HOSTED_AGENTS.contains(&agent))
+            || self
+                .model
+                .as_deref()
+                .is_some_and(|model| self.agent.is_none() || model.chars().count() > MAX_MODEL || model.chars().any(char::is_control))
         {
             return Err(Failure::invalid("Invalid hosting policy."));
         }

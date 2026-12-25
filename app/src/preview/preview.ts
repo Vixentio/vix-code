@@ -1387,6 +1387,8 @@ export function installPreview(): string {
     offline: "Vix Code can't reach Vixentio. Check the connection and try again.",
     rateLimited: "Too many tries. Wait a minute, then try again.",
   };
+  // Every scenario is past setup; &setup=1 opens it (seedPreview).
+  localStorage.setItem("setup", "done");
   const signInFailure = scenario === "signin" ? search.get("fail") : null;
   if (signInFailure) {
     // Types a made-up address and password and presses Sign in once the screen is up, to show the refusal.
@@ -2224,6 +2226,7 @@ export function installPreview(): string {
 
 /** Seeds the threads the preview shows. */
 export async function seedPreview(store: Store, scenario: string) {
+  if (new URLSearchParams(location.search).get("setup") === "1") store.openSetup();
   await seedScenario(store, scenario);
   void seedLive(store);
   // &pages=one|several|split|menu|projects|closing|find|quote|beside|none: a project's own terminals, as tabs of the strip.

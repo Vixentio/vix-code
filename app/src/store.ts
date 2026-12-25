@@ -218,6 +218,8 @@ export interface State {
   account: AccountSummary | null;
   /** The person chose to work without an account (local threads only). */
   localOnly: boolean;
+  /** Setup shows over the window: a first open, or asked for in Settings. */
+  setup: boolean;
   host: Hosting;
   /** The teams' routines and team agents (botStore.ts). */
   bots: Bots;
@@ -570,6 +572,17 @@ const changeDiffers = (before: Thread["task"] | undefined, after: Thread["task"]
 /** Coming back to the window asks for the team projects at most this often. */
 const TEAMS_FRESH = 60_000;
 
+const SETUP_KEY = "setup";
+
+/** Setup shows itself once. A copy that was used before setup existed (signed in, without an account, or with projects)
+ *  has been through its first open. */
+function firstOpen(preferences: Ports["preferences"], signedIn: boolean, projects: number): boolean {
+  if (!preferences || preferences.getItem(SETUP_KEY) === "done") return false;
+  if (!signedIn && !projects && preferences.getItem("localOnly") === null) return true;
+  preferences.setItem(SETUP_KEY, "done");
+  return false;
+}
+
 export function createStore(ports: Ports) {
   let state: State = {
     loaded: false,
@@ -608,6 +621,7 @@ export function createStore(ports: Ports) {
     newProject: null,
     // Remembered across launches like the other preferences; a signed-in session still wins (load).
     localOnly: ports.preferences?.getItem("localOnly") === "yes",
+    setup: false,
     team: null,
     teamLive: EMPTY_TEAM_LIVE,
     assigned: [],
@@ -2114,7 +2128,7 @@ export function createStore(ports: Ports) {
       // The account can take a while (its stored session may wait on the Keychain). A status the engine sent meanwhile
       // is newer than the snapshot asked for at the start, and stays.
       set({ account, projects, checklistPreference: checklistPreference(ports.preferences),
-        localOnly: !account.signedIn && state.localOnly, ...(heard === engineEvents ? { engine } : {}) });
+        localOnly: !account.signedIn && state.localOnly, setup: firstOpen(ports.preferences, account.signedIn, projects.length), ...(heard === engineEvents ? { engine } : {}) });
       void store.loadProjectGroups();
       void store.loadRunWithoutAsking();
       void goals.load();
@@ -2371,6 +2385,17 @@ export function createStore(ports: Ports) {
     useLocally() {
       ports.preferences?.setItem("localOnly", "yes");
       set({ localOnly: true });
+    },
+
+    openSetup() {
+      set({ setup: true });
+    },
+
+    /** Setup is over: with an account, or without one. */
+    finishSetup() {
+      ports.preferences?.setItem(SETUP_KEY, "done");
+      if (!state.account?.signedIn) store.useLocally();
+      set({ setup: false, view: { kind: "new" } });
     },
 
     /** Back to the sign-in screen from local use. */

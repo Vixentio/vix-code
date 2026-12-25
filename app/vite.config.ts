@@ -13,5 +13,9 @@ export default defineConfig({
   server: { port: 1420, strictPort: true, host: "127.0.0.1" },
   // The diagram worker (src/ui/drawing.worker.ts) loads each kind of diagram when one is drawn.
   worker: { format: "es" },
-  build: { target: ["es2022", "safari16"], outDir: "dist", emptyOutDir: true, sourcemap: false },
+  build: {
+    target: ["es2022", "safari16"], outDir: "dist", emptyOutDir: true, sourcemap: false,
+    // The installer is a page of its own (src/installer.tsx): it loads nothing of the app.
+    rollupOptions: { input: { index: "index.html", installer: "installer.html" } },
+  },
 });

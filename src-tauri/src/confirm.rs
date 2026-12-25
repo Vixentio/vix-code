@@ -724,6 +724,8 @@ mod tests {
             modes: modes.iter().cloned().collect(),
             agent_limit: None,
             hours: None,
+            agent: None,
+            model: None,
         }
     }
 

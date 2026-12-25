@@ -1,0 +1,35 @@
+/* The preview's own surroundings: a desk, a drawn Mac window and a bar to move between scenes. None of it ships. */
+.pv-desk { display: flex; flex-direction: column; height: 100%; background: #d4d4d2; }
+:root[data-theme="dark"] .pv-desk { background: #2a2a29; }
+.pv-stage { flex: 1; min-height: 0; display: grid; place-items: center; padding: 24px 24px 8px; animation: pv-stage 420ms cubic-bezier(0.16, 1, 0.3, 1) both; }
+@keyframes pv-stage { from { opacity: 0; transform: scale(0.985); } }
+.pv-window { position: relative; overflow: hidden; border-radius: 12px; background: var(--vx-surface-content); box-shadow: 0 0 0 1px rgb(0 0 0 / 0.14), 0 30px 80px -20px rgb(0 0 0 / 0.4); }
+.pv-app { width: min(1280px, 100%); height: min(820px, 100%); }
+.pv-disk { width: 660px; height: 448px; }
+.pv-install { width: 620px; height: 440px; }
+.pv-content { height: 100%; }
+.pv-disk .pv-content { height: 420px; margin-top: 28px; }
+.pv-lights { position: absolute; z-index: 20; top: 14px; left: 14px; display: flex; gap: 8px; }
+.pv-disk .pv-lights { top: 8px; left: 9px; }
+.pv-lights i { width: 12px; height: 12px; border-radius: 9px; background: #ff5f57; }
+.pv-lights i:nth-child(2) { background: #febc2e; }
+.pv-lights i:nth-child(3) { background: #28c840; }
+.pv-title { position: absolute; inset: 0 0 auto; height: 28px; line-height: 28px; text-align: center; font-weight: 600; background: var(--vx-surface-chrome); border-bottom: 1px solid var(--vx-hairline); }
+.pv-icon { position: absolute; top: 150px; width: 128px; display: flex; flex-direction: column; align-items: center; gap: 6px; touch-action: none; font-size: 13px; }
+.pv-icon img { width: 128px; height: 128px; transition: transform 200ms cubic-bezier(0.16, 1, 0.3, 1), filter 200ms; }
+.pv-icon { color: #0c0c0b; }
+.pv-icon span { padding: 1px 6px; border-radius: 4px; }
+.pv-icon-app { left: 101px; z-index: 2; transition: transform 380ms cubic-bezier(0.16, 1, 0.3, 1), opacity 220ms; }
+.pv-icon-app[data-held] { transition: none; cursor: grabbing; }
+.pv-icon-app[data-held] span { background: #0a63e0; color: #fff; }
+.pv-gone { opacity: 0; }
+.pv-icon-folder { right: 101px; }
+.pv-icon-folder[data-over] img { transform: scale(1.06); filter: brightness(0.86); }
+.pv-app-frame { width: 100%; height: 100%; border: 0; animation: pv-fade 500ms ease-out both; }
+@keyframes pv-fade { from { opacity: 0; } }
+.pv-bar { display: flex; align-items: center; gap: 2px; align-self: center; margin: 6px 0 16px; padding: 4px; border-radius: 12px; background: #161615; color: #c9c7c4; }
+.pv-bar button { height: 32px; padding: 0 12px; border-radius: 8px; font-size: 13px; }
+.pv-bar button:hover { color: #fff; }
+.pv-bar button[aria-current] { background: #3a3937; color: #fff; }
+.pv-bar button:focus-visible { outline-color: #fff; }
+.pv-gap { width: 10px; }
