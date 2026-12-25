@@ -203,6 +203,9 @@ pub type StatusSink = Arc<dyn Fn(EngineStatus) + Send + Sync>;
 /// the terminal layer, as `thread_start` does with a started lane's.
 pub type LaneCopySink = Arc<dyn Fn(Uuid, Uuid, &str) + Send + Sync>;
 
+/// The most lanes a request has: eight agents, and the one that settles what they made (`settlesV1`). As in the engine.
+pub(crate) const REQUEST_LANES: usize = 9;
+
 #[derive(Clone)]
 pub(crate) struct Session {
     connection: Arc<Connection>,
@@ -424,8 +427,8 @@ impl Session {
         if let Some(refusal) = features::refusal(Feature::Publish, self.publish) {
             return Err(refusal);
         }
-        if !(1..=8).contains(&threads.len()) || threads.iter().enumerate().any(|(i, id)| threads[..i].contains(id)) {
-            return Err(Failure::invalid("Choose one to eight distinct threads."));
+        if !(1..=REQUEST_LANES).contains(&threads.len()) || threads.iter().enumerate().any(|(i, id)| threads[..i].contains(id)) {
+            return Err(Failure::invalid("Choose one to nine distinct threads."));
         }
         let project = {
             let known = self.projects.lock().await;
@@ -1241,7 +1244,7 @@ mod tests {
             vec![a, a],
             vec![a, c],
             vec![a, Uuid::new_v4()],
-            (0..9).map(|_| Uuid::new_v4()).collect(),
+            (0..10).map(|_| Uuid::new_v4()).collect(),
         ] {
             assert_eq!(
                 session.review(method, &invalid, json!({}), &registry).await.unwrap_err().reason,
@@ -1260,6 +1263,15 @@ mod tests {
             expected["threads"] = json!([b, a]);
             assert_eq!(answer, expected);
         }
+        // Eight agents and the one that settles what they made.
+        let nine: Vec<_> = (0..9).map(|_| Uuid::new_v4()).collect();
+        for &thread in &nine {
+            session.start_thread(thread, project.id, json!({"thread":thread})).await.unwrap();
+        }
+        assert_eq!(
+            session.review(method, &nine, json!({}), &registry).await.unwrap()["threads"],
+            json!(nine)
+        );
         let restarted = Session::new(connection, &hello, Default::default());
         assert_eq!(
             restarted.review(method, &[a], json!({}), &registry).await.unwrap_err().reason,
@@ -1654,7 +1666,7 @@ sleep 300
                 // Lane controls are never withheld by platform: missing is an older engine everywhere.
                 "sideChat":"available","fork":"engine","pause":"available","usage":"engine","bots":"engine","connectors":"engine",
                 "attachments":"engine","attachmentSecrets":"engine","publishFollowUp":missing,"baseRef":"engine","publishBaseRef":missing,"updateBranch":missing,"syncBase":missing,"laneConflicts":missing,"macReview":missing,"projectRuns":"engine","startProgress":"engine","restorePatch":"engine",
-                "agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","lineAuthors":"engine","laneFolders":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":missing,"pushOnlyPublish":missing,"ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"
+                "agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","lineAuthors":"engine","laneFolders":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":missing,"pushOnlyPublish":missing,"ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"
             })
         );
         engine.restart().await.unwrap();

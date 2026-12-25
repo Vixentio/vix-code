@@ -12,6 +12,13 @@ export interface BrowserTab {
   canForward: boolean;
   /** The page's width now, in points; null from a build that doesn't say. */
   width: number | null;
+  /** The page it loads is there already, though it may go on loading. */
+  started: boolean;
+  /** The last page it was to show didn't open. */
+  failed: boolean;
+  /** It has a window of its own. Otherwise the Browser view shows its page (every tab an agent opened, until the person
+   *  asks for a window). */
+  window: boolean;
 }
 
 export interface BrowserLane {
@@ -76,6 +83,7 @@ export const BROWSER_WORDS = {
   servers: "Type an address, or open a dev server.",
   noServers: "Type an address. Dev servers running here are listed too.",
   popOut: "Open in its own window",
+  elsewhere: "The page shows in Vix Code's main window.",
 } as const;
 
 /** The address field's hint: the lane's own dev server address when it has one (the agent's and the preview's), else a
@@ -84,7 +92,7 @@ export function addressPlaceholder(port: number | null | undefined): string {
   return port ? `127.0.0.1:${port} or another address` : "Type an address";
 }
 
-/** Where a browser tab's page goes, in shares of the window's page from its top left (browser_tabs.rs keeps it inside). */
+/** Where a page goes that the window shows, in shares of the window's page from its top left (browser_tabs.rs keeps it inside). */
 export interface PageArea { x: number; y: number; width: number; height: number }
 
 /** The dev servers running now with the request each belongs to, by port, for a new browser tab. */
@@ -124,6 +132,9 @@ function parseTab(value: unknown): BrowserTab | null {
     canBack: value.canBack === true,
     canForward: value.canForward === true,
     width: count(value.width),
+    started: value.started === true,
+    failed: value.failed === true,
+    window: value.window === true,
   };
 }
 
@@ -173,17 +184,28 @@ export function tabName(tab: BrowserTab): string {
   return bare || "New tab";
 }
 
-/** The tab the view shows: the active one, else the last. */
 /** The lane's tab already at its dev server (the one shown first), else null: Open in browser brings it forward rather
  *  than opening another. */
 export function devServerTab(lane: BrowserLane | undefined, port: number): number | null {
-  const origins = [`http://127.0.0.1:${port}`, `http://localhost:${port}`];
-  const at = (url: string) => origins.some((origin) => url === origin || url.startsWith(`${origin}/`));
   const shown = shownTab(lane);
-  if (shown && at(shown.url)) return shown.id;
-  return lane?.tabs.find((tab) => at(tab.url))?.id ?? null;
+  if (shown && atPort(shown.url, port)) return shown.id;
+  return lane?.tabs.find((tab) => atPort(tab.url, port))?.id ?? null;
 }
 
+const atPort = (url: string, port: number) =>
+  [`http://127.0.0.1:${port}`, `http://localhost:${port}`].some((origin) => url === origin || url.startsWith(`${origin}/`));
+
+/** What stands in the page's place while there is none to show; null once there is. `server`: the lane's dev server. */
+export function pageWait(tab: BrowserTab | null, server?: { state: string; port: number }): { line: string; reload: boolean } | null {
+  const app = !!tab && !!server && atPort(tab.url, server.port);
+  const coming = !!tab?.loading && !tab.started;
+  if (server?.state === "starting" && (!tab || (app && (tab.failed || coming)))) return { line: "Starting the app", reload: false };
+  if (tab?.failed) return { line: "The page didn't open", reload: true };
+  if (coming && !tab?.title) return { line: app ? "Waiting for the app to answer" : "Loading the page", reload: false };
+  return null;
+}
+
+/** The tab the view shows: the active one, else the last. */
 export function shownTab(lane: BrowserLane | undefined): BrowserTab | null {
   if (!lane?.tabs.length) return null;
   return lane.tabs.find((tab) => tab.id === lane.active) ?? lane.tabs.at(-1) ?? null;

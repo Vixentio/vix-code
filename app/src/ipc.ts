@@ -138,6 +138,10 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "folderTry"
   /** What a request's agents made together, as one running app (`finishedAppV1`). */
   | "finishedApp"
+  /** That app's copy is checked too, and says how it goes (`finishedChecksV1`). */
+  | "finishedChecks"
+  /** An agent starts from what several others made, also where they changed the same lines, and settles it (`settlesV1`). */
+  | "settles"
   /** Who wrote each line of a lane's file (`lineAuthorsV1`). */
   | "lineAuthors"
   /** A lane's copy holds only the project's folders agents get (`laneFoldersV1`). */
@@ -443,7 +447,7 @@ export const extraWindows = {
 };
 
 /**
- * A lane's browser (macOS; src-tauri/src/browser.rs): its tabs are native windows of their own, which can call nothing;
+ * A lane's browser (macOS; src-tauri/src/browser.rs): its tabs are native web views of their own, which can call nothing;
  * these are the main window's controls. Each takes the lane's id and a tab number; an address is what the person typed
  * (Rust checks it). Answers are Rust's view of the lane's browser (model/browser.ts reads them).
  */
@@ -465,6 +469,9 @@ export const browser = {
   /** Waits until the person clicks an element in that tab, presses Esc, or 60 s pass (as `preview_pick`). */
   pick: (thread: string, tab: number) => call<unknown>("browser_pick", { thread, tab }),
   console: (thread: string, tab: number, after: number) => call<unknown>("browser_console", { thread, tab, after }),
+  /** Opens a finished app's page where nobody sees it, for at most 20 s, and says what came of it: whether it opened, shows
+   *  nothing, and its first errors (at most 5, 300 characters each). `app`: its id, `port`: its server's. */
+  checkPage: (app: string, port: number) => call<{ opened: boolean; blank: boolean; errors: string[] }>("browser_check_page", { thread: app, port }),
   setProfile: (thread: string, keep: boolean) => call<unknown>("browser_set_profile", { thread, keep }),
   forgetProfile: (thread: string) => call<unknown>("browser_forget_profile", { thread }),
   stopAgent: (thread: string) => call<unknown>("browser_stop_agent", { thread }),
@@ -473,11 +480,12 @@ export const browser = {
     listen<{ lane?: unknown }>("browser://state", (event) => handler(event.payload?.lane)),
   // A browser tab of the strip (src-tauri/src/browser_tabs.rs): its page is a lane's of its own, with the tab's id, drawn
   // by the system over the tab's area. `area`: where that is, in shares of the window's page; null puts the page aside.
+  // `tab`: a tab of the lane's own browser instead, one without a window, drawn over the lane's Browser view.
   pageOpen: (thread: string, address: string) => call<unknown>("browser_page_open", { thread, address }),
-  pagePlace: (thread: string, area: PageArea | null) => call<void>("browser_page_place", { thread, area }),
+  pagePlace: (thread: string, area: PageArea | null, tab?: number) => call<void>("browser_page_place", { thread, area, tab }),
   /** What the page shows now, as a data: address, for the window to draw while something of its own is over the area. */
-  pagePicture: (thread: string) => call<string | null>("browser_page_picture", { thread }),
-  pagePopOut: (thread: string) => call<void>("browser_page_pop_out", { thread }),
+  pagePicture: (thread: string, tab?: number) => call<string | null>("browser_page_picture", { thread, tab }),
+  pagePopOut: (thread: string, tab?: number) => call<void>("browser_page_pop_out", { thread, tab }),
   pageClose: (thread: string) => call<void>("browser_page_close", { thread }),
   /** A page's own link opened another tab: `thread`, after `from`. */
   onTab: (handler: (tab: unknown) => void): Promise<UnlistenFn> => listen<unknown>("browser://tab", (event) => handler(event.payload)),
@@ -581,10 +589,10 @@ export type CopyTarget = "editor" | "terminal" | "finder";
 export const threads = {
   openCopy: (thread: string, target: CopyTarget) => call<string | null>("open_copy", { thread, target }),
   start: (thread: string, project: string, instruction: string, mode: string, model: string | null = null, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, agent?: AgentKind, attachments?: AttachmentRef[], startPoint?: StartPoint,
-    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[]) =>
-    call<{ thread: string; task: string; copy: string; branch?: string; agent?: string; waiting?: boolean }>("thread_start", {
+    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[], settle?: boolean) =>
+    call<{ thread: string; task: string; copy: string; branch?: string; agent?: string; waiting?: boolean; conflicts?: string[] }>("thread_start", {
       thread, project, instruction, mode, model, startPoint, after, agentName, trustedSha256, team, agent: agent && agent !== DEFAULT_AGENT ? agent : null,
-      attachments: attachments?.length ? attachments : null, options: options ?? null, ...(restore ? { restore: true } : {}), ...(changes ? { changes } : {}),
+      attachments: attachments?.length ? attachments : null, options: options ?? null, ...(restore ? { restore: true } : {}), ...(changes ? { changes } : {}), ...(settle ? { settle: true } : {}),
     }),
   /** A lane's model and options from its next turn (`laneOptionsV1`); the whole set, absent values being the defaults. */
   configure: (thread: string, model: string | null, options: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null) =>
@@ -835,10 +843,12 @@ export const summarise = (thread: string) => call<void>("thread_summarise", { th
 export const stopBackground = (thread: string, id: string) => call<void>("thread_stop_background", { thread, id });
 
 /** A lane's turns and Rewind to here (engine protocol 1.6). The engine finds the copy; only ids and numbers go there. */
-/** `finishedAppV1` (environments.rs, `request_run_app`): puts the work of `threads` together in a copy, starts its server and
- *  stops those of `all` the request's agents. */
+/** `finishedAppV1` (environments.rs, `request_run_app`): stops the servers of `all` the request's agents, puts the work of
+ *  `threads` together in a copy, starts its server and, with `check`, the project's checks (`request.checks` says how they
+ *  go). `server`: whether there is one to start. `kept`: files where two agents' insertions at one place both stayed. */
 export const finishedApp = {
-  run: (app: string, projectId: string, threads: string[], all: string[]) => call<void>("request_run_app", { app, projectId, threads, all }),
+  run: (app: string, projectId: string, threads: string[], all: string[], check: boolean) =>
+    call<{ server: boolean; kept: string[] }>("request_run_app", { app, projectId, threads, all, check }),
 };
 
 /** `folderTryV1` (folder_try.rs): puts a request's changes into its project's folder or brings them up to date there, takes
@@ -1075,6 +1085,8 @@ export const diagnostics = {
   openFeedback: () => call<void>("open_feedback"),
   preview: () => call<string>("diagnostics_preview"),
   exportFile: () => call<boolean>("diagnostics_export"),
+  /** A step of finishing a request, for the export: a phase, counts and a port. Never words. */
+  finish: (step: import("./model/finish.ts").FinishStep) => call<void>("diagnostics_finish", { step }),
   /** Export your data (src-tauri/src/export_all.rs): the new folder's name, or null when cancelled; then each file. */
   exportBegin: (day: string) => call<string | null>("export_begin", { day }),
   exportWrite: (name: string, text: string) => call<void>("export_write", { name, text }),

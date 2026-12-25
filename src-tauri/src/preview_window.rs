@@ -874,7 +874,12 @@ pub(crate) mod macos {
         unsafe {
             let webview = &*(webview as *mut AnyObject);
             let configuration: Retained<AnyObject> = msg_send![class!(WKSnapshotConfiguration), new];
-            let rect = NSRect::new(NSPoint::new(area.x, area.y), NSSize::new(area.width, area.height));
+            // The page's points, in a view that may show it smaller (`browser_tabs.rs`).
+            let zoom: f64 = msg_send![webview, pageZoom];
+            let rect = NSRect::new(
+                NSPoint::new(area.x * zoom, area.y * zoom),
+                NSSize::new(area.width * zoom, area.height * zoom),
+            );
             let _: () = msg_send![&*configuration, setRect: rect];
             let width: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: area.draw_width];
             let _: () = msg_send![&*configuration, setSnapshotWidth: &*width];

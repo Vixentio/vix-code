@@ -104,7 +104,7 @@ function Footer({ request, coordinator }: { request: Request; coordinator: Coord
 /** What it did between two of its messages, folded into one quiet line; what didn't happen always shows. */
 function Steps({ entries, request }: { entries: Exclude<CoordinatorEntry, { kind: "message" }>[]; request: Request }) {
   const loud = entries.filter((entry) => entry.kind === "laneFailed" || entry.kind === "limit" || (entry.kind === "tool" && !entry.ok));
-  // An agent that started is said beside this, with the others (RequestTalk).
+  // That an agent started is in the request's progress, with the others (RunProgress).
   const quiet = entries.filter((entry) => !loud.includes(entry) && entry.kind !== "lane");
   return <>
     {quiet.length > 0 && (

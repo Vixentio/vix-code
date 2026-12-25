@@ -47,8 +47,23 @@ Some parts of the webview are shared by every screen:
 - **A request's page** (`app/src/ui/ThreadView.tsx`). One conversation, whatever works on it: `Voice` is a name and its
   words, `Asks` the question above the message box, `ChangeLine` the finished work (`model/oneChange.ts`: a count nobody
   reported is left out). With one agent the conversation is that agent's. With several it is `RequestTalk`: the person's
-  messages (once each, however many agents got them), Vix Code's words, and a line when agents start, finish, fail or
-  stop, in time order (`model/requestTalk.ts`). Each agent's whole conversation stays in the panel.
+  messages (once each, however many agents got them), what agents answered to them, and Vix Code's words, in time order
+  (`model/requestTalk.ts`). How the work goes is one block under that, changed in place: `RunProgress`, read from the
+  request each time it's drawn (`model/requestProgress.ts`), so an event that arrives twice shows once. Its stages (plan,
+  building, putting together, checking) open to the tasks, agents, handovers, settled files and checks behind them. Each
+  agent's whole conversation stays in the panel.
+- **From agents that are done to finished work** (`model/finish.ts`, moved along by `finishedAppStore.ts`). Agents that
+  stopped aren't a finished request. Once all of them are done, the engine puts their work together in one more copy,
+  starts its server and runs the project's checks there; its page is opened out of sight. `Request.finish` holds where
+  that is and what was found, and is saved with the request. What several agents changed at the same place, a failed check
+  and what the plan says to try go to one more agent, the **final pass** (a lane with the responsibility `integrate`): at
+  most twice for one version of what the person asked, then the person is asked. It ends what it tried with a line for
+  each thing (`tried()` reads them), and one that doesn't work keeps the request from being ready. Packages that don't
+  exist or don't go together are its to fix; ones that can't be installed for another reason never go to an agent. An app
+  with no page at `/` isn't an error. The report (`report()`) says only what ran, and names a task that was stopped before
+  it began. A reply to finished work goes to one agent with everyone's work (`replyTo`), and ends the checks under way;
+  so do Publish and archiving, which also closes the finished app's copy (what was found stays said, and Try it makes the
+  app again). Always Ask starts none of this by itself. The person's folder and branch aren't touched.
 - **The panel on the right** (`RequestPanel.tsx`). Several agents' tasks in a few plain groups, the agents with their
   program and place, and the files each changed (`model/requestTasks.ts`; `agentRow.ts` says what each is doing, from what
   the engine reported). An agent opens in the panel's own place (`AgentPane.tsx`), and Back or Escape returns to the
@@ -151,7 +166,7 @@ read the minor version: everything added after the base protocol is gated by a c
 `capabilities` (`features.rs`), including `hostV1`, `publishV1`, `moveV1`, `sideChatV1`, `forkV1`, `pauseV1`,
 `usageV1`, `botsV1`, `connectorReadsV1`, `attachmentsV1`, `attachmentSecretsV1`, `publishFollowUpV1`, `baseRefV1`,
 `publishBaseRefV1`, `updateBranchV1`, `syncBaseV1`, `laneConflictsV1`, `projectRunsV1`, `startProgressV1`, `restorePatchV1`, `agentLimitsV1`, `agentModelsV1`, `rawOutputV1`,
-`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `toolResultV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
+`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `toolResultV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1`, `finishedAppV1`, `finishedChecksV1`, `settlesV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
 the engine's status: each is available, withheld by the platform, or missing because the engine is older. A Windows
 engine withholds hosting, Publish and Move to cloud (`notOnWindows`). Side chats, fork, pause, usage, bots and other
 lane features are never withheld by platform: a missing word is always an older engine, and the window says "Update
@@ -584,6 +599,8 @@ whose id is the lane its page has in Rust; `state.browser.pages` lists them. The
   window. It isn't a window on top: this way there is one window with the keyboard, native questions stay above it, and the
   page moves and resizes with the window. To Tauri it stays a window of its own with no permissions
   (`docs/security-notes.md`, the lane browser).
+- **A lane's Browser view draws pages the same way**: those an agent opened (`app/src/ui/PageArea.tsx` for both). Put
+  aside, such a page goes back into its own window, which nobody sees, and the agent goes on in it.
 - **It covers what the window draws.** `app/src/ui/pagePlace.ts` asks the window what is on top at points across the area
   whenever anything changes. When something is (a menu, a sheet, the palette), the page gives its place to a picture of
   itself, and comes back when that is gone. Nothing that opens a menu needs to know about it. Something drawn with

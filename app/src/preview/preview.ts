@@ -33,7 +33,8 @@
 //                     &ai=done|running|failed|empty|secret|older and &prefs=1 for an AI review: preview/aiReview.ts;
 //                     &proof=pictures|stale|none|failed|unknown|unsupported|older for proof: preview/proof.ts;
 //                     &walk=… for a walkthrough of the change (also with ?preview=race): preview/walkthrough.ts)
-//                     &app=ready|starting|failed|conflict for the finished message, with the app the agents made together;
+//                     &app=joining|checking|settling|fixing|ready|settled|asks|broken|offline|stopped for what becomes of the
+//                     agents' work once they are done (preview/finish.ts);
 //                     &tools=1 shows a review with two hunks. &tools=stale refuses the confirmation.
 //                     &revert=1|all|kept|old reverts files and hunks, and undoes it (preview/revert.ts).
 //                     &comments=1: the person's own comments from the round before, on their lines (preview/review.ts).
@@ -155,6 +156,7 @@ import { botsPreview, seedBots } from "./bots.ts";
 import { handleComfortIpc, seedComfort } from "./comfort.ts";
 import { localBotsOld, localBotsSharing, NORTH_PROJECT, openPreviewCard, previewLocalBots, seedLocalBots } from "./localBots.ts";
 import { previewPages, previewProfile, previewPullStatus, previewScheduled, seedPages } from "./pages.ts";
+import { finalPassPlays, finishRun } from "./finish.ts";
 import { previewFolderTry } from "./folderTry.ts";
 import { BASE_COMMANDS, previewBase, previewBaseMerge } from "./baseSync.ts";
 import { previewMergeCommand } from "./mergeRequest.ts";
@@ -198,7 +200,7 @@ import { previewProof } from "./proof.ts";
 import { seedWalkthrough, walkedDiff } from "./walkthrough.ts";
 import { previewWorkspaces, seedWorkspaces } from "./workspaces.ts";
 import { previewWindowCommand, previewWindowPicture, seedPreviewWindow } from "./previewWindow.ts";
-import { previewBrowserCommand, seedBrowser } from "./browser.ts";
+import { lanes as browserLanes, laneFor as browserLane, previewBrowserCommand, seedBrowser } from "./browser.ts";
 import { playBrowserTabs, previewBrowserTabCommand } from "./browserTabs.ts";
 import { playCloudTerminal, previewCloudTerminal } from "./cloudTerminal.ts";
 import { previewComputers, seedComputers } from "./computers.ts";
@@ -1343,6 +1345,8 @@ export function installPreview(): string {
       contextUsage: "available",
       folderTry: "available",
       finishedApp: "available",
+      finishedChecks: "available",
+      settles: "available",
       lineAuthors: "available",
       laneFolders: "available",
       teardown: "available",
@@ -1886,16 +1890,11 @@ export function installPreview(): string {
           clearTimeout(starting.get(String(a.thread)));
           environments.delete(String(a.thread));
           return null;
-        // `&app=ready|starting|failed|conflict` on ?preview=review: what the agents made together, as one app.
         case "request_run_app": {
-          const app = String(a.app), scene = search.get("app");
-          if (scene === "conflict") throw { reason: "baseConflict", message: "The changes conflict.", files: ["src/lib/refunds.ts"] };
-          const lane = { copy: "/preview/finished", port: 41_090, preview: "http://127.0.0.1:41090" };
-          environments.set(app, lane);
-          play(app, [[0, "environment.state", { ...lane, state: "starting" }]]);
-          if (scene === "failed") play(app, [[50, "environment.state", { ...lane, state: "failed", lines: ["> vite --port 41090", "Error: Cannot find module './refunds'"] }]]);
-          else if (scene !== "starting") play(app, [[300, "environment.state", { ...lane, state: "running" }]]);
-          return null;
+          const app = String(a.app);
+          environments.set(app, { copy: "/preview/finished", port: 41_090, preview: "http://127.0.0.1:41090" });
+          if (!browserLanes.has(app)) browserLanes.set(app, { ...browserLane(app), tabs: [], active: null });
+          return finishRun(search.get("app"), app, play);
         }
         case "environment_stop":
         case "environment_start": {
@@ -2025,6 +2024,10 @@ export function installPreview(): string {
               [20, "thread.activity", { kind: "narration", text: "I’ll start with how a full refund works today, so partial ones can share it." }],
               [40, "thread.task", task("failed", { state: "failed", failure: { code: "signInNotSaved", message: "Claude Code couldn't renew its sign-in on this Mac, and trying again for it didn't help. The work so far is kept. Try again in a minute; if it keeps happening, run `claude auth login` in your own Terminal first." } })],
             ] : plainSteps(task));
+            return { thread: a.thread, task: a.thread };
+          }
+          if (reviewing && String(a.instruction).includes("Your lane: Final pass")) {
+            finalPassPlays(search.get("app"), String(a.thread), task, play);
             return { thread: a.thread, task: a.thread };
           }
           const run = runs[index];
@@ -2624,7 +2627,9 @@ async function seedScenario(store: Store, scenario: string) {
         const port = 41_010, thread = lanes[1]!.threadId;
         store.environment.known(thread);
         store.notification("environment.state", { thread, state: "running", port, preview: `http://127.0.0.1:${port}` });
-        await store.apps.settled(id);
+        const settling = store.apps.settled(id);
+        if (search0.get("app") === "stopped") void store.apps.stop(id);
+        await settling;
         return;
       }
       if (search0.get("comments") === "1") seedComments(store, lanes[1]!.threadId);

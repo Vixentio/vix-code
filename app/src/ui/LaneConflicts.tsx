@@ -1,7 +1,8 @@
 import { Button } from "@vixentio/ui";
 import { GitMergeConflict } from "lucide-react";
 
-import { joinsLanesHere } from "../model/engineFeatures.ts";
+import { joinsLanesHere, laneFeature } from "../model/engineFeatures.ts";
+import { making, passing } from "../model/finish.ts";
 import { conflictTable, conflictWords, joinWords, laneLabel } from "../model/laneConflicts.ts";
 import type { Publication } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
@@ -56,6 +57,9 @@ export function LaneConflictChoices({ request, locked }: Omit<Props, "publicatio
   if (!found?.conflicts.length) return null;
   const off = locked || (!!busy && busy.kind !== "looking");
   const { agents, rows } = conflictTable(request, found.conflicts);
+  // One more agent with everyone's work settles all of it at once; what that one left apart, only another one can.
+  const settles = laneFeature(state.engine, "settles") && laneFeature(state.engine, "finishedApp");
+  const settling = making(request.finish) || passing(request.finish);
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-3">
       <div className="overflow-x-auto rounded-row border border-hairline" tabIndex={0} role="group" aria-label="Files more than one agent changed">
@@ -79,13 +83,19 @@ export function LaneConflictChoices({ request, locked }: Omit<Props, "publicatio
           </tbody>
         </table>
       </div>
-      {found.conflicts.map((conflict) => {
+      {settles && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <p className="min-w-0 flex-1 basis-56 text-xs text-fg-secondary">One more agent gets everyone’s work, with the overlaps marked, and makes both sides fit.</p>
+          <Button size="sm" variant="primary" disabled={off || settling} onClick={() => void store.apps.again(id)}>{settling ? "Settling…" : "Settle with one more agent"}</Button>
+        </div>
+      )}
+      {found.conflicts.filter(({ resolvers }) => resolvers.length > 0).map((conflict) => {
         const [earlier, later] = conflict.threads;
         return (
           <div key={conflict.threads.join()} role="group" aria-label={conflictWords(request, conflict)} className="flex flex-wrap items-center gap-x-4 gap-y-2">
             <p className="min-w-0 flex-1 basis-56 text-xs text-fg-secondary">
               {found.conflicts.length > 1 && <span className="block font-medium text-fg">{laneLabel(request, earlier)} and {laneLabel(request, later)}</span>}
-              Choose the agent that resolves it. The other agent’s change goes into its copy, with both versions marked.
+              {settles ? "Or choose" : "Choose"} the agent that resolves it. The other agent’s change goes into its copy, with both versions marked.
             </p>
             <span className="flex max-w-full flex-wrap gap-2">
               {conflict.resolvers.map((into) => (

@@ -48,6 +48,8 @@ export interface WorkspaceHooks {
   save(request: Request): void;
   /** Stops a lane's dev server (an archive keeps its copy but releases its ports). */
   stopServer(thread: string): Promise<void>;
+  /** Ends the checks of a request's finished app, and closes it. */
+  closeApp(id: string): Promise<void>;
   /** Leaves the request's view if it's on screen. */
   leave(id: string): void;
   /** Brings lanes freed with their changes saved back as new copies with them (`restorePatchV1`). */
@@ -153,6 +155,7 @@ export function createWorkspaces(
     if (!request || request.archived) return null;
     const working = workingLanes(request);
     if (working.length) return `Stop ${working.join(", ")} first: an agent is still working.`;
+    await hooks.closeApp(id);
     const record = archiveRecord(request, ports.now(), merged);
     for (const [thread, state] of Object.entries(record.lanes)) {
       if (state === "kept" && read().environments.lanes[thread]?.state === "running") await hooks.stopServer(thread);

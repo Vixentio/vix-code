@@ -1,11 +1,13 @@
-import { Button, FIELD, Segmented, StatusDot, SwitchTrack } from "@vixentio/ui";
+import { Button, FIELD, Segmented, StatusDot, SwitchTrack, useWindow } from "@vixentio/ui";
+import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { AppWindow, Globe, MousePointerClick, Plus, Square, X } from "lucide-react";
 import { useEffect, useId, useState } from "react";
 
-import { addressPlaceholder, agentBanner, BROWSER_WORDS, levelTone, MAX_TABS, namedWidth, PAGE_WIDTHS, shownTab, tabName, typedWidth, WIDTH_LIMITS, type PageWidth } from "../model/browser.ts";
+import { addressPlaceholder, agentBanner, BROWSER_WORDS, levelTone, MAX_TABS, namedWidth, PAGE_WIDTHS, pageWait, shownTab, tabName, typedWidth, WIDTH_LIMITS, type PageWidth } from "../model/browser.ts";
 import { AddressRow, ICON } from "./AddressRow.tsx";
 import { BrowserStart } from "./BrowserStart.tsx";
 import { EmptyState } from "./EmptyState.tsx";
+import { PageArea, PageWait } from "./PageArea.tsx";
 import { useStore } from "./useStore.ts";
 
 const LEVEL_CLASS = { danger: "text-danger", warning: "text-warning", quiet: "text-fg-secondary" } as const;
@@ -13,9 +15,10 @@ const LEVEL_CLASS = { danger: "text-danger", warning: "text-warning", quiet: "te
 const CONSOLE_EVERY_MS = 1500;
 
 /**
- * A lane's browser (src-tauri/src/browser.rs). The pages show in the lane's browser window, a native window of its own
- * that can call nothing in Vix Code; this is its control panel in the lane's work area: the agent's banner with Stop,
- * the tabs, the address row, the console, and the lane's sign-ins. Titles, addresses and console lines are the page's
+ * A lane's browser (src-tauri/src/browser.rs) in the lane's work area: the agent's banner with Stop, the tabs, the address
+ * row, the page, the console, and the lane's sign-ins. A page an agent opened shows here, drawn by the system over its
+ * area; it gets a window of its own only from the person's button. The person's own tabs have such windows. A page can call
+ * nothing in Vix Code. Titles, addresses and console lines are the page's
  * words, shown only as text.
  */
 export default function BrowserPane({ thread, agent }: { thread: string; agent: string }) {
@@ -25,7 +28,12 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
   const view = ui[thread] ?? {};
   const tab = shownTab(lane);
   const pick = support?.pick === true;
-  const running = state.environments.lanes[thread]?.state === "running";
+  const server = state.environments.lanes[thread];
+  const running = server?.state === "running";
+  const inPane = !!tab && !tab.window;
+  const wait = tab?.window ? null : pageWait(tab, server);
+  // The system draws the page in the main window only.
+  const here = useWindow() === window;
   const agents = state.engine.features?.browser === "available";
   const banner = agentBanner(lane, agent);
   const [consoleOpen, setConsoleOpen] = useState(true);
@@ -75,20 +83,32 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
         <button type="button" className={ICON} aria-label="New tab at the dev server" title={full ? `At most ${MAX_TABS} tabs` : running ? "New tab at the dev server" : BROWSER_WORDS.noServer}
           disabled={full || !running || view.busy} onClick={() => void store.browser.open(thread, null)}><Plus size={14} aria-hidden /></button>
       </div>
-      <AddressRow tab={tab} placeholder={addressPlaceholder(state.environments.lanes[thread]?.port)}
+      <AddressRow tab={tab} placeholder={addressPlaceholder(server?.port)}
         go={(address) => void (tab ? store.browser.navigate(thread, tab.id, address) : store.browser.open(thread, address))}
         back={(id) => void store.browser.back(thread, id)} forward={(id) => void store.browser.forward(thread, id)} reload={(id) => void store.browser.reload(thread, id)}>
         <button type="button" className={ICON} aria-label="Pick an element" title={pick ? "Pick an element" : "Picking an element needs a newer macOS."}
           disabled={!tab || !pick || view.picking} onClick={() => tab && void store.browser.pick(thread, tab.id)}><MousePointerClick size={14} aria-hidden /></button>
+        {inPane && (
+          <Tooltip><button type="button" className={ICON} aria-label={BROWSER_WORDS.popOut}
+            onClick={() => void store.browser.popOut(thread, tab.id)}><AppWindow size={14} aria-hidden /></button></Tooltip>
+        )}
       </AddressRow>
       {(view.error || view.notice || view.picking) && (
         <p role={view.error ? "alert" : "status"} className={`shrink-0 border-b border-hairline px-3 py-1.5 text-xs ${view.error ? "text-danger" : "text-fg-secondary"}`}>
-          {view.error ?? (view.picking ? "Click an element in the browser window. Esc cancels." : view.notice)}
+          {view.error ?? (view.picking ? `Click an element ${inPane ? "on the page" : "in the browser window"}. Esc cancels.` : view.notice)}
         </p>
       )}
+      {/* Clear of the panel's own edge: a page lies over everything, and the handle there would count as something over it. */}
+      {(inPane || wait) && (
+        <div className="flex min-h-0 flex-[3] flex-col border-b border-hairline px-2">
+          {wait ? <PageWait wait={wait} reload={() => tab && void store.browser.reload(thread, tab.id)} />
+            : here ? <PageArea key={tab!.id} id={thread} tab={tab!.id} name={tabName(tab!)} />
+              : <PageWait wait={{ line: BROWSER_WORDS.elsewhere, reload: false }} reload={() => undefined} />}
+        </div>
+      )}
       {/* The tab line, the empty state and the console share what's left; it scrolls before it overlaps the footer. */}
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {tab ? (
+      <div className={`flex min-h-0 flex-col overflow-y-auto ${inPane ? "flex-[2]" : "flex-1"}`}>
+        {inPane ? null : tab ? (
           <div className="flex shrink-0 items-center gap-2 px-3 py-2.5 text-xs text-fg-secondary">
             <AppWindow size={13} aria-hidden className="shrink-0 text-fg-tertiary" />
             <span className="min-w-0 truncate">Showing <span className="text-fg">{tabName(tab)}</span> in the browser window</span>
@@ -102,6 +122,7 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
             <BrowserStart busy={view.busy} go={(address) => void store.browser.open(thread, address)} />
           </div>
         )}
+        {inPane && <div className="h-2.5 shrink-0" />}
         {tab && tab.width !== null && <WidthRow key={tab.id} width={tab.width} choose={(width) => void store.browser.width(thread, tab.id, width)} />}
         {tab && (
           <section aria-label="Console" className="flex min-h-28 flex-1 flex-col border-t border-hairline">

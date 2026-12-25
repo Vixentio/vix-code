@@ -25,7 +25,7 @@ function ModePicture({ asks }: { asks: boolean }) {
 }
 
 const MODES: readonly Choice<"auto" | "never">[] = [
-  { value: "auto", label: "Auto", detail: "Asks before deleting, secrets and sending something.", description: "Gets on with the work: reads, edits, runs commands and opens your app. Asks before deleting, secrets and commands that send something or act elsewhere.", picture: <ModePicture asks /> },
+  { value: "auto", label: "Auto", detail: "Asks before deleting your files, secrets and sending something.", description: "Gets on with the work: reads, edits, runs commands and opens your app. Asks before deleting your files, secrets and commands that send something or act elsewhere.", picture: <ModePicture asks /> },
   { value: "never", label: "Never ask", detail: "Edits files and runs commands without asking.", description: "Agents edit files and run commands without asking you. What is never allowed is still refused.", picture: <ModePicture asks={false} /> },
 ];
 

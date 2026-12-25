@@ -17,6 +17,8 @@ mod base_diff;
 mod bot_chat;
 mod bots;
 mod browser;
+#[cfg(target_os = "macos")]
+mod browser_files;
 mod browser_policy;
 mod browser_tabs;
 mod checkpoints;
@@ -723,6 +725,7 @@ pub fn run() {
             diagnostics::open_feedback,
             diagnostics::diagnostics_preview,
             diagnostics::diagnostics_export,
+            diagnostics::diagnostics_finish,
             export_all::export_begin,
             export_all::export_write,
             diagnostics::github_recover,
@@ -762,6 +765,7 @@ pub fn run() {
             browser::browser_close,
             browser::browser_pick,
             browser::browser_console,
+            browser::browser_check_page,
             browser::browser_set_profile,
             browser::browser_forget_profile,
             browser::browser_stop_agent,
@@ -792,6 +796,7 @@ pub fn run() {
                     terminals.close_all();
                 }
                 cloud_terminal::close_all(window.app_handle());
+                browser::close_unseen(window.app_handle(), None);
             }
         })
         .build(context)

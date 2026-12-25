@@ -19,6 +19,7 @@ import { hostedFinished, type HostedQuestion, type HostedRun, type HostRequest }
 import { coordinatorActive } from "./model/coordinator.ts";
 import { openQuestions, type Thread } from "./model/thread.ts";
 import { laneStage, needsYouItems, visiblePublication, type Request } from "./model/request.ts";
+import { finishOf, making } from "./model/finish.ts";
 import type { LocalBot } from "./model/localBots.ts";
 import type { Ship } from "./model/shipIt.ts";
 import { followedEvent, followedWork, isMuted, workOfRequest, type Levels } from "./model/follow.ts";
@@ -75,6 +76,8 @@ export function requestSignal(request: Request, rewindBlocked: (thread: string) 
   const items = needsYouItems(request);
   const urgent = items.filter((item) => URGENT.has(item.kind)).map((item) => item.id);
   if (visiblePublication(request)?.status === "blocked") urgent.push(`${request.id}:publish`);
+  const finish = finishOf(request);
+  if (finish?.phase === "needsYou" && !request.publication) urgent.push(`${request.id}:finish:${finish.of}`);
   for (const lane of request.lanes) if (lane.started && rewindBlocked(lane.threadId)) urgent.push(`${lane.threadId}:rewind`);
   for (const ship of ships) {
     if (ship.request === request.id && (ship.phase === "stopped" || ship.phase === "paused")) urgent.push(`${ship.url}:${ship.phase}:${ship.rounds}`);
@@ -82,7 +85,7 @@ export function requestSignal(request: Request, rewindBlocked: (thread: string) 
   const stages = request.lanes.map((lane) => laneStage(lane, request.lanes));
   // A coordinator at work is Claude Code running on this computer, whatever its lanes are doing.
   const coordinating = coordinatorActive(request);
-  const working = coordinating || stages.some((stage) => stage === "running");
+  const working = coordinating || stages.some((stage) => stage === "running") || making(request.finish);
   // A lane that hasn't started yet but will (or the planner still at work) means the request isn't finished.
   const unfinished = working || request.phase === "planning" || stages.some((stage) => stage === "waiting" || stage === "ready");
   // A fork waiting for its first message has no agent on this computer yet, and a plan waiting for approval is kept as it

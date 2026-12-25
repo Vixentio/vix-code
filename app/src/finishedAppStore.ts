@@ -1,52 +1,79 @@
-// What a request's agents made together, as one running app (`finishedAppV1`). Each agent works in a copy of its own, with
-// its own dev server. Once all of them finished, the engine puts their work together in one copy with one server, and the
-// agents' own servers and the pages at them go. With one agent, its own copy is the app.
+// From agents that are done to one app that was checked (model/finish.ts holds the states). Each agent works in a copy of
+// its own; once all of them finished, the engine puts their work together in one more copy (`finishedAppV1`), starts its
+// server and runs the project's checks there (`finishedChecksV1`). Where they changed the same place, or a check fails, one
+// more agent, the final pass, gets everyone's work and settles it (`settlesV1`), at most twice; then the person is asked.
+// The state is the request's own (`Request.finish`), so it is saved, shown and restored with it. Nothing here touches the
+// person's folder or accepts anything.
 
 import type { Failure } from "./ipc.ts";
+import type { Attachment } from "./model/attachments.ts";
 import { devServerTab } from "./model/browser.ts";
+import { coordinatorActive } from "./model/coordinator.ts";
 import { laneFeature } from "./model/engineFeatures.ts";
-import { reviewable, writers } from "./model/publication.ts";
-import { racing } from "./model/race.ts";
-import type { Request } from "./model/request.ts";
+import {
+  base, broken, failures, finalPass, finishOf, finishStep, fixBrief, goOnBrief, isOver, making, parseChecks, passFits, passInHand, passing, rested, ROUNDS, settleBrief, told, together, triesOf, tryBrief,
+  verdicts, version, wrongPackages, type Finish, type FinishPage, type FinishPhase, type FinishStep,
+} from "./model/finish.ts";
+import { writers } from "./model/publication.ts";
+import { contenders } from "./model/race.ts";
+import { isFinalPass, laneStage, setAside, type Lane, type Request } from "./model/request.ts";
 import type { Ports, State } from "./store.ts";
 
-export interface FinishedApp {
-  /** What its server goes by, where a lane has its thread's id. */
-  id: string;
-  /** The agents' work it was made of: another once one of them goes on. */
-  of: string;
-  /** Being put together. */
-  busy?: boolean;
-  error?: string;
-}
-
-/** The agents' work as it is now: another once one of them is told more, or something is taken back. */
-const version = (request: Request) => writers(request).map(({ threadId, thread }) =>
-  [threadId, thread?.items.filter((item) => item.kind === "you").length, thread?.task?.added, thread?.task?.removed].join(":")).join(" ");
-
-/** Finished work that is in no single copy: more than one agent changed something. */
-export const together = (request: Request): boolean => reviewable(request) && !racing(request) && writers(request).length > 1;
+const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const unfit = (files: readonly string[]) => `Changes in ${some(files)} don’t fit together.`;
+const some = (files: readonly string[]) => files.slice(0, 3).join(", ") + (files.length > 3 ? ` and ${files.length - 3} more` : "");
 
 export function createFinishedApps(
   ports: Pick<Ports, "finishedApp" | "newID">,
-  read: () => Pick<State, "requests" | "engine" | "apps" | "environments" | "browser">,
-  set: (apps: State["apps"]) => void,
+  read: () => Pick<State, "requests" | "engine" | "environments" | "browser">,
   hooks: {
+    save(request: Request): void;
+    /** Starts the lanes of a request that can start. */
+    start(request: string): void;
+    /** A step it reached, for Diagnostics. */
+    note(step: FinishStep): void;
+    /** The request as it is once its work goes on: nothing of Review's stands. */
+    reopened(request: Request): Request;
+    /** A message of Vix Code's own to an agent; false when it couldn't go. */
+    tell(thread: string, words: string): Promise<boolean>;
+    stopAgent(thread: string): void;
     /** Its server's states are to be shown from now on. */
     adopt(app: string): void;
+    /** Stops an app from the first moment it is made. */
+    stop(app: string): Promise<void>;
     archive(app: string): Promise<void>;
     /** `fresh`: the server just started, so a page that is open already shows an older one. */
-    openPage(app: string, port: number, fresh: boolean): Promise<void>;
+    /** `front`: the person asked for it; otherwise a page that is open is only brought up to date. */
+    openPage(app: string, port: number, fresh: boolean, front: boolean): Promise<void>;
     closePage(thread: string, tab: number): Promise<void>;
+    /** Opens the app's page out of sight and says what is on it; null when it can't be looked at. */
+    look(app: string, port: number): Promise<FinishPage | null>;
   },
   failureOf: (error: unknown) => Failure,
 ) {
-  const api = () => (laneFeature(read().engine, "finishedApp") ? ports.finishedApp : undefined);
-  const put = (request: string, app: FinishedApp) => set({ ...read().apps, [request]: app });
+  const can = (feature: "finishedApp" | "finishedChecks" | "settles") => laneFeature(read().engine, feature);
   const env = (thread: string) => read().environments.lanes[thread];
-  const live = (thread: string) => ["starting", "running"].includes(env(thread)?.state ?? "");
   /** Apps whose page opens once their server answers. */
-  const opening = new Set<string>();
+  /** The apps whose page waits for the server; `true`: the person asked for it, so it comes to the front. */
+  const opening = new Map<string, boolean>();
+  /** The run under way for each request: what an earlier one still says is of no use. */
+  const runs = new Map<string, symbol>();
+  const looking = new Set<symbol>();
+
+  function save(request: Request) {
+    const before = read().requests[request.id]?.finish, { finish } = request;
+    if (finish && (finish.phase !== before?.phase || finish.rounds !== before.rounds)) hooks.note(finishStep(finish, env(finish.app)?.port));
+    hooks.save(request);
+  }
+  function put(id: string, change: Partial<Finish>) {
+    const request = read().requests[id];
+    if (request?.finish) save({ ...request, finish: { ...request.finish, ...change } });
+  }
+  const ask = (id: string, why: string, change: Partial<Finish> = {}) => put(id, { phase: "needsYou", why, mend: undefined, ...change });
+
+  /** The final pass that was sent for the finish as it is. */
+  const passOf = ({ lanes, finish }: Request) => lanes.find((lane) => lane.threadId === finish?.by);
+  const how = (pass: Lane | undefined) => (pass && laneStage(pass, [pass]) === "failed" ? "failed" : "stopped");
 
   /** The pages at an agent's own dev server, which is about to stop. */
   function pagesOf(thread: string): number[] {
@@ -56,62 +83,256 @@ export function createFinishedApps(
     return lane.tabs.filter((tab) => devServerTab({ ...lane, tabs: [tab], active: tab.id }, port) !== null).map((tab) => tab.id);
   }
 
-  async function run(request: Request, open: boolean): Promise<void> {
-    const call = api();
-    const before = read().apps[request.id];
-    if (!call || !together(request) || before?.busy) return;
-    const app: FinishedApp = { id: before?.id ?? ports.newID(), of: version(request), busy: true };
-    const threads = writers(request).map((lane) => lane.threadId);
-    const pages = request.lanes.flatMap(({ threadId }) => pagesOf(threadId).map((tab) => ({ thread: threadId, tab })));
-    if (open || pages.length || pagesOf(app.id).length) opening.add(app.id);
-    hooks.adopt(app.id);
-    put(request.id, app);
+  /** Puts everyone's work together, and starts and checks it. `mend`: what is found may go to the final pass. */
+  async function make(id: string, { open = false, mend = false } = {}): Promise<void> {
+    const request = read().requests[id];
+    const call = can("finishedApp") ? ports.finishedApp : undefined;
+    if (!request || !call || !together(request) || isOver(request)) return;
+    const before = request.finish;
+    const same = before?.base === base(request);
+    const by = passOf(request);
+    // The person wrote before the work was ready, or to what didn't work: what was tried is tried again.
+    const retry = same && told(request) > before.told && before.phase !== "ready";
+    const app = before?.app ?? ports.newID();
+    const run = Symbol(id);
+    runs.set(id, run);
+    if (open || pagesOf(app).length) opening.set(app, open || opening.get(app) === true);
+    hooks.adopt(app);
+    const check = can("finishedChecks") && request.mode !== "alwaysAsk";
+    save({ ...request, finish: {
+      app, phase: "joining", of: version(request), base: base(request), told: told(request), checks: check ? [] : null, checked: !check,
+      rounds: same && told(request) <= before.told ? before.rounds : 0,
+      ...(same && by && !setAside(by) ? { by: by.threadId } : {}), ...(same && before.tried && !retry ? { tried: true } : {}), ...(same && before.overlaps ? { overlaps: before.overlaps } : {}),
+      ...(mend ? { mend: true } : {}),
+    } });
+    const lanes = contenders(request).filter((lane) => lane.thread && !lane.thread.cloud).map((lane) => lane.threadId);
+    const pages = lanes.flatMap((thread) => pagesOf(thread).map((tab) => ({ thread, tab })));
     try {
-      await call.run(app.id, request.projectId, threads, request.lanes.filter((lane) => lane.thread && !lane.thread.cloud).map((lane) => lane.threadId));
-      put(request.id, { ...app, busy: undefined });
-      await Promise.all(pages.map(({ thread, tab }) => hooks.closePage(thread, tab)));
+      const { server, kept } = await call.run(app, request.projectId, writers(request).map((lane) => lane.threadId), lanes, check);
+      if (runs.get(id) !== run) return;
+      put(id, { phase: "checking", server, ...(kept.length ? { kept } : {}) });
     } catch (error) {
-      opening.delete(app.id);
-      const { message, reason, files } = failureOf(error);
-      put(request.id, { ...app, busy: undefined, error: reason === "baseConflict"
-        ? `Two agents changed the same lines${files?.length ? ` in ${files.slice(0, 3).join(", ")}` : ""}. Settle it in Review, then try the app.` : message });
+      if (runs.get(id) === run) apart(id, failureOf(error));
     }
+    void Promise.all(pages.map(({ thread, tab }) => hooks.closePage(thread, tab)));
+    decide(id);
   }
 
+  /** It couldn't be put together. */
+  function apart(id: string, { reason, message, files }: Failure) {
+    const request = read().requests[id];
+    if (!request?.finish) return;
+    opening.delete(request.finish.app);
+    if (reason === "appStopped") return put(id, { phase: "stopped", mend: undefined });
+    if (reason !== "baseConflict") return put(id, { phase: "failed", why: message, mend: undefined });
+    const overlaps = files ?? [];
+    if (!can("settles")) return ask(id, `Several agents changed the same lines${overlaps.length ? ` in ${some(overlaps)}` : ""}. Settle it in Review, then try the app.`, { overlaps });
+    // It had this very work in its hands and left it apart: another try would say the same.
+    if (passInHand(request)) return ask(id, unfit(overlaps), { overlaps });
+    send(id, "settling", settleBrief(overlaps), { overlaps });
+  }
+
+  /** Everyone's work goes to one agent: the final pass that has it in its copy, or a new one after all of them. */
+  function send(id: string, phase: FinishPhase, brief: string, change: Partial<Finish> = {}) {
+    const request = read().requests[id];
+    if (!request?.finish || isOver(request)) return;
+    const { finish } = request;
+    const next: Finish = { ...finish, ...change, phase, ...(phase === "trying" ? { tried: true } : { rounds: finish.rounds + 1 }) };
+    const inHand = passInHand(request);
+    if (inHand) {
+      save({ ...request, finish: { ...next, by: inHand.threadId } });
+      void hooks.tell(inHand.threadId, brief).then((sent) => { if (!sent) ask(id, "The final pass couldn’t be reached."); });
+      return;
+    }
+    // One that settled other work holds an older version of it: what it changed no longer counts, and nor does what Review checked.
+    const open = hooks.reopened(request);
+    const without = { ...open, lanes: open.lanes.map((lane) => (phase === "settling" && isFinalPass(lane) ? { ...lane, replaced: true as const } : lane)) };
+    if (!passFits(without)) return ask(id, "There are too many agents on this request to add one that settles it. Settle it in Review.", change);
+    const pass = finalPass(without, brief, ports.newID());
+    save({ ...without, lanes: [...without.lanes, pass], finish: { ...next, by: pass.threadId } });
+    hooks.start(id);
+  }
+
+  /** Nothing failed: it's ready, unless the final pass tried something that doesn't work. */
+  function done(id: string) {
+    const why = broken(read().requests[id]!);
+    if (why) ask(id, why);
+    else put(id, { phase: "ready", mend: undefined });
+  }
+
+  /** Once the app answered or didn't, its page was looked at and every check ended: what follows from it. */
+  function decide(id: string) {
+    const request = read().requests[id];
+    const finish = request?.finish;
+    if (!request || isOver(request) || finish?.phase !== "checking" || !finish.checked) return;
+    if (finish.server && !(finish.started === false || (finish.started && finish.page !== undefined))) return;
+    const list = verdicts(finish);
+    const tries = triesOf(request);
+    if (!list.some(({ state }) => state === "failed")) {
+      if (finish.mend && tries.length && !finish.tried && finish.page?.opened && can("settles") && (passInHand(request) || passFits(request))) return send(id, "trying", tryBrief(tries));
+      return done(id);
+    }
+    // Nothing an agent could change: the registry didn't answer, or there is no network.
+    if ((finish.server ? env(finish.app)?.step === "installing" : list[0]!.id === "packages") && !wrongPackages(finish.lines)) return put(id, { phase: "failed", why: "The project’s packages couldn’t be installed, so nothing could be checked.", mend: undefined });
+    const what = failures(list);
+    if (finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(list));
+    ask(id, `${upper(what)}${finish.rounds ? `, after ${finish.rounds === 1 ? "one try" : `${finish.rounds} tries`} to fix it` : ""}.`);
+  }
+
+  async function look(id: string, app: string, port: number) {
+    const run = runs.get(id);
+    if (!run || looking.has(run)) return;
+    looking.add(run);
+    const page = await hooks.look(app, port).catch(() => null);
+    looking.delete(run);
+    if (runs.get(id) !== run) return;
+    put(id, { page });
+    decide(id);
+  }
+
+  async function cancel(id: string) {
+    const finish = read().requests[id]?.finish;
+    if (!finish) return;
+    runs.delete(id);
+    opening.delete(finish.app);
+    put(id, { phase: "stopped", mend: undefined });
+    await hooks.stop(finish.app);
+  }
+
+  const owner = (app: string) => Object.values(read().requests).find((request) => request.finish?.app === app);
+
   return {
-    owns: (id: string): boolean => Object.values(read().apps).some((app) => app.id === id),
-    /** An agent's turn ended. When it was the last one, and the agents ran the app while they worked, the finished one
-     *  takes over from theirs. Once for each version of the work. */
+    owns: (app: string): boolean => !!owner(app),
+    /** An agent's turn ended. When it was the last one, everyone's work is put together and checked, once for each version
+     *  of it; when it was the final pass, what it did is. */
     async settled(id: string) {
       const request = read().requests[id];
-      if (!request || !together(request)) return;
-      const app = read().apps[id];
-      if (app?.of === version(request) || !(request.lanes.some((lane) => live(lane.threadId)) || (app && live(app.id)))) return;
-      await run(request, false);
+      if (!request || isOver(request)) return;
+      const { finish } = request;
+      if (!together(request)) {
+        // Somebody goes on, so what is being made of the work is of no use.
+        if (making(finish)) await cancel(id);
+        return;
+      }
+      const pass = passOf(request);
+      if (passing(finish)) {
+        const trying = finish.phase === "trying";
+        if (!pass || setAside(pass)) {
+          return trying ? put(id, { phase: "ready", mend: undefined, why: `Trying the tasks together ${how(pass)} before it was done.` }) : ask(id, `The final pass ${how(pass)} before it was done.`);
+        }
+        if (finish.of !== version(request)) return make(id, { mend: true });
+        if (trying) return done(id);
+        const list = verdicts({ ...finish, phase: "needsYou" });
+        if (finish.phase === "settling") return ask(id, unfit(finish.overlaps ?? []));
+        return ask(id, `${upper(failures(list))}, and the final pass changed nothing.`);
+      }
+      // The person's reply didn't get there: the work as it was before it stands, and they are told once.
+      if (finish && pass && setAside(pass) && !pass.replaced && (pass.asked || told(request) > finish.told)) {
+        const without = finish.of === version(request) ? {} : { of: version(request), server: undefined, started: undefined, page: undefined, checks: null };
+        return ask(id, `The final pass ${how(pass)} before it was done.`, { by: undefined, told: told(request), ...without });
+      }
+      if (finish?.of === version(request) || request.mode === "alwaysAsk" || coordinatorActive(request)) return;
+      await make(id, { mend: true });
     },
-    /** Its server's state changed: the page opens when it answers. */
+    /** Its server's state changed: the page opens when it answers, and is looked at. */
     async moved(app: string) {
+      const request = owner(app);
       const now = env(app);
-      if (now?.state === "failed" || now?.state === "stopped") opening.delete(app);
-      if (now?.state === "running" && opening.delete(app)) await hooks.openPage(app, now.port, true);
+      if (!request || !now) return;
+      // While it is put together, a stop is the older app's.
+      const older = now.state === "stopped" && request.finish?.phase === "joining";
+      if (now.state === "failed" || (now.state === "stopped" && !older)) opening.delete(app);
+      const front = opening.get(app) === true;
+      if (now.state === "running" && opening.delete(app)) void hooks.openPage(app, now.port, true, front);
+      if (!making(request.finish)) return;
+      if (now.state === "running") {
+        put(request.id, { started: true });
+        await look(request.id, app, now.port);
+      } else if (now.state === "failed") {
+        put(request.id, { started: false, ...(now.lines?.length ? { lines: now.lines.slice(-40) } : {}) });
+        decide(request.id);
+      } else if (now.state === "stopped" && !older) await cancel(request.id);
     },
-    /** Try it: the page of the finished app, started first when it isn't running or the agents went on since. */
+    /** `request.checks`: the project's checks, as they run in the app's copy. */
+    checks(params: Record<string, unknown>) {
+      const request = typeof params.app === "string" ? owner(params.app.toLowerCase()) : undefined;
+      if (!request || !making(request.finish) || request.finish.checked) return;
+      put(request.id, { checks: parseChecks(params.checks), checked: params.done === true });
+      decide(request.id);
+    },
+    /** Try it: the page of the finished app, made first when it isn't running or the agents went on since. While it is
+     *  being made, the page opens as soon as it answers; pressing again changes nothing. */
     async tryIt(id: string) {
       const request = read().requests[id];
       if (!request) return;
-      const app = read().apps[id];
-      if (app && app.of === version(request) && env(app.id)?.state === "running") return hooks.openPage(app.id, env(app.id)!.port, false);
-      if (app && live(app.id) && app.of === version(request)) return void opening.add(app.id);
-      await run(request, true);
+      const finish = finishOf(request);
+      if (finish) {
+        const now = env(finish.app);
+        if (now?.state === "running") return hooks.openPage(finish.app, now.port, false, true);
+        if (making(finish) || now?.state === "starting") return void opening.set(finish.app, true);
+        if (passing(finish)) return;
+      }
+      await make(id, { open: true });
+    },
+    /** Try again: another go at what stopped it, with the final pass allowed to work on it. */
+    async again(id: string) {
+      const request = read().requests[id];
+      if (!request || isOver(request) || making(request.finish) || passing(request.finish)) return;
+      // One that left the overlap apart isn't asked the same again: another one is.
+      const left = request.finish?.server === undefined ? passInHand(request) : undefined;
+      // From Review: what it checked is of the older work.
+      const open = hooks.reopened(request);
+      if (open !== request || request.finish) save({ ...open, ...(request.finish ? { finish: { ...request.finish, rounds: 0, tried: undefined } } : {}), ...(left ? { lanes: request.lanes.map((lane) => (lane === left ? { ...lane, replaced: true as const } : lane)) } : {}) });
+      await make(id, { mend: true });
+    },
+    /** The person's reply to finished work: one more agent goes on with everyone's. What it does is checked like the rest. */
+    goOn(id: string, words: string, attached?: Attachment[]) {
+      const before = read().requests[id];
+      if (!before || isOver(before) || !together(before) || !passFits(before) || !words.trim()) return false;
+      // What is being checked is of the work before the reply: it ends, so nothing it finds acts on what comes now.
+      if (making(before.finish)) void cancel(id);
+      const request = read().requests[id]!;
+      const pass = { ...finalPass(request, goOnBrief(words.trim()), ports.newID()), asked: words.trim(), ...(attached?.length ? { attached } : {}) };
+      const open = hooks.reopened(request);
+      save({ ...open, lanes: [...open.lanes, pass], ...(request.finish ? { finish: { ...request.finish, by: pass.threadId, rounds: 0 } } : {}) });
+      hooks.start(id);
+      return true;
+    },
+    /** Stop, whatever is under way. */
+    async stop(id: string) {
+      const finish = read().requests[id]?.finish;
+      if (making(finish)) return cancel(id);
+      if (passing(finish) && finish.by) hooks.stopAgent(finish.by);
+    },
+    /** The engine went away, and with it everything that was under way. */
+    rest() {
+      runs.clear();
+      opening.clear();
+      for (const request of Object.values(read().requests)) {
+        if (request.finish && rested(request.finish) !== request.finish) save({ ...request, finish: rested(request.finish) });
+      }
+    },
+    /** The request is put away: what is under way ends, and the app goes with its copy and its server. What was found stays
+     *  said; Try it, once the request is back, makes the app again, under an id the engine hasn't closed. */
+    async archive(id: string) {
+      for (const lane of read().requests[id]?.lanes ?? []) if (isFinalPass(lane) && !lane.started && !lane.cancelled) hooks.stopAgent(lane.threadId);
+      const finish = read().requests[id]?.finish;
+      if (!finish) return;
+      runs.delete(id);
+      opening.delete(finish.app);
+      put(id, { app: ports.newID(), ...(making(finish) ? { phase: "stopped", mend: undefined } : {}) });
+      await hooks.stop(finish.app);
+      await hooks.archive(finish.app);
     },
     /** The request was published or went away. */
     async forget(id: string) {
-      const app = read().apps[id];
-      if (!app) return;
-      const { [id]: _, ...rest } = read().apps;
-      opening.delete(app.id);
-      set(rest);
-      await hooks.archive(app.id);
+      const request = read().requests[id];
+      if (!request?.finish) return;
+      const { finish, ...rest } = request;
+      runs.delete(id);
+      opening.delete(finish.app);
+      save(rest);
+      await hooks.archive(finish.app);
     },
   };
 }

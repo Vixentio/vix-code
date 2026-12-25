@@ -63,6 +63,14 @@ export function previewBrowserTabCommand(command: string, args: Record<string, u
   const thread = String(args.thread ?? "");
   if (command === "browser_page_picture") return drawPage();
   if (command === "browser_page_place") place(args.area as PageArea | null);
+  if (command === "browser_page_pop_out") {
+    const lane = lanes.get(thread);
+    const tabs = (lane?.tabs as { id: number }[] | undefined)?.map((item) => (args.tab === undefined || item.id === args.tab ? { ...item, window: true } : item));
+    if (tabs) {
+      lanes.set(thread, { ...lane, tabs });
+      void emit("browser://state", { thread, lane: { ...lane, tabs } });
+    }
+  }
   if (command !== "browser_page_open") return null;
   const address = String(args.address);
   if (address.startsWith("file:")) throw { reason: "browserAddressRefused", message: "Vix Code's browser opens web addresses (http or https) only." };

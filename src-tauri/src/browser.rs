@@ -4,7 +4,8 @@
 //! A page is untrusted content, so it never goes into the main window's page: each tab is a native window of its own,
 //! labelled `browser-<lane>-<tab>`, that no capability file names, and a lane's tabs are merged into one native tabbed
 //! window. (A browser tab of the main window's strip is such a window too, never shown: `browser_tabs.rs` draws its web
-//! view over the tab.) As with the preview window (`preview_window.rs`), Tauri decides IPC by the page's URL, and a remote URL
+//! view over the tab. So is a tab opened for an agent: nobody sees that window and it takes no click or key, the lane's
+//! Browser view draws the page, and a window to see is the person's to ask for.) As with the preview window (`preview_window.rs`), Tauri decides IPC by the page's URL, and a remote URL
 //! reaches no app command, plugin command or event; so a tab never shows the app's own origin, and the navigation rule
 //! holds in every frame. The browser's controls (tabs, address, back, forward, reload, console, the agent's banner
 //! and Stop) are the main window's, each a command naming the lane; the tab windows have only their native title bar.
@@ -52,8 +53,20 @@ const RECORDER: &str = include_str!("browser_console.js");
 /// an agent (empty for the person's own look: any page).
 const READER: &str = "if (origin && new URL(document.URL).origin !== origin) return \"moved\";\n\
     const reader = window[Symbol.for(\"vixcode.console\")];\nreturn reader ? String(reader.read(Number(after) || 0)) : null;";
+/// What the hidden look at a finished app's page adds to that page, and how it's asked whether it shows anything.
+const CHECKER: &str = include_str!("browser_check.js");
+const LOOK: &str = include_str!("browser_look.js");
+/// That look, end to end.
+const CHECK_WAIT: Duration = Duration::from_secs(20);
+/// How much of it a page that is there may go on loading before it's looked at.
+const CHECK_LOAD_WAIT: Duration = Duration::from_secs(8);
+/// It's over once this many looks in a row, so far apart, found the same.
+const CHECK_LOOKS: u32 = 6;
+const CHECK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 250 });
 /// How long after its last call ended an agent still counts as using the lane's browser.
 const AGENT_FOR: Duration = Duration::from_secs(90);
+/// How long WebKit takes a page's own step for the click before it (its transient activation).
+const CLICK_COUNTS: Duration = Duration::from_secs(5);
 /// One agent call, end to end (the engine waits 35 s).
 const CALL_WAIT: Duration = Duration::from_secs(30);
 /// A call that may start the lane's dev server (the engine waits 140 s): the server's own patience, then the page's.
@@ -67,6 +80,15 @@ const LOAD_WAIT: Duration = Duration::from_secs(15);
 const SCRIPT_WAIT: Duration = Duration::from_secs(5);
 /// A new tab's size, in points.
 const OPENS_AT: (f64, f64) = (1200.0, 820.0);
+/// The same, and the page's load after it, for a call the engine waits for no longer than for any page: an agent that goes
+/// to its lane's own address while the server isn't running.
+const OWN_SERVER_WAIT: Duration = Duration::from_secs(17);
+const OWN_LOAD_WAIT: Duration = Duration::from_secs(9);
+/// How long a server on this computer may take to accept a connection.
+const LOCAL_WAIT: Duration = Duration::from_millis(500);
+/// How soon Rust looks whether a page that hasn't come yet is still loading, and how far apart those looks get.
+const LOAD_LOOK: Duration = Duration::from_millis(100);
+const LOAD_LOOKS_APART: Duration = Duration::from_secs(1);
 /// How long after a click, a key or typing Rust looks for a page load it started.
 const SETTLE: Duration = Duration::from_millis(400);
 /// The picker gives up by itself at 60 s.
@@ -98,8 +120,16 @@ struct Tab {
     can_forward: bool,
     /// The page's width now, in points.
     width: u32,
-    /// Counts finished loads, so a navigation can wait for its own.
+    /// Counts the loads that ended, so a navigation can wait for its own.
     loads: watch::Sender<u64>,
+    /// Where the last one was to go, when it was to an address.
+    going: Option<Url>,
+    /// Its page is there, though it may go on loading: one that keeps asking for something never ends.
+    started: bool,
+    /// It didn't bring its page.
+    failed: bool,
+    /// It has a window the person can see. Otherwise its page is drawn in the main window, or nowhere.
+    window: bool,
     pick: Option<(u64, oneshot::Sender<Answer>)>,
     /// Opened by the agent (or by a page while it drove): only these may an agent close.
     by_agent: bool,
@@ -141,6 +171,8 @@ struct Lane {
     turn: Arc<tokio::sync::Mutex<()>>,
     /// An origin a page tried to reach while the agent drove it, refused (for the call's answer).
     blocked: Option<String>,
+    /// A page asked for a file while the agent drove it (`may_choose`), for the call's answer too.
+    chooser: bool,
 }
 
 impl Lane {
@@ -167,6 +199,9 @@ pub(crate) struct TabView {
     can_back: bool,
     can_forward: bool,
     width: u32,
+    started: bool,
+    failed: bool,
+    window: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -216,6 +251,9 @@ pub(crate) struct Browsers {
     keep_file: Option<PathBuf>,
     /// Cloud runs' live previews: each run's lane. What the window gets of one names no address and no title.
     previews: Mutex<HashMap<Uuid, Uuid>>,
+    /// Finished apps whose page Vix Code looked at itself: each one's lane, with the one hidden page of it. The window hears
+    /// nothing of these.
+    checks: Mutex<HashMap<Uuid, Uuid>>,
 }
 
 impl Browsers {
@@ -278,12 +316,19 @@ impl Browsers {
                         .iter()
                         .map(|tab| TabView {
                             id: tab.id,
-                            url: shown(&tab.url),
+                            // One that didn't open says where it was to go.
+                            url: shown(match &tab.going {
+                                Some(going) if tab.failed => going.as_str(),
+                                _ => &tab.url,
+                            }),
                             title: shown(&tab.title),
                             loading: tab.loading,
                             can_back: tab.can_back,
                             can_forward: tab.can_forward,
                             width: tab.width,
+                            started: tab.started,
+                            failed: tab.failed,
+                            window: tab.window,
                         })
                         .collect()
                 })
@@ -311,6 +356,15 @@ impl Browsers {
             previews.insert(before, before);
         }
         before
+    }
+
+    /// The lane of Vix Code's own look at the app's page, the same one each time.
+    fn check_lane(&self, app: Uuid) -> Uuid {
+        *self.checks.lock().unwrap().entry(app).or_insert_with(Uuid::new_v4)
+    }
+
+    fn is_check(&self, lane: Uuid) -> bool {
+        self.checks.lock().unwrap().values().any(|each| *each == lane)
     }
 
     fn forget_preview(&self, lane: Uuid) {
@@ -342,6 +396,10 @@ impl Browsers {
                 can_forward: false,
                 width: OPENS_AT.0 as u32,
                 loads: watch::channel(0).0,
+                going: Url::parse(url).ok(),
+                started: false,
+                failed: false,
+                window: false,
                 pick: None,
                 by_agent,
             });
@@ -380,10 +438,93 @@ impl Browsers {
         });
     }
 
+    /// The tab has a window of its own to see from now on.
+    fn set_window(&self, thread: Uuid, id: u64) {
+        self.lane(thread, |lane| {
+            if let Some(tab) = lane.tab(id) {
+                tab.window = true;
+            }
+        });
+    }
+
+    /// Whether the tab's page may ask for a file now, which stops the app until the person answers: only a page they can see
+    /// (`seen`), and not because of something the agent just did there. A click counts for the page for some seconds.
+    fn may_choose(&self, thread: Uuid, id: u64, seen: bool) -> bool {
+        self.lane(thread, |lane| {
+            let agents = lane.agent_tab == Some(id)
+                && lane
+                    .agent
+                    .as_ref()
+                    .is_some_and(|agent| lane.calls > 0 || agent.at.elapsed() < CLICK_COUNTS);
+            lane.chooser |= agents;
+            seen && !agents
+        })
+    }
+
+    fn take_chooser(&self, thread: Uuid) -> bool {
+        self.lane(thread, |lane| std::mem::take(&mut lane.chooser))
+    }
+
+    fn has_window(&self, thread: Uuid, id: u64) -> bool {
+        self.lane(thread, |lane| lane.tab(id).is_some_and(|tab| tab.window))
+    }
+
+    /// The lane's tabs whose window nobody sees.
+    fn unseen(&self, thread: Uuid) -> Vec<u64> {
+        self.lane(thread, |lane| {
+            lane.tabs.iter().filter(|tab| !tab.window).map(|tab| tab.id).collect()
+        })
+    }
+
+    /// A load is about to be asked of the tab, `to` an address or a step to a page it had. Answers how many ended before it.
+    fn load_asked(&self, thread: Uuid, id: u64, to: Option<Url>) -> Option<u64> {
+        self.lane(thread, |lane| {
+            let tab = lane.tab(id)?;
+            tab.loading = true;
+            tab.started = false;
+            tab.failed = false;
+            tab.going = to;
+            let seen = *tab.loads.borrow();
+            Some(seen)
+        })
+    }
+
+    /// The load asked for after `seen` of them came to nothing Tauri told of: it failed, or the tab is `at` a place on the
+    /// page it had. False when a load ended since.
+    fn load_ended(&self, thread: Uuid, id: u64, seen: u64, at: Option<&Url>) -> bool {
+        self.lane(thread, |lane| match lane.tab(id) {
+            Some(tab) if *tab.loads.borrow() == seen => {
+                tab.loading = false;
+                tab.started = at.is_some();
+                tab.failed = at.is_none();
+                if let Some(at) = at {
+                    tab.url = at.to_string();
+                }
+                tab.loads.send_modify(|count| *count += 1);
+                true
+            }
+            _ => false,
+        })
+    }
+
+    /// Where a tab whose page didn't open was to go, for another try.
+    fn failed_at(&self, thread: Uuid, id: u64) -> Option<Url> {
+        self.lane(thread, |lane| {
+            lane.tab(id).filter(|tab| tab.failed).and_then(|tab| tab.going.clone())
+        })
+    }
+
+    /// The tab shows the page it was last sent to.
+    fn loaded(&self, thread: Uuid, id: u64) -> bool {
+        self.lane(thread, |lane| lane.tab(id).is_some_and(|tab| !tab.loading && !tab.failed))
+    }
+
     fn page_started(&self, thread: Uuid, id: u64, url: &Url) {
         self.lane(thread, |lane| {
             if let Some(tab) = lane.tab(id) {
                 tab.loading = true;
+                tab.started = true;
+                tab.failed = false;
                 // The last page's title never shows as this one's.
                 if Url::parse(&tab.url).is_ok_and(|last| last.origin() != url.origin()) {
                     tab.title = String::new();
@@ -401,6 +542,8 @@ impl Browsers {
         self.lane(thread, |lane| {
             if let Some(tab) = lane.tab(id) {
                 tab.loading = false;
+                tab.started = true;
+                tab.failed = false;
                 tab.url = url.to_string();
                 tab.loads.send_modify(|count| *count += 1);
             }
@@ -433,6 +576,10 @@ impl Browsers {
 
     fn loads(&self, thread: Uuid, id: u64) -> Option<watch::Receiver<u64>> {
         self.lane(thread, |lane| lane.tab(id).map(|tab| tab.loads.subscribe()))
+    }
+
+    fn started(&self, thread: Uuid, id: u64) -> bool {
+        self.lane(thread, |lane| lane.tab(id).is_some_and(|tab| tab.started))
     }
 
     fn loading(&self, thread: Uuid, id: u64) -> bool {
@@ -504,6 +651,12 @@ impl Browsers {
         self.lane(thread, |lane| lane.agent_tab.filter(|id| lane.tabs.iter().any(|tab| tab.id == *id)))
     }
 
+    /// The agent's tab when it was opened for it: the one its next open goes to, so it doesn't fill the lane with tabs.
+    fn agents_own_tab(&self, thread: Uuid) -> Option<u64> {
+        let id = self.agent_tab(thread)?;
+        self.lane(thread, |lane| lane.tab(id).is_some_and(|tab| tab.by_agent)).then_some(id)
+    }
+
     fn set_agent_tab(&self, thread: Uuid, id: u64) {
         self.lane(thread, |lane| {
             lane.agent_tab = Some(id);
@@ -546,6 +699,11 @@ impl Browsers {
             )),
             Some(_) => Ok(()),
         })
+    }
+
+    /// The lane's tabs to open again: their addresses, and which were an agent's.
+    fn to_reopen(&self, thread: Uuid) -> Vec<(String, bool)> {
+        self.lane(thread, |lane| lane.tabs.iter().map(|tab| (tab.url.clone(), tab.by_agent)).collect())
     }
 
     fn tab_ids(&self, thread: Uuid) -> Vec<(u64, String)> {
@@ -616,6 +774,9 @@ fn native_title(title: &str, agent: bool) -> String {
 }
 
 fn emit(app: &AppHandle, browsers: &Browsers, thread: Uuid) {
+    if browsers.is_check(thread) {
+        return;
+    }
     let view = browsers.view(thread);
     let preview = browsers.is_preview(thread);
     for tab in &view.tabs {
@@ -641,9 +802,77 @@ pub(crate) fn view(app: &AppHandle, thread: Uuid) -> LaneView {
     browsers(app).view(thread)
 }
 
-/// Whether the lane's browser was used already.
+/// Whether the lane's browser is in use: it has a tab, or an agent used it.
 pub(crate) fn known(app: &AppHandle, thread: Uuid) -> bool {
-    browsers(app).lanes.lock().unwrap().contains_key(&thread)
+    let browsers = browsers(app);
+    let lanes = browsers.lanes.lock().unwrap();
+    lanes
+        .get(&thread)
+        .is_some_and(|lane| !lane.tabs.is_empty() || lane.agent.is_some() || lane.stopped)
+}
+
+/// The window of one of a lane's tabs that nobody sees, for its page in the main window (`browser_tabs.rs`).
+pub(crate) fn unseen_window(app: &AppHandle, thread: Uuid, tab: u64) -> Option<tauri::WebviewWindow> {
+    let browsers = browsers(app);
+    (browsers.has_tab(thread, tab) && !browsers.has_window(thread, tab))
+        .then(|| app.get_webview_window(&label(thread, tab)))
+        .flatten()
+}
+
+/// The person asked for the page in a window of its own: the tab's window (the lane's only one, for None) shows, among the
+/// lane's others.
+pub(crate) fn show_window(app: &AppHandle, thread: Uuid, tab: Option<u64>, window: &tauri::WebviewWindow) {
+    let browsers = browsers(app);
+    let Some(tab) = tab.or_else(|| browsers.tab_ids(thread).first().map(|(id, _)| *id)) else {
+        return;
+    };
+    let _ = window.set_focusable(true);
+    #[cfg(target_os = "macos")]
+    if let Ok(own) = window.ns_window() {
+        let own = own as usize;
+        let _ = app.run_on_main_thread(move || macos::seen(own as *mut std::ffi::c_void));
+    }
+    group(app, thread, tab, window);
+    browsers.set_window(thread, tab);
+    let _ = window.show();
+    let _ = window.set_focus();
+    browsers.set_active(thread, tab);
+    emit(app, &browsers, thread);
+}
+
+/// Closes the tabs nobody has a window of: `thread`'s, or every lane's once the main window is gone. They would go on unseen,
+/// and Vix Code with them.
+pub(crate) fn close_unseen(app: &AppHandle, thread: Option<Uuid>) {
+    let browsers = browsers(app);
+    let lanes = match thread {
+        Some(thread) => vec![thread],
+        None => browsers.lanes.lock().unwrap().keys().copied().collect(),
+    };
+    for thread in lanes {
+        for tab in browsers.unseen(thread) {
+            if let Some(window) = app.get_webview_window(&label(thread, tab)) {
+                let _ = window.destroy();
+            }
+            browsers.tab_closed(thread, tab);
+        }
+    }
+}
+
+/// Whether the pages of an agent nobody sees are drawn. WebKit draws only for a window on the screen's list, so theirs are
+/// there, invisible, for as long as the agent uses them, and off it after: a page left open costs nothing.
+fn draw_unseen(app: &AppHandle, thread: Uuid, draw: bool) {
+    #[cfg(target_os = "macos")]
+    for tab in browsers(app).unseen(thread) {
+        if let Some(own) = app
+            .get_webview_window(&label(thread, tab))
+            .and_then(|window| window.ns_window().ok())
+        {
+            let own = own as usize;
+            let _ = app.run_on_main_thread(move || macos::draw(own as *mut std::ffi::c_void, draw));
+        }
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, thread, draw);
 }
 
 /// Opens the one page of a tab in the main window's strip.
@@ -725,14 +954,22 @@ fn post(webview: &tauri::webview::PlatformWebview, address: &Url, form: &str) {
 #[cfg(not(target_os = "macos"))]
 fn post(_webview: &tauri::webview::PlatformWebview, _address: &Url, _form: &str) {}
 
-/// Opens a tab of the lane's browser at `url`. `focus`: bring it forward (the person's own tabs; an agent's open
-/// beside what the person is doing). `by_agent`: opened for an agent, which may close it again.
+/// Whether a new tab gets a window the person sees. Never one opened for an agent, whatever they're doing: its page is in
+/// the lane's Browser view. Nor a tab of the main window's strip (`inside`).
+fn shows_window(inside: bool, by_agent: bool) -> bool {
+    !inside && !by_agent
+}
+
+/// Opens a tab of the lane's browser at `url`. `focus`: bring its window forward (the person's own tabs). `by_agent`:
+/// opened for an agent, which may close it again; no window shows.
 fn open_tab(app: &AppHandle, thread: Uuid, url: Url, focus: bool, by_agent: bool) -> Result<u64, Failure> {
     // A machine's own port lets this window in by a one-time address (machine_ports.rs); any other address is as it is.
     let start = app
         .try_state::<Arc<crate::machine_ports::Ports>>()
         .map_or_else(|| url.clone(), |ports| ports.entry(thread, &url));
-    build_tab(app, thread, &url, start, focus, by_agent).map(|(id, _)| id)
+    let (id, window) = build_tab(app, thread, &url, start, focus, by_agent)?;
+    watch_load(app, &window, thread, id, 0, false);
+    Ok(id)
 }
 
 /// The tab's window, known as `url` and first loading `start`.
@@ -757,12 +994,18 @@ fn build_tab(
     let titles = browsers.clone();
     // A tab of the main window's strip: its page is drawn there, and this window never shows.
     let inside = crate::browser_tabs::is_inside(app, thread);
+    let shown = shows_window(inside, by_agent);
+    if shown {
+        browsers.set_window(thread, id);
+    }
     let mut builder = tauri::WebviewWindowBuilder::new(app, label(thread, id), tauri::WebviewUrl::External(start))
         .title(native_title("", false))
         .inner_size(OPENS_AT.0, OPENS_AT.1)
         .min_inner_size(360.0, 280.0)
-        .focused(focus && !inside)
-        .visible(!inside)
+        .focused(focus && shown)
+        .visible(shown)
+        // Nobody sees an agent's window, so it takes no key either.
+        .focusable(shown || inside)
         .on_navigation(move |url| {
             let agent = navigation.agent_origins(thread);
             let allowed = navigation_allowed(url, &rules, agent.as_ref());
@@ -781,8 +1024,10 @@ fn build_tab(
                     crate::browser_tabs::opened_by_page(&app, thread, url);
                     return tauri::webview::NewWindowResponse::Deny;
                 }
+                // A page without a window opens none, whoever clicked in it.
+                let unseen = agent.is_some() || !browsers_of(&app).has_window(thread, id);
                 tauri::async_runtime::spawn(async move {
-                    let _ = open_tab(&app, thread, url, agent.is_none(), agent.is_some());
+                    let _ = open_tab(&app, thread, url, !unseen, unseen);
                 });
             }
             tauri::webview::NewWindowResponse::Deny
@@ -812,8 +1057,13 @@ fn build_tab(
         })
         // The console recorder: the page's own console lines and dialogs, for the person and the agent to read.
         .initialization_script(RECORDER)
+        .initialization_script(if browsers.is_check(thread) { CHECKER } else { "" })
         .disable_drag_drop_handler()
         .devtools(cfg!(debug_assertions));
+    if by_agent {
+        // It goes on while no part of its window can be seen.
+        builder = builder.background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled);
+    }
     #[cfg(target_os = "macos")]
     {
         builder = builder.tabbing_identifier(&format!("vixcode-browser-{}", thread.as_hyphenated()));
@@ -848,7 +1098,22 @@ fn build_tab(
         }
         _ => {}
     });
-    group(app, thread, id, &window);
+    #[cfg(target_os = "macos")]
+    {
+        let (app, browsers) = (app.clone(), browsers.clone());
+        let _ = window.with_webview(move |webview| {
+            crate::browser_files::guard(webview.inner(), move || {
+                let seen = browsers.has_window(thread, id) || crate::browser_tabs::is_shown(&app, thread, id);
+                browsers.may_choose(thread, id, seen)
+            });
+        });
+    }
+    if shown {
+        group(app, thread, id, &window);
+    } else if !inside {
+        let _ = window.with_webview(|webview| unseen(&webview));
+        draw_unseen(app, thread, browsers.agent_origins(thread).is_some());
+    }
     emit(app, &browsers, thread);
     Ok((id, window))
 }
@@ -857,6 +1122,14 @@ fn browsers_of(app: &AppHandle) -> Arc<Browsers> {
     browsers(app)
 }
 
+#[cfg(target_os = "macos")]
+fn unseen(webview: &tauri::webview::PlatformWebview) {
+    macos::unseen(webview.ns_window(), webview.inner());
+}
+
+#[cfg(not(target_os = "macos"))]
+fn unseen(_webview: &tauri::webview::PlatformWebview) {}
+
 /// Puts a new tab into the window of the lane's other tabs (macOS's own tabs).
 fn group(app: &AppHandle, thread: Uuid, id: u64, window: &tauri::WebviewWindow) {
     #[cfg(target_os = "macos")]
@@ -864,7 +1137,7 @@ fn group(app: &AppHandle, thread: Uuid, id: u64, window: &tauri::WebviewWindow) 
         let other = app
             .webview_windows()
             .into_iter()
-            .find(|(name, _)| tab_of(name).is_some_and(|(lane, tab)| lane == thread && tab != id))
+            .find(|(name, _)| tab_of(name).is_some_and(|(lane, tab)| lane == thread && tab != id && browsers(app).has_window(lane, tab)))
             .map(|(_, window)| window);
         if let Some(other) = other {
             let new = window.clone();
@@ -916,39 +1189,38 @@ pub(crate) async fn browser_open(
 #[tauri::command]
 pub(crate) async fn browser_navigate(app: AppHandle, thread: Uuid, tab: u64, address: String) -> Result<LaneView, Failure> {
     let url = typed_address(&address, &preview_window::own_origins(&app))?;
-    tab_window(&app, thread, tab)?.navigate(url).map_err(|_| failed())?;
+    navigate(&app, &tab_window(&app, thread, tab)?, thread, tab, url)?;
     browsers(&app).set_active(thread, tab);
     Ok(browsers(&app).view(thread))
 }
 
 #[tauri::command]
 pub(crate) async fn browser_back(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
-    go(&tab_window(&app, thread, tab)?, true)?;
+    go(&app, &tab_window(&app, thread, tab)?, thread, tab, true)?;
     Ok(browsers(&app).view(thread))
 }
 
 #[tauri::command]
 pub(crate) async fn browser_forward(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
-    go(&tab_window(&app, thread, tab)?, false)?;
+    go(&app, &tab_window(&app, thread, tab)?, thread, tab, false)?;
     Ok(browsers(&app).view(thread))
 }
 
 #[tauri::command]
 pub(crate) async fn browser_reload(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
-    tab_window(&app, thread, tab)?.reload().map_err(|_| failed())?;
+    reload(&app, &tab_window(&app, thread, tab)?, thread, tab)?;
     Ok(browsers(&app).view(thread))
 }
 
 #[tauri::command]
 pub(crate) async fn browser_show(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
     let window = tab_window(&app, thread, tab)?;
-    // Its page is in the main window's strip: there is no window to bring forward.
-    if crate::browser_tabs::is_inside(&app, thread) {
-        return Ok(browsers(&app).view(thread));
+    // One whose page is in the main window has no window to bring forward: it's the one the Browser view shows.
+    if browsers(&app).has_window(thread, tab) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
     }
-    let _ = window.unminimize();
-    let _ = window.show();
-    let _ = window.set_focus();
     browsers(&app).set_active(thread, tab);
     emit(&app, &browsers(&app), thread);
     Ok(browsers(&app).view(thread))
@@ -963,13 +1235,14 @@ pub(crate) async fn browser_width(app: AppHandle, thread: Uuid, tab: u64, width:
     let height = window.inner_size().map_err(|_| failed())?.to_logical::<f64>(scale).height;
     let (width, height) =
         policy::width_size(width, height).ok_or_else(|| Failure::invalid("A page can be 360 to 2560 points wide here."))?;
-    window.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+    resize(&app, &window, thread, tab, tauri::LogicalSize::new(width, height)).await?;
     Ok(browsers(&app).view(thread))
 }
 
 #[tauri::command]
 pub(crate) async fn browser_close(app: AppHandle, thread: Uuid, tab: u64) -> Result<LaneView, Failure> {
     if let Ok(window) = tab_window(&app, thread, tab) {
+        crate::browser_tabs::leave(&app, thread, Some(tab)).await;
         window.destroy().map_err(|_| failed())?;
     }
     browsers(&app).tab_closed(thread, tab);
@@ -987,7 +1260,12 @@ pub(crate) async fn browser_pick(app: AppHandle, thread: Uuid, tab: u64) -> Resu
     let (send, answer) = oneshot::channel();
     let pick = browsers.next_id();
     browsers.start_pick(thread, tab, pick, send)?;
-    let _ = window.set_focus();
+    if browsers.has_window(thread, tab) {
+        let _ = window.set_focus();
+    } else {
+        // Esc is a key of the page's.
+        crate::browser_tabs::give_keys(&app, thread, tab).await;
+    }
     let ending = browsers.clone();
     if let Err(failure) = preview_window::run_picker(&window, move |answer| ending.end_pick(thread, tab, pick, answer)) {
         browsers.end_pick(thread, tab, pick, Answer::Failed);
@@ -1005,6 +1283,106 @@ pub(crate) async fn browser_pick(app: AppHandle, thread: Uuid, tab: u64) -> Resu
 pub(crate) async fn browser_console(app: AppHandle, thread: Uuid, tab: u64, after: u64) -> Result<policy::ConsoleRead, Failure> {
     let window = tab_window(&app, thread, tab)?;
     read_console(&window, "", after, &[], policy::CONSOLE_ENTRIES).await
+}
+
+/// Opens the page of a finished app (`Session::run_app`) where nobody sees it and says what came of it: whether it opened,
+/// shows nothing, and which errors it had. Its page is kept for the next look, until the app stops (`close_check`).
+#[tauri::command]
+pub(crate) async fn browser_check_page(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    thread: Uuid,
+    port: u16,
+) -> Result<policy::PageCheck, Failure> {
+    available()?;
+    let server = state.engine.session().await?.environments.server(thread);
+    if server.is_none_or(|(its, _)| its != port) {
+        return Err(Failure::invalid("That isn't this app's port."));
+    }
+    let url = preview_window::pinned_address(&format!("http://127.0.0.1:{port}/"), port, &preview_window::own_origins(&app))?;
+    let browsers = browsers(&app);
+    let lane = browsers.check_lane(thread);
+    let turn = browsers.lane(lane, |lane| lane.turn.clone());
+    let _turn = turn.lock().await;
+    let found = check_page(&app, &browsers, lane, url).await;
+    draw_unseen(&app, lane, false);
+    found
+}
+
+async fn check_page(app: &AppHandle, browsers: &Arc<Browsers>, lane: Uuid, url: Url) -> Result<policy::PageCheck, Failure> {
+    let until = Instant::now() + CHECK_WAIT;
+    let origin = origin_of(&url);
+    let tab = match browsers.unseen(lane).first() {
+        Some(&tab) => {
+            navigate(app, &tab_window(app, lane, tab)?, lane, tab, url)?;
+            tab
+        }
+        None => open_tab(app, lane, url, false, true)?,
+    };
+    draw_unseen(app, lane, true);
+    if !page_there(browsers, lane, tab, CHECK_LOAD_WAIT, until).await {
+        return Ok(policy::PageCheck::default());
+    }
+    let page = tab_window(app, lane, tab)?;
+    looked(&page, &origin, until).await
+}
+
+/// Whether the page asked for just now is there, `until` at most. It's waited for to the end of its load, but no longer than
+/// `patience` once it's there: a page that keeps asking for something works all the same.
+async fn page_there(browsers: &Browsers, lane: Uuid, tab: u64, patience: Duration, until: Instant) -> bool {
+    let enough = Instant::now() + patience;
+    while browsers.loading(lane, tab) && Instant::now() < until && !(browsers.started(lane, tab) && Instant::now() >= enough) {
+        tokio::time::sleep(CHECK_EVERY).await;
+    }
+    browsers.started(lane, tab)
+}
+
+/// What the page shows once it stays the same. One that shows nothing and says nothing of why may still be at it, so it gets
+/// all of the time.
+async fn looked(page: &impl Page, origin: &str, until: Instant) -> Result<policy::PageCheck, Failure> {
+    let mut found = policy::PageCheck {
+        opened: true,
+        blank: true,
+        errors: Vec::new(),
+    };
+    let mut same = 0;
+    loop {
+        // A page on its way to another one answers nothing: the next look decides.
+        let shows = page.run(World::Own, LOOK, vec![("origin", origin.to_string())]).await;
+        let now = match shows.as_ref().map(Option::as_deref) {
+            // It sent whoever opens it elsewhere. That is its answer.
+            Ok(Some("moved")) => return Ok(policy::PageCheck { blank: false, ..found }),
+            Ok(Some(shows)) => {
+                let read = read_console(page, origin, 0, &["error".into()], policy::CONSOLE_ENTRIES).await;
+                read.ok().map(|read| policy::PageCheck {
+                    opened: true,
+                    blank: shows == "blank",
+                    errors: policy::page_errors(&read.entries),
+                })
+            }
+            _ => None,
+        };
+        match now {
+            Some(now) if now == found => same += 1,
+            Some(now) => (found, same) = (now, 1),
+            None => same = 0,
+        }
+        let done = same >= CHECK_LOOKS && (!found.blank || !found.errors.is_empty());
+        if done || Instant::now() + CHECK_EVERY >= until {
+            return Ok(found);
+        }
+        tokio::time::sleep(CHECK_EVERY).await;
+    }
+}
+
+/// The app stopped or went: so does the page Vix Code looked at.
+pub(crate) fn close_check(app: &AppHandle, thread: Uuid) {
+    let lane = browsers(app).checks.lock().unwrap().get(&thread).copied();
+    if let Some(lane) = lane {
+        close_lane(app, lane);
+        browsers(app).checks.lock().unwrap().remove(&thread);
+        forget_lane(app, lane);
+    }
 }
 
 /// `origin`: the page an agent's call was checked for; empty for the person's own look.
@@ -1034,12 +1412,13 @@ pub(crate) async fn browser_set_profile(app: AppHandle, thread: Uuid, keep: bool
 }
 
 async fn reopen(app: &AppHandle, thread: Uuid) {
-    let tabs = browsers(app).tab_ids(thread);
+    let tabs = browsers(app).to_reopen(thread);
+    crate::browser_tabs::leave(app, thread, None).await;
     close_lane(app, thread);
-    for (_, address) in tabs {
+    for (address, by_agent) in tabs {
         if let Ok(url) = Url::parse(&address) {
             if web_address(&url, &preview_window::own_origins(app)) {
-                let _ = open_tab(app, thread, url, false, false);
+                let _ = open_tab(app, thread, url, false, by_agent);
             }
         }
     }
@@ -1091,6 +1470,7 @@ pub(crate) fn close_lane(app: &AppHandle, thread: Uuid) {
 #[tauri::command]
 pub(crate) async fn browser_forget_profile(app: AppHandle, thread: Uuid) -> Result<LaneView, Failure> {
     let browsers = browsers(&app);
+    crate::browser_tabs::leave(&app, thread, None).await;
     close_lane(&app, thread);
     browsers.set_keep(thread, false)?;
     emit(&app, &browsers, thread);
@@ -1148,8 +1528,102 @@ pub(crate) fn close_all(app: &AppHandle) {
     }
 }
 
-fn go(window: &tauri::WebviewWindow, back: bool) -> Result<(), Failure> {
-    window.with_webview(move |webview| history_go(&webview, back)).map_err(|_| failed())
+/// A step back or forward. It may be one on the same page, which loads nothing.
+fn go(app: &AppHandle, window: &tauri::WebviewWindow, thread: Uuid, tab: u64, back: bool) -> Result<(), Failure> {
+    let seen = browsers(app).load_asked(thread, tab, None).ok_or_else(no_tab)?;
+    window
+        .with_webview(move |webview| history_go(&webview, back))
+        .map_err(|_| failed())?;
+    watch_load(app, window, thread, tab, seen, true);
+    Ok(())
+}
+
+fn navigate(app: &AppHandle, window: &tauri::WebviewWindow, thread: Uuid, tab: u64, url: Url) -> Result<(), Failure> {
+    let within = window.url().is_ok_and(|from| same_document(&from, &url));
+    let seen = browsers(app).load_asked(thread, tab, Some(url.clone())).ok_or_else(no_tab)?;
+    window.navigate(url).map_err(|_| failed())?;
+    watch_load(app, window, thread, tab, seen, within);
+    Ok(())
+}
+
+/// Loads the tab's page again: the one it couldn't open, if that's why there is none.
+fn reload(app: &AppHandle, window: &tauri::WebviewWindow, thread: Uuid, tab: u64) -> Result<(), Failure> {
+    let browsers = browsers(app);
+    if let Some(url) = browsers.failed_at(thread, tab) {
+        return navigate(app, window, thread, tab, url);
+    }
+    let seen = browsers.load_asked(thread, tab, None).ok_or_else(no_tab)?;
+    window.reload().map_err(|_| failed())?;
+    watch_load(app, window, thread, tab, seen, false);
+    Ok(())
+}
+
+/// Going from one to the other only moves to a place on the page.
+fn same_document(from: &Url, to: &Url) -> bool {
+    let whole = |url: &Url| {
+        let mut url = url.clone();
+        url.set_fragment(None);
+        url
+    };
+    to.fragment().is_some() && whole(from) == whole(to)
+}
+
+/// Follows a load just asked for, after `seen` others, to its end. A page that can't be had (nothing answers, a refused
+/// address) ends in nothing Tauri hears of, so WebKit itself is asked whether it still loads. `within`: the step may have
+/// been one on the same page.
+fn watch_load(app: &AppHandle, window: &tauri::WebviewWindow, thread: Uuid, tab: u64, seen: u64, within: bool) {
+    let browsers = browsers(app);
+    emit(app, &browsers, thread);
+    let (app, window) = (app.clone(), window.clone());
+    tauri::async_runtime::spawn(async move {
+        let (mut quiet, mut pause) = (0, LOAD_LOOK);
+        // Twice: WebKit may be between the end of one step and its word about it.
+        while quiet < 2 {
+            tokio::time::sleep(pause).await;
+            pause = (pause + pause / 8).min(LOAD_LOOKS_APART);
+            if browsers.loads(thread, tab).is_none_or(|loads| *loads.borrow() != seen) {
+                return;
+            }
+            quiet = match is_loading(&window).await {
+                Some(false) => quiet + 1,
+                Some(true) => 0,
+                None => return,
+            };
+        }
+        let at = window.url().ok().filter(|_| within);
+        if browsers.load_ended(thread, tab, seen, at.as_ref()) {
+            emit(&app, &browsers, thread);
+        }
+    });
+}
+
+#[cfg(target_os = "macos")]
+async fn is_loading(window: &tauri::WebviewWindow) -> Option<bool> {
+    let (send, answer) = oneshot::channel();
+    window
+        .with_webview(move |webview| {
+            let _ = send.send(macos::loading(webview.inner()));
+        })
+        .ok()?;
+    tokio::time::timeout(SCRIPT_WAIT, answer).await.ok()?.ok()
+}
+
+#[cfg(not(target_os = "macos"))]
+async fn is_loading(_window: &tauri::WebviewWindow) -> Option<bool> {
+    None
+}
+
+/// Gives the page's window another size; where the main window draws the page, it's drawn at that size there.
+async fn resize(
+    app: &AppHandle,
+    window: &tauri::WebviewWindow,
+    thread: Uuid,
+    tab: u64,
+    size: impl Into<tauri::Size>,
+) -> Result<(), Failure> {
+    window.set_size(size).map_err(|_| failed())?;
+    crate::browser_tabs::again(app, thread, tab).await;
+    Ok(())
 }
 
 #[cfg(target_os = "macos")]
@@ -1389,6 +1863,8 @@ pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value,
     stopping.as_mut().enable();
     let acting = browsers.agent_acts(call.thread, call.origins.clone(), call.tool.action())?;
     emit(app, &browsers, call.thread);
+    draw_unseen(app, call.thread, true);
+    crate::browser_tabs::hold(app, call.thread).await;
     let patience = if call.tool.starts_server() { SERVER_CALL_WAIT } else { CALL_WAIT };
     let answer = tokio::select! {
         answer = tokio::time::timeout(patience, run(app, &browsers, &call)) => {
@@ -1396,43 +1872,43 @@ pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value,
         }
         _ = &mut stopping => Err(stopped()),
     };
+    crate::browser_tabs::release(app, call.thread).await;
     drop(acting);
     expire_later(app.clone(), call.thread);
     answer
 }
 
-/// Once an agent has been quiet for `AGENT_FOR`, the window and the title say so.
+/// Once an agent has been quiet for `AGENT_FOR`, the window and the title say so, and its pages rest.
 fn expire_later(app: AppHandle, thread: Uuid) {
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(AGENT_FOR + Duration::from_secs(1)).await;
         let browsers = browsers(&app);
         if !browsers.view(thread).agent.using {
+            draw_unseen(&app, thread, false);
             emit(&app, &browsers, thread);
         }
     });
 }
 
-async fn wait_load(browsers: &Browsers, thread: Uuid, tab: u64, mut loads: watch::Receiver<u64>) -> bool {
-    let seen = *loads.borrow_and_update();
-    let done = tokio::time::timeout(LOAD_WAIT, async {
-        loop {
+/// Waits for the load asked for since `loads` was taken to end, for at most `patience`: true when its page is there. One
+/// that failed is known as soon as it did (`watch_load`).
+async fn wait_load(browsers: &Browsers, thread: Uuid, tab: u64, mut loads: watch::Receiver<u64>, patience: Duration) -> bool {
+    let ended = async {
+        while browsers.loading(thread, tab) {
             if loads.changed().await.is_err() {
                 return false;
             }
-            if *loads.borrow() != seen && !browsers.loading(thread, tab) {
-                return true;
-            }
         }
-    })
-    .await;
-    done.unwrap_or(false)
+        browsers.loaded(thread, tab)
+    };
+    tokio::time::timeout(patience, ended).await.unwrap_or(false)
 }
 
 /// After a click, a key or typing: when the page started loading, wait for it.
 async fn settle(browsers: &Browsers, thread: Uuid, tab: u64, loads: watch::Receiver<u64>, before: &str) -> bool {
     tokio::time::sleep(SETTLE).await;
     if browsers.loading(thread, tab) {
-        wait_load(browsers, thread, tab, loads).await;
+        wait_load(browsers, thread, tab, loads, LOAD_WAIT).await;
     }
     browsers.tab_page(thread, tab).0 != before
 }
@@ -1473,26 +1949,108 @@ fn add_dev_server(answer: &mut Value, dev_server: Option<Value>) {
 
 /// The lane's dev server for an agent: started when it's stopped (only the dev command the person approved), waited for
 /// until it answers. Err only when Vix Code won't start it; a server that failed or still starts is an answer.
-async fn started_server(app: &AppHandle, thread: Uuid) -> Result<(u16, &'static str, Value), Failure> {
+async fn started_server(app: &AppHandle, thread: Uuid, patience: Duration) -> Result<(u16, &'static str, Value), Failure> {
     let state = app.try_state::<AppState>().ok_or_else(failed)?;
     let variables = app.try_state::<Arc<crate::personal_env::PersonalEnv>>().ok_or_else(failed)?;
-    let (port, word, output) = crate::environments::agent_start(&state, &variables, thread, SERVER_WAIT).await?;
+    let (port, word, output) = crate::environments::agent_start(&state, &variables, thread, patience).await?;
     Ok((port, word, policy::started_server(port, word, &output)))
 }
 
-/// Opens a tab for the agent and waits for its page.
-async fn agent_open(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call, own: &[Url], url: Url) -> Result<Value, Failure> {
+/// What an agent on its way to its lane's own app does about a server that isn't running.
+#[derive(Debug, PartialEq)]
+enum OwnServer {
+    Start,
+    Wait,
+    Tell,
+}
+
+/// The engine let the agent go to an address. That is no yes to running the copy's dev command, which it decides and may
+/// ask the person about (`start_server`, `open` without an address), so only Bypass Permissions, where nothing is asked,
+/// starts one here. One that is starting already was decided on.
+fn own_server(word: &str, origins: &policy::Origins) -> OwnServer {
+    match (word, origins) {
+        (_, policy::Origins::Any) => OwnServer::Start,
+        ("starting", _) => OwnServer::Wait,
+        _ => OwnServer::Tell,
+    }
+}
+
+/// Takes the agent to `url` and waits for its page. Its lane's own app needs the lane's dev server first (`own_server`);
+/// one that doesn't answer is told instead of a page.
+/// `tab`: where it goes, unless the person is on a page of their own there. Then, and for None, it gets a new tab.
+async fn agent_go(
+    app: &AppHandle,
+    browsers: &Arc<Browsers>,
+    call: &Call,
+    own: &[Url],
+    url: Url,
+    tab: Option<u64>,
+) -> Result<Value, Failure> {
     let thread = call.thread;
-    let tab = open_tab(app, thread, url, false, true)?;
-    browsers.set_agent_tab(thread, tab);
-    let loaded = match browsers.loads(thread, tab) {
-        Some(loads) if browsers.loading(thread, tab) => wait_load(browsers, thread, tab, loads).await,
-        _ => true,
+    let server = server_state(app, thread).await;
+    let mut patience = LOAD_WAIT;
+    if let Some((port, word)) = server.filter(|_| needs_start(&url, server)) {
+        if !answers(&url).await {
+            let (word, server) = match own_server(word, &call.origins) {
+                OwnServer::Tell => (word, policy::dev_server(port, word)),
+                OwnServer::Start => {
+                    let (_, word, server) = started_server(app, thread, OWN_SERVER_WAIT).await?;
+                    (word, server)
+                }
+                OwnServer::Wait => {
+                    let state = app.try_state::<AppState>().ok_or_else(failed)?;
+                    let (port, word, output) = state.engine.session().await?.wait_for_agent(thread, OWN_SERVER_WAIT).await?;
+                    (word, policy::started_server(port, word, &output))
+                }
+            };
+            if word != "running" {
+                return Ok(json!({ "loaded": false, "devServer": server }));
+            }
+            patience = OWN_LOAD_WAIT;
+        }
+    }
+    let page = match tab {
+        Some(id) => Some(AgentTab {
+            id,
+            page: tab_window(app, thread, id)?,
+            own,
+            origins: &call.origins,
+        })
+        .filter(|tab| !tab.is_the_persons()),
+        None => None,
     };
+    let (tab, loads) = match page {
+        Some(tab) => {
+            browsers.set_agent_tab(thread, tab.id);
+            let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
+            navigate(app, &tab.page, thread, tab.id, url)?;
+            (tab.id, loads)
+        }
+        None => {
+            let tab = open_tab(app, thread, url, false, true)?;
+            browsers.set_agent_tab(thread, tab);
+            (tab, browsers.loads(thread, tab).ok_or_else(no_tab)?)
+        }
+    };
+    let loaded = wait_load(browsers, thread, tab, loads, patience).await;
     let mut answer = page_answer(browsers, call, own, tab);
     answer["loaded"] = json!(loaded);
+    answer_blocked(browsers, thread, &mut answer);
     add_dev_server(&mut answer, dev_server(app, thread).await);
     Ok(answer)
+}
+
+/// Whether the address is the lane's own app while its server (`server_state`) isn't running.
+fn needs_start(url: &Url, server: Option<(u16, &'static str)>) -> bool {
+    server.is_some_and(|(port, word)| word != "running" && policy::is_lanes_app(url, Some(port)))
+}
+
+/// Something answers there already: the agent may have started the app by a command of its own, and a second server would
+/// find the port taken.
+async fn answers(url: &Url) -> bool {
+    let at = (url.host_str().unwrap_or_default(), url.port_or_known_default().unwrap_or_default());
+    let knock = tokio::time::timeout(LOCAL_WAIT, tokio::net::TcpStream::connect(at));
+    matches!(knock.await, Ok(Ok(_)))
 }
 
 /// What the agent's tab shows now, as the JPEG an agent gets.
@@ -1565,40 +2123,24 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
     };
     match &call.tool {
         Tool::StartServer => {
-            let (_, _, server) = started_server(app, thread).await?;
+            let (_, _, server) = started_server(app, thread, SERVER_WAIT).await?;
             Ok(json!({ "devServer": server }))
         }
         Tool::Open(None) => {
-            let (port, word, server) = started_server(app, thread).await?;
+            let (port, word, server) = started_server(app, thread, SERVER_WAIT).await?;
             if word != "running" {
                 return Ok(json!({ "loaded": false, "devServer": server }));
             }
             let url = agent_address(&format!("http://127.0.0.1:{port}/"), own, &call.origins)?;
-            agent_open(app, browsers, call, own, url).await
+            agent_go(app, browsers, call, own, url, browsers.agents_own_tab(thread)).await
         }
         Tool::Open(Some(address)) => {
             let url = agent_address(address, own, &call.origins)?;
-            agent_open(app, browsers, call, own, url).await
+            agent_go(app, browsers, call, own, url, browsers.agents_own_tab(thread)).await
         }
         Tool::Navigate(address) => {
             let url = agent_address(address, own, &call.origins)?;
-            // Without a tab, or when the person is on a page of their own in it, the agent gets a new one.
-            let Some(tab) = browsers.agent_tab(thread) else {
-                return agent_open(app, browsers, call, own, url).await;
-            };
-            let tab = agents(tab)?;
-            if tab.is_the_persons() {
-                return agent_open(app, browsers, call, own, url).await;
-            }
-            browsers.set_agent_tab(thread, tab.id);
-            let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
-            tab.page.navigate(url).map_err(|_| failed())?;
-            let loaded = wait_load(browsers, thread, tab.id, loads).await;
-            let mut answer = page_answer(browsers, call, own, tab.id);
-            answer["loaded"] = json!(loaded);
-            answer_blocked(browsers, thread, &mut answer);
-            add_dev_server(&mut answer, dev_server(app, thread).await);
-            Ok(answer)
+            agent_go(app, browsers, call, own, url, browsers.agent_tab(thread)).await
         }
         Tool::Tabs => Ok(json!({ "tabs": browsers.agent_tabs(thread, own, &call.origins) })),
         Tool::SwitchTab(id) => {
@@ -1617,6 +2159,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
             if tab.is_the_persons() {
                 return Err(Failure::new("browserRefused", "The person is using that tab now, so it stays."));
             }
+            crate::browser_tabs::leave(app, thread, Some(*id)).await;
             tab.page.destroy().map_err(|_| failed())?;
             browsers.tab_closed(thread, *id);
             emit(app, browsers, thread);
@@ -1625,7 +2168,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
         Tool::PageSize(size) => {
             let tab = current()?;
             let (width, height) = policy::page_size(size).ok_or_else(failed)?;
-            tab.page.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+            resize(app, &tab.page, thread, tab.id, tauri::LogicalSize::new(width, height)).await?;
             tokio::time::sleep(SETTLE).await;
             // What the page got, not what was asked for: a small screen may give less height.
             let seen = tab.read("viewport", &[]).await?;
@@ -1640,12 +2183,15 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
                 needs_server(app, thread, &tab).await?;
             }
             let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
+            let before = tab.page.address();
             if call.tool == Tool::Reload {
-                tab.page.reload().map_err(|_| failed())?;
+                reload(app, &tab.page, thread, tab.id)?;
             } else {
-                go(&tab.page, call.tool == Tool::Back)?;
+                go(app, &tab.page, thread, tab.id, call.tool == Tool::Back)?;
             }
-            let loaded = wait_load(browsers, thread, tab.id, loads).await;
+            // A step to nowhere leaves the page as it is.
+            let loaded =
+                wait_load(browsers, thread, tab.id, loads, LOAD_WAIT).await && (call.tool == Tool::Reload || tab.page.address() != before);
             let mut answer = page_answer(browsers, call, own, tab.id);
             answer["loaded"] = json!(loaded);
             answer_blocked(browsers, thread, &mut answer);
@@ -1673,6 +2219,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
             let loads = browsers.loads(thread, tab.id).ok_or_else(no_tab)?;
             let before = browsers.tab_page(thread, tab.id).0;
             let tabs = browsers.tab_ids(thread);
+            browsers.take_chooser(thread);
             match &call.tool {
                 Tool::Click(target) => tab.act("click", &[("ref", target.clone())]).await?,
                 Tool::Hover(target) => tab.act("hover", &[("ref", target.clone())]).await?,
@@ -1700,6 +2247,10 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
                 _ => unreachable!(),
             };
             let navigated = settle(browsers, thread, tab.id, loads, &before).await;
+            // The page's own button for one: it was told that nothing was chosen.
+            if browsers.take_chooser(thread) {
+                return Err(page_refusal("file"));
+            }
             let mut answer = page_answer(browsers, call, own, tab.id);
             answer["navigated"] = json!(navigated);
             // A link that opens a new tab opens it beside this one; the agent goes there with vixentio_web_switch_tab.
@@ -1723,7 +2274,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
                 Some(size) => {
                     let (width, height) = policy::page_size(size).ok_or_else(failed)?;
                     let earlier = tab.page.inner_size().map_err(|_| failed())?;
-                    tab.page.set_size(tauri::LogicalSize::new(width, height)).map_err(|_| failed())?;
+                    resize(app, &tab.page, thread, tab.id, tauri::LogicalSize::new(width, height)).await?;
                     tokio::time::sleep(SETTLE).await;
                     Some(earlier)
                 }
@@ -1732,7 +2283,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
             let picture = agent_picture(&tab).await;
             // Back to the size the person sees, whatever came of the picture.
             if let Some(earlier) = earlier {
-                let _ = tab.page.set_size(earlier);
+                let _ = resize(app, &tab.page, thread, tab.id, earlier).await;
             }
             lanes_app(app, thread, &tab).await?;
             Ok(with_picture(page_answer(browsers, call, own, tab.id), picture?))
@@ -1852,6 +2403,12 @@ mod macos {
     const JPEG: usize = 3;
     /// `NSWindowAbove`.
     const ABOVE: isize = 1;
+    /// `NSWindowTabbingModeDisallowed`.
+    const NEVER_A_TAB: isize = 2;
+    /// `NSWindowCollectionBehaviorFullScreenPrimary`, as Tauri gives a window.
+    const FULL_SCREEN: usize = 1 << 7;
+    /// On every space, never in Mission Control or in the turn of ⌘`, and beside a full-screen window.
+    const STAYS_OUT: usize = 1 | 1 << 4 | 1 << 6 | 1 << 8;
 
     thread_local! {
         /// Vix Code's content world, made once and kept for the app's life (scripts run on the main thread only).
@@ -1929,6 +2486,64 @@ mod macos {
         }
     }
 
+    /// Whether the web view is loading a page, or about to.
+    pub fn loading(webview: *mut c_void) -> bool {
+        // SAFETY: Tauri's live WKWebView on the main thread.
+        let loading: Bool = unsafe { msg_send![&*(webview as *mut AnyObject), isLoading] };
+        loading.as_bool()
+    }
+
+    /// Makes a tab's window one that is never seen, though its page is drawn like any other: animations run, pictures and
+    /// clicks work. WebKit stops drawing in a window that isn't ordered in, and in one it can tell nobody sees. So this one is
+    /// ordered in (`draw`), at the back and fully transparent, and WebKit doesn't look whether it's covered
+    /// (`_setWindowOcclusion…` is WebKit's own and may go; the page then only draws when a picture is taken). `scripts/check-agent-page-webkit.swift`
+    /// shows both in real WebKit.
+    pub fn unseen(window: *mut c_void, webview: *mut c_void) {
+        // SAFETY: Tauri's live NSWindow and WKWebView on the main thread; the private setter takes a BOOL and is only
+        // called where WebKit has it.
+        unsafe {
+            let (window, webview) = (&*(window as *mut AnyObject), &*(webview as *mut AnyObject));
+            let can: Bool = msg_send![webview, respondsToSelector: sel!(_setWindowOcclusionDetectionEnabled:)];
+            if can.as_bool() {
+                let _: () = msg_send![webview, _setWindowOcclusionDetectionEnabled: Bool::NO];
+            }
+            let _: () = msg_send![window, setAlphaValue: 0.0_f64];
+            let _: () = msg_send![window, setIgnoresMouseEvents: Bool::YES];
+            let _: () = msg_send![window, setExcludedFromWindowsMenu: Bool::YES];
+            let _: () = msg_send![window, setCanHide: Bool::NO];
+            let _: () = msg_send![window, setTabbingMode: NEVER_A_TAB];
+            let _: () = msg_send![window, setCollectionBehavior: STAYS_OUT];
+        }
+    }
+
+    /// Orders an unseen window in, behind every other, or out. Neither brings the app forward.
+    pub fn draw(window: *mut c_void, draw: bool) {
+        // SAFETY: Tauri's live NSWindow on the main thread.
+        unsafe {
+            let window = &*(window as *mut AnyObject);
+            let nobody = std::ptr::null::<AnyObject>();
+            if draw {
+                let _: () = msg_send![window, orderBack: nobody];
+            } else {
+                let _: () = msg_send![window, orderOut: nobody];
+            }
+        }
+    }
+
+    /// The person wants to see it: an ordinary window again.
+    pub fn seen(window: *mut c_void) {
+        // SAFETY: Tauri's live NSWindow on the main thread.
+        unsafe {
+            let window = &*(window as *mut AnyObject);
+            let _: () = msg_send![window, setAlphaValue: 1.0_f64];
+            let _: () = msg_send![window, setIgnoresMouseEvents: Bool::NO];
+            let _: () = msg_send![window, setExcludedFromWindowsMenu: Bool::NO];
+            let _: () = msg_send![window, setCanHide: Bool::YES];
+            let _: () = msg_send![window, setTabbingMode: 0_isize];
+            let _: () = msg_send![window, setCollectionBehavior: FULL_SCREEN];
+        }
+    }
+
     pub fn history(webview: *mut c_void) -> (bool, bool) {
         // SAFETY: Tauri's live WKWebView on the main thread.
         unsafe {
@@ -1961,8 +2576,11 @@ mod macos {
         unsafe {
             let webview = &*(webview as *mut AnyObject);
             let bounds: NSRect = msg_send![webview, bounds];
+            // The page's own width, also where the main window draws it smaller.
+            let zoom: f64 = msg_send![webview, pageZoom];
+            let wide = if zoom > 0.0 { bounds.size.width / zoom } else { bounds.size.width };
             let configuration: Retained<AnyObject> = msg_send![class!(WKSnapshotConfiguration), new];
-            let width: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: bounds.size.width.min(SCREENSHOT_WIDTH)];
+            let width: Retained<AnyObject> = msg_send![class!(NSNumber), numberWithDouble: wide.round().min(SCREENSHOT_WIDTH)];
             let _: () = msg_send![&*configuration, setSnapshotWidth: &*width];
             let _: () = msg_send![&*configuration, setAfterScreenUpdates: Bool::YES];
             let _: () = msg_send![webview, takeSnapshotWithConfiguration: &*configuration, completionHandler: &*handler];
@@ -2404,12 +3022,298 @@ mod tests {
                 loading: false,
                 can_back: true,
                 can_forward: false,
-                width: 390
+                width: 390,
+                started: true,
+                failed: false,
+                window: false
             }]
         );
         let sent = serde_json::to_value(&view).unwrap();
         assert_eq!(sent["tabs"][0]["canBack"], true);
         assert_eq!(sent["agent"], json!({"using": false, "action": null, "at": null}));
+    }
+
+    /// The code above the tests, without its comments.
+    fn code() -> String {
+        let source = include_str!("browser.rs");
+        let code = &source[..source.find(concat!("#[cfg(test)]\n", "mod tests")).unwrap()];
+        code.lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// One function of it.
+    fn function<'a>(code: &'a str, start: &str) -> &'a str {
+        let body = &code[code.find(start).unwrap_or_else(|| panic!("{start}"))..];
+        &body[..body.find("\n}\n").unwrap()]
+    }
+
+    /// Whatever opens a page for an agent, no window shows and none takes the keyboard. The person's own tabs have theirs.
+    #[test]
+    fn an_agents_page_never_gets_a_window_to_see() {
+        assert!(shows_window(false, false), "the person's");
+        for (inside, by_agent) in [(false, true), (true, false), (true, true)] {
+            assert!(!shows_window(inside, by_agent), "{inside} {by_agent}");
+        }
+        let code = code();
+        let build = function(&code, "fn build_tab(");
+        assert!(build.contains("let shown = shows_window(inside, by_agent);"));
+        for word in [".focused(focus && shown)", ".visible(shown)", ".focusable(shown || inside)"] {
+            assert_eq!(build.matches(word).count(), 1, "{word}");
+        }
+        assert!(build.contains("background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)"));
+        // Every page an agent's call opens is opened as one, and nothing it calls shows or focuses a window.
+        assert_eq!(code.matches("open_tab(app, thread, url, false, true)").count(), 1);
+        for name in ["async fn handle_call(", "async fn agent_go(", "async fn run("] {
+            let body = function(&code, name);
+            for word in [".show()", ".set_focus()", "show_window(", "unminimize"] {
+                assert!(!body.contains(word), "{name} {word}");
+            }
+        }
+    }
+
+    /// A tab has a window to see only once the person asked for one, and says so.
+    #[test]
+    fn a_tab_says_whether_it_has_a_window() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, APP, true).unwrap();
+        browsers.add_tab(thread, 2, APP, false).unwrap();
+        browsers.set_window(thread, 2);
+        assert_eq!(browsers.unseen(thread), [1]);
+        assert!(browsers.has_window(thread, 2) && !browsers.has_window(thread, 1) && !browsers.has_window(thread, 9));
+        let sent = serde_json::to_value(browsers.view(thread)).unwrap();
+        assert_eq!(
+            (&sent["tabs"][0]["window"], &sent["tabs"][1]["window"]),
+            (&json!(false), &json!(true))
+        );
+        browsers.set_window(thread, 1);
+        assert!(browsers.unseen(thread).is_empty());
+    }
+
+    /// The system's file panel stops the app, so it comes only for the person: from a page they can see, and never because of
+    /// an agent's click there, also when the page takes a moment to ask.
+    #[test]
+    fn a_page_asks_for_files_only_for_the_person() {
+        let browsers = Arc::new(Browsers::default());
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, APP, true).unwrap();
+        browsers.add_tab(thread, 2, APP, false).unwrap();
+        browsers.set_agent_tab(thread, 1);
+        assert!(!browsers.may_choose(thread, 1, false), "nobody sees it");
+        assert!(browsers.may_choose(thread, 1, true), "the person's click in the Browser view");
+        assert!(!browsers.take_chooser(thread));
+        let call = browsers.agent_acts(thread, Origins::Any, "Clicked e3".into()).unwrap();
+        assert!(!browsers.may_choose(thread, 1, true) && browsers.take_chooser(thread));
+        assert!(!browsers.take_chooser(thread), "said once");
+        assert!(browsers.may_choose(thread, 2, true), "the person's own tab meanwhile");
+        drop(call);
+        assert!(!browsers.may_choose(thread, 1, true), "the page asks a moment after the click");
+        browsers.lane(thread, |lane| {
+            lane.agent.as_mut().unwrap().at = Instant::now().checked_sub(CLICK_COUNTS).unwrap()
+        });
+        assert!(browsers.may_choose(thread, 1, true));
+        // Every page of the lane browser gets it.
+        let code = code();
+        assert!(function(&code, "fn build_tab(").contains("crate::browser_files::guard("));
+    }
+
+    /// The next open of an agent goes to the tab it had, not to a new one; the person's tab is never taken for it.
+    #[test]
+    fn an_agents_open_goes_to_its_own_tab_again() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        assert_eq!(browsers.agents_own_tab(thread), None);
+        browsers.add_tab(thread, 1, APP, false).unwrap();
+        browsers.set_agent_tab(thread, 1);
+        assert_eq!(browsers.agents_own_tab(thread), None, "the person's, which it only used");
+        browsers.add_tab(thread, 2, APP, true).unwrap();
+        browsers.set_agent_tab(thread, 2);
+        assert_eq!(browsers.agents_own_tab(thread), Some(2));
+        browsers.tab_closed(thread, 2);
+        assert_eq!(browsers.agents_own_tab(thread), None);
+    }
+
+    /// The lane's own address needs its server, however it's asked for, and the page opens only after it.
+    #[test]
+    fn the_lanes_own_address_needs_its_server_first() {
+        let url = |text: &str| Url::parse(text).unwrap();
+        for word in ["stopped", "stoppedByPerson", "starting", "failed"] {
+            assert!(needs_start(&url(APP), Some((41000, word))), "{word}");
+            assert!(needs_start(&url("http://localhost:41000/cart?x=1"), Some((41000, word))));
+        }
+        assert!(!needs_start(&url(APP), Some((41000, "running"))));
+        assert!(!needs_start(&url(APP), None), "no dev server");
+        for other in ["http://127.0.0.1:41001/", "https://127.0.0.1:41000/", "http://example.com:41000/"] {
+            assert!(!needs_start(&url(other), Some((41000, "stopped"))), "{other}");
+        }
+        let code = code();
+        let go = function(&code, "async fn agent_go(");
+        let at = |word: &str| go.find(word).unwrap_or_else(|| panic!("{word}"));
+        assert!(at("needs_start(") < at("started_server(") && at("started_server(") < at("navigate(app"));
+        assert_eq!(
+            go.matches("OwnServer::Start => {\n                    let (_, word, server) = started_server(")
+                .count(),
+            1
+        );
+        assert_eq!(go.matches("started_server(app").count(), 1, "nothing else starts one");
+        assert!(at("navigate(app") < at("open_tab("));
+        // Open with an address, open without one, and navigate.
+        assert_eq!(code.matches("agent_go(app, browsers, call, own, url, ").count(), 3);
+        // The engine waits 35 s for such a call.
+        assert!(OWN_SERVER_WAIT + OWN_LOAD_WAIT < Duration::from_secs(30));
+    }
+
+    /// The engine never asked whether the server may start when it let an agent go to an address, so only an agent that
+    /// is asked nothing starts one that way. The others hear which call does.
+    #[test]
+    fn going_to_an_address_starts_a_server_only_where_nothing_is_asked() {
+        let listed = policy::Origins::Listed(Default::default());
+        for word in ["stopped", "stoppedByPerson", "failed"] {
+            assert_eq!(own_server(word, &listed), OwnServer::Tell, "{word}");
+            let told = policy::dev_server(41000, word);
+            assert_eq!(told["state"], "stopped");
+        }
+        assert!(policy::dev_server(41000, "stopped")["note"]
+            .as_str()
+            .unwrap()
+            .contains("vixentio_web_open without an address starts it"));
+        assert_eq!(own_server("starting", &listed), OwnServer::Wait, "it was decided on");
+        assert_eq!(own_server("stopped", &policy::Origins::Any), OwnServer::Start);
+    }
+
+    /// A server the agent started itself is there though Vix Code started none.
+    #[tokio::test]
+    async fn an_app_that_answers_already_needs_no_second_server() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = Url::parse(&format!("http://{}/", listener.local_addr().unwrap())).unwrap();
+        assert!(answers(&url).await);
+        drop(listener);
+        assert!(!answers(&url).await);
+    }
+
+    /// Tauri says nothing of a page that couldn't be had. The wait for it ends when WebKit stops loading, not at its limit.
+    #[tokio::test]
+    async fn a_failed_load_is_known_at_once() {
+        let browsers = Arc::new(Browsers::default());
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, APP, true).unwrap();
+        let ask = || browsers.load_asked(thread, 1, Some(Url::parse(APP).unwrap())).unwrap();
+        let wait = || {
+            let (browsers, loads) = (browsers.clone(), browsers.loads(thread, 1).unwrap());
+            tokio::spawn(async move { wait_load(&browsers, thread, 1, loads, LOAD_WAIT).await })
+        };
+        let soon = Duration::from_secs(2);
+        let seen = ask();
+        let waiting = wait();
+        assert!(browsers.load_ended(thread, 1, seen, None));
+        assert!(!tokio::time::timeout(soon, waiting).await.expect("it waited on").unwrap());
+        let tab = browsers.view(thread).tabs.remove(0);
+        assert!(tab.failed && !tab.loading && tab.url == APP);
+        assert_eq!(browsers.failed_at(thread, 1).unwrap().as_str(), APP, "Reload tries it again");
+        // The page came after all: that's no failure, and a late look at the old load says nothing about it.
+        let seen = ask();
+        let waiting = wait();
+        browsers.page_started(thread, 1, &Url::parse(APP).unwrap());
+        browsers.page_finished(thread, 1, &Url::parse(APP).unwrap());
+        assert!(tokio::time::timeout(soon, waiting).await.expect("it waited on").unwrap());
+        assert!(!browsers.load_ended(thread, 1, seen, None));
+        assert!(!browsers.view(thread).tabs[0].failed && browsers.failed_at(thread, 1).is_none());
+        // A step to a place on the same page loads nothing and is where the tab is.
+        let place = Url::parse("http://127.0.0.1:41000/#prices").unwrap();
+        let seen = ask();
+        assert!(browsers.load_ended(thread, 1, seen, Some(&place)));
+        assert!(browsers.loaded(thread, 1));
+        assert_eq!(browsers.view(thread).tabs[0].url, place.as_str());
+    }
+
+    #[test]
+    fn a_place_on_the_page_is_no_new_page() {
+        let same = |from: &str, to: &str| same_document(&Url::parse(from).unwrap(), &Url::parse(to).unwrap());
+        assert!(same(APP, "http://127.0.0.1:41000/#a") && same("http://127.0.0.1:41000/#a", "http://127.0.0.1:41000/#b"));
+        assert!(!same(APP, APP) && !same("http://127.0.0.1:41000/#a", APP) && !same(APP, "http://127.0.0.1:41000/x#a"));
+    }
+
+    /// A finished app's page as `looked` sees it: what each look finds, the last one from then on.
+    struct Looks(Mutex<Vec<&'static str>>, Vec<&'static str>);
+
+    impl Page for Looks {
+        fn address(&self) -> Option<Url> {
+            Url::parse(APP).ok()
+        }
+
+        async fn run(&self, _: World, script: &'static str, _: Vec<(&'static str, String)>) -> Result<Option<String>, Failure> {
+            if script != LOOK {
+                let entries: Vec<Value> = (self.1.iter().enumerate())
+                    .map(|(at, text)| json!({ "seq": at + 1, "level": "error", "text": text, "at": 1 }))
+                    .collect();
+                return Ok(Some(json!({ "entries": entries, "next": entries.len(), "dropped": 0 }).to_string()));
+            }
+            let mut looks = self.0.lock().unwrap();
+            let look = if looks.len() > 1 { looks.remove(0) } else { looks[0] };
+            Ok((!look.is_empty()).then(|| look.to_string()))
+        }
+    }
+
+    /// A page that never stops loading (a long poll, a picture that doesn't come) is there all the same, for the look at a
+    /// finished app and for the window. One nobody answered for isn't.
+    #[tokio::test]
+    async fn a_page_that_never_stops_loading_is_there_all_the_same() {
+        let browsers = Arc::new(Browsers::default());
+        let (thread, url) = (Uuid::new_v4(), Url::parse(APP).unwrap());
+        browsers.add_tab(thread, 1, APP, true).unwrap();
+        let there = |wait: u64| {
+            let (browsers, until) = (browsers.clone(), Instant::now() + Duration::from_millis(wait));
+            tokio::spawn(async move { page_there(&browsers, thread, 1, Duration::from_millis(50), until).await })
+        };
+        let soon = Duration::from_secs(2);
+        assert!(!there(100).await.unwrap(), "nothing came");
+        let waiting = there(60_000);
+        browsers.page_started(thread, 1, &url);
+        assert!(tokio::time::timeout(soon, waiting).await.expect("it waited on").unwrap());
+        let tab = browsers.view(thread).tabs.remove(0);
+        assert!(tab.loading && tab.started);
+        assert_eq!(serde_json::to_value(&tab).unwrap()["started"], true);
+        // The next one is another page: the last one's being there says nothing of it.
+        let seen = browsers.load_asked(thread, 1, Some(url)).unwrap();
+        assert!(!browsers.view(thread).tabs[0].started);
+        let waiting = there(60_000);
+        assert!(browsers.load_ended(thread, 1, seen, None));
+        assert!(!tokio::time::timeout(soon, waiting).await.expect("it waited on").unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_look_at_a_finished_page_waits_until_it_stays_the_same() {
+        let origin = "http://127.0.0.1:41000";
+        let look = |looks: &[&'static str], errors: &[&'static str], wait: u64| {
+            let page = Looks(Mutex::new(looks.to_vec()), errors.to_vec());
+            async move { looked(&page, origin, Instant::now() + Duration::from_millis(wait)).await.unwrap() }
+        };
+        // It drew itself only after a while, and one look got no answer.
+        let shown = look(&["blank", "blank", "", "shown"], &[], 60_000).await;
+        assert_eq!((shown.opened, shown.blank, shown.errors.len()), (true, false, 0));
+        // Empty with an error that says why: no need to wait for more.
+        let started = Instant::now();
+        let broken = look(&["blank"], &["x is not defined"], 60_000).await;
+        assert_eq!((broken.blank, broken.errors), (true, vec!["x is not defined".to_string()]));
+        assert!(started.elapsed() < Duration::from_secs(20));
+        // Empty and silent: all of the time, and no longer.
+        assert!(look(&["blank"], &[], 200).await.blank);
+        // It sends whoever opens it to a sign-in page elsewhere.
+        assert!(!look(&["moved"], &[], 60_000).await.blank);
+    }
+
+    /// The hidden look at a finished app is Vix Code's own: the window hears of no such lane or tab.
+    #[test]
+    fn a_look_at_a_finished_app_keeps_one_lane_of_its_own() {
+        let browsers = Browsers::default();
+        let app = Uuid::new_v4();
+        let lane = browsers.check_lane(app);
+        assert!(lane != app && lane == browsers.check_lane(app) && browsers.is_check(lane) && !browsers.is_check(app));
+        assert_ne!(lane, browsers.check_lane(Uuid::new_v4()));
+        let code = code();
+        assert!(function(&code, "fn emit(").contains("if browsers.is_check(thread) {\n        return;"));
     }
 
     #[test]

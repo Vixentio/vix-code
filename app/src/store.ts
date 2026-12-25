@@ -55,8 +55,8 @@ import { recentAfter, type RecentEntry } from "./model/recent.ts";
 import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/terminalTabs.ts";
 import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
-import { devServerTab } from "./model/browser.ts";
-import { createFinishedApps, type FinishedApp } from "./finishedAppStore.ts";
+import { createFinishedApps } from "./finishedAppStore.ts";
+import { making, parsePage, settleFirst } from "./model/finish.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
 import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
@@ -105,7 +105,7 @@ import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across
 import { buildPlanContext, PLAN_WORDS, parsePlanProposal, plainProposal, type PlanProposal } from "./model/plan.ts";
 import { planMemoryLines } from "./model/teamMemory.ts";
 import {
-  approvePlan, chooseLaneAgent, coordinatorTeam, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
+  approvePlan, chooseLaneAgent, coordinatorTeam, isFinalPass, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, startsWith, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
   requestAgentChoice, updateLaneThread, upstreamThreads, visiblePublication, withPlanError, withPlanProposal, type Request,
   type Lane,
   contextOf,
@@ -145,7 +145,7 @@ import type { ProjectGroup } from "./model/projectGroups.ts";
 import { contextLine, passLine } from "./model/teamContext.ts";
 import { newRequestMode, OFF as RUN_WITHOUT_ASKING_OFF, parseRunWithoutAsking, type OverrideChoice, type RunWithoutAsking } from "./model/runWithoutAsking.ts";
 import { engineFailure } from "./model/engineHealth.ts";
-import { followUpsHere, publishBaseHere, reviewsHere, updatesBranchHere, withheldHere } from "./model/engineFeatures.ts";
+import { followUpsHere, publishBaseHere, reviewsHere, updatesBranchHere, withheldHere, laneFeature } from "./model/engineFeatures.ts";
 import { baseToSend, keptBase } from "./model/publishBase.ts";
 import { attentionOf } from "./attentionLink.ts";
 import { requestTitle } from "./ui/selectors.ts";
@@ -263,8 +263,6 @@ export interface State {
   bases: Record<string, BaseState>;
   /** Requests tried in the person's own folders, by project id (folderTryStore.ts). The engine keeps the record. */
   tries: Tries;
-  /** What a request's agents made together, running as one app, by request id (finishedAppStore.ts). Never saved. */
-  apps: Record<string, FinishedApp>;
   /** Comments on the issues requests came from, by request (issueReplyStore.ts). Never saved. */
   issueReplies: IssueReplies;
   /** The same for Linear issues, through a connection of its own (linearReplyStore.ts). Never saved. */
@@ -510,7 +508,7 @@ export interface Ports {
   planRequest(project: string, instruction: string, context?: PlanContext): Promise<PlanGatewayResponse>;
   openCopy?: typeof import("./ipc.ts").threads.openCopy;
   start(thread: string, project: string, instruction: string, mode: string, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, choice?: LaneAgentChoice,
-    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[]): Promise<unknown>;
+    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[], settle?: boolean): Promise<unknown>;
   /** Which agents this computer has (engine 1.9, `agents.list`). */
   listAgents?(): Promise<unknown>;
   /** The models an agent's own CLI offers a lane's sign-in, or a new lane's (`agentModelsV1`, `agents.models`). */
@@ -618,7 +616,6 @@ export function createStore(ports: Ports) {
     ships: {},
     bases: {},
     tries: {},
-    apps: {},
     issueReplies: {},
     linearReplies: noLinearReplies,
     laneConflicts: {},
@@ -696,6 +693,21 @@ export function createStore(ports: Ports) {
   // An extra window's action runs with that window's page as the view (`inWindow`): nothing hears of it until the main
   // window's own page is back.
   let inExtra = false;
+  /** Changes that belong to one event are told as one: nobody sees an agent that finished before what follows from it. */
+  let asOneDepth = 0;
+  let untold = false;
+  const asOne = (work: () => void) => {
+    asOneDepth += 1;
+    try {
+      work();
+    } finally {
+      asOneDepth -= 1;
+      if (!asOneDepth && untold) {
+        untold = false;
+        for (const listener of listeners) listener();
+      }
+    }
+  };
   /** The page whose team the watch follows, when an extra window's leads (windowStore.ts). */
   let teamPage: View | null = null;
   const set = (change: Partial<State> | ((current: State) => Partial<State>)) => {
@@ -740,6 +752,7 @@ export function createStore(ports: Ports) {
     // Whatever put a request on screen (the tree, the palette, a start, a follow), it's the newest one opened.
     const recent = recentAfter(state);
     if (recent !== state.recent) state = { ...state, recent };
+    if (asOneDepth) { untold = true; return; }
     for (const listener of listeners) listener();
   };
   const owners = new Map<string, string>();
@@ -803,6 +816,7 @@ export function createStore(ports: Ports) {
     const next = foldActivity(request, activity, now);
     if (next === request) return;
     save(next);
+    if (activity.kind === "end") void apps.settled(request.id);
     // The lane has its copy: the shared dependencies row reads it, as for a lane this window started.
     if (activity.kind === "laneStarted") void workspaces.dependencies(activity.lane);
   }
@@ -1317,7 +1331,13 @@ export function createStore(ports: Ports) {
         updateThread(lane.threadId, (t) => ({ ...t, creating: { since: ports.now(), setup: !!(inspection.trusted && inspection.file?.setup) } }));
         const started = await ports.start(lane.threadId, batch.projectId, laneInstruction(batch, lane), batch.mode,
           after.length ? after : undefined, lane.name, inspection.trusted ? inspection.file?.sha256 : undefined, teamStart(batch, lane),
-          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, batch.attachments ? refsOf(batch.attachments) : undefined, batch.startPoint, undefined, changes);
+          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, startsWith(batch, lane)?.length ? refsOf(startsWith(batch, lane)!) : undefined, batch.startPoint, undefined, changes,
+          // An agent that changes files settles what those before it overlap in, then builds on that.
+          lane.writes && after.length > 1 && laneFeature(state.engine, "settles") ? true : undefined);
+        const overlaps = (started as { conflicts?: unknown } | null)?.conflicts;
+        if (!isFinalPass(lane) && Array.isArray(overlaps) && overlaps.length) {
+          updateThread(lane.threadId, (t) => notice(t, "info", `Starts by settling ${overlaps.length === 1 ? String(overlaps[0]) : `${overlaps.length} files`}, which earlier agents changed at the same place.`, ports.now()));
+        }
         // The lane's choices as it started with them, for its composer's model and options control.
         updateThread(lane.threadId, thread => ({ ...thread, choice: { model: lane.model ?? null, effort: lane.options?.effort ?? null,
           thinking: lane.options?.thinking ?? null, fast: lane.options?.fast ?? null } }));
@@ -1350,7 +1370,7 @@ export function createStore(ports: Ports) {
           environment.forget(lane.threadId);
           save({ ...current, lanes: current.lanes.map((other) => other.id !== lane.id || !other.thread ? other
             : { ...other, cancelled: true, thread: notice({ ...withoutCreating(other.thread), startCancelled: true }, "info", "Cancelled before the agent began. Its copy was removed.", ports.now()) }) });
-          return;
+          return void apps.settled(id);
         }
         if (failure.reason !== "engineTimeout") environment.forget(lane.threadId);
         if (failure.reason === "projectFileChanged" && current && inspection.trusted) {
@@ -1358,8 +1378,11 @@ export function createStore(ports: Ports) {
             ? { ...other, started: false, thread: null, cancelled: !!other.thread?.stopping } : other);
           save({ ...current, lanes });
           await environment.prepare(id, undefined, true);
-          return;
+          return void apps.settled(id);
         }
+        const settled = failure.reason === "baseConflict" && current && !lane.committedOnly && laneFeature(state.engine, "settles")
+          && !current.lanes.some((other) => other.id === lane.id && other.thread?.stopping) ? settleFirst(current, lane, failure.files ?? [], ports.newID) : null;
+        if (settled) return launch({ ...settled, updatedAt: ports.now() });
         if (failure.reason === "baseConflict" && current && !lane.committedOnly) {
           const lanes = current.lanes.map((other) => {
             if (other.id !== lane.id) return other;
@@ -1367,13 +1390,14 @@ export function createStore(ports: Ports) {
             return { ...other, started: false, thread: null, cancelled, baseConflict: cancelled ? undefined : failure.files ?? [] };
           });
           save({ ...current, lanes, updatedAt: ports.now() });
-          return;
+          return void apps.settled(id);
         }
         updateThread(lane.threadId, (t) => {
           const failed = apply(t, "thread.failed", { message: failure.message }, ports.now());
           // A failed setup's last lines, for the lane's "Didn't start" row.
           return failure.reason === "setupFailed" && failure.lines?.length ? { ...failed, setupLog: failure.lines.slice(-20) } : failed;
         });
+        void apps.settled(id);
       }
     }));
   }
@@ -1867,16 +1891,27 @@ export function createStore(ports: Ports) {
     },
     publishCloud: (thread) => store.publishCloud(thread),
   });
-  const apps = createFinishedApps(ports, () => state, (next) => set({ apps: next }), {
+  const apps = createFinishedApps(ports, () => state, {
+    save,
+    start(id) {
+      const request = state.requests[id];
+      if (request) void launch(request);
+    },
+    // As a message to an agent does: what Review checked is of the older work.
+    note: (step) => void ports.diagnostics?.finish(step).catch(() => undefined),
+    reopened: (request) => (request.publication ? { ...request, publication: undefined, described: request.described ?? textOf(request.publication) } : request),
+    tell: (thread, words) => store.steer(thread, words, undefined, "app"),
+    stopAgent: (thread) => void store.stop(thread),
     adopt: (app) => environment.adopt(app),
+    // Not the server row's Stop: while the app is made there is no server yet.
+    stop: async (app) => { await ports.environments?.stop(app).catch(() => undefined); },
     archive: (app) => environment.archive(app),
-    openPage: async (app, port, fresh) => {
+    openPage: async (app, port, fresh, front) => {
       if (state.browser.support?.available !== true) return environment.open(app);
-      const old = devServerTab(state.browser.lanes[app], port);
-      await browsers.openDevServer(app, port);
-      if (fresh && old !== null) await browsers.reload(app, old);
+      await browsers.openApp(app, port, fresh, front);
     },
     closePage: (thread, tab) => browsers.close(thread, tab),
+    look: async (app, port) => (state.browser.support?.available === true && ports.browser ? parsePage(await ports.browser.checkPage(app, port)) : null),
   }, failureOf);
   const tries = createTries(ports, () => state, (next) => set({ tries: next }), failureOf);
   const issueReplies = createIssueReplies(ports, () => state, (next) => set({ issueReplies: next }), failureOf);
@@ -1902,6 +1937,7 @@ export function createStore(ports: Ports) {
   const workspaces = createWorkspaces(ports, () => state, (change) => set({ workspaces: { ...state.workspaces, ...change } }), failureOf, {
     save,
     stopServer: (thread) => environment.stop(thread),
+    closeApp: (id) => apps.archive(id),
     leave: (id) => { if (state.view.kind === "thread" && state.view.id === id) display({ kind: "new" }); },
     bringBack: (id, threads) => bringBack(id, threads),
     keepUsage,
@@ -2246,9 +2282,12 @@ export function createStore(ports: Ports) {
       }
     },
 
-    /** Cancel a lane whose copy is still being made: it goes once the engine has made it (workspaces.rs). */
-    async cancelCreation(thread: string) {
-      if (!state.threads[thread]?.creating || !ports.workspaces) return;
+    /** Cancel a lane whose copy is still being made: it goes once the engine has made it (workspaces.rs). False when there
+     *  is nothing to cancel any more. */
+    async cancelCreation(thread: string): Promise<boolean> {
+      const creating = state.threads[thread]?.creating;
+      if (!creating || !ports.workspaces) return false;
+      if (creating.cancelling) return true;
       updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, cancelling: true } } : t);
       let cancelled = false;
       try {
@@ -2258,6 +2297,7 @@ export function createStore(ports: Ports) {
         if (answer.stopping) updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, stopping: true } } : t);
       } catch { /* The start answers for itself. */ }
       if (!cancelled) updateThread(thread, (t) => t.creating ? { ...t, creating: { ...t.creating, cancelling: false } } : t);
+      return cancelled;
     },
 
     /** Start a lane again whose copy, files or setup failed before its agent began. */
@@ -2626,6 +2666,8 @@ export function createStore(ports: Ports) {
       // Only a branch from the preflight's own list, and only to an engine that takes one (`publishBaseRefV1`).
       const base = baseToSend(publication.bases, publication.base, publishBaseHere(state.engine));
       if (!title.trim() || Array.from(title).length > 256 || Array.from(body).length > 20_000) return;
+      // Nothing more is found out about the work, so nobody is sent to change it meanwhile.
+      if (making(request.finish)) void apps.stop(id);
       updatePublication(id, { status: "publishing", error: undefined });
       try {
         const threads = writers(request).map((lane) => lane.threadId);
@@ -2840,7 +2882,7 @@ export function createStore(ports: Ports) {
       if (back && restored) void store.restore();
       if (engine.state === "restarting" || engine.state === "stopped") {
         environment.reset();
-        set({ apps: {} });
+        apps.rest();
       }
       void hosting.refresh();
     },
@@ -4041,8 +4083,9 @@ export function createStore(ports: Ports) {
       const resolved = { ...target, baseConflict: undefined, cancelled: action === "cancel", committedOnly: action === "committed" };
       const lanes = request.lanes.map((lane) => lane === target ? resolved : lane);
       const next = { ...request, lanes, updatedAt: ports.now() };
-      if (action === "cancel") save(next);
-      else await launch(next);
+      if (action !== "cancel") return launch(next);
+      save(next);
+      await apps.settled(id);
     },
 
     async stopAll(id: string) {
@@ -4073,6 +4116,9 @@ export function createStore(ports: Ports) {
         );
       }
       await Promise.all(tasks);
+      // What waited for an agent that doesn't start any more goes on or says so. Nothing new begins after Stop all.
+      void apps.settled(id);
+      if (making(state.requests[id]?.finish)) await apps.stop(id);
     },
 
     notification(method: string, params: Record<string, unknown>) {
@@ -4132,6 +4178,7 @@ export function createStore(ports: Ports) {
         }
         return;
       }
+      if (method === "request.checks") return apps.checks(params);
       if (method === "environment.state") {
         if (apps.owns(id)) {
           environment.notification(id, params);
@@ -4189,19 +4236,20 @@ export function createStore(ports: Ports) {
       }
       const previousStatus = state.threads[id]?.task?.status;
       const before = state.threads[id];
-      updateThread(id, (thread) => apply(thread, method, params, now));
-      if (method === "thread.activity" && params.kind === "narration" && replies.end(id)) {
-        const whole = state.threads[id]?.items.at(-1);
-        if (whole?.kind === "agent") replies.read(whole.id);
-      }
-      const sent = queueing.turn(id, before);
-      if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
       const owner = owners.get(id);
-      if (owner && !sent) void bases.settled(owner);
-      if (owner && method === "thread.task") {
-        void tries.settled(owner);
-        void apps.settled(owner);
-      }
+      asOne(() => {
+        updateThread(id, (thread) => apply(thread, method, params, now));
+        if (method === "thread.activity" && params.kind === "narration" && replies.end(id)) {
+          const whole = state.threads[id]?.items.at(-1);
+          if (whole?.kind === "agent") replies.read(whole.id);
+        }
+        const sent = queueing.turn(id, before);
+        if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
+        if (owner && !sent) void bases.settled(owner);
+        if (owner && method === "thread.task") void tries.settled(owner);
+        // An agent's turn began or ended. Its numbers alone change when the person takes something back: nothing runs for that.
+        if (owner && (method === "thread.failed" || (method === "thread.task" && previousStatus !== params.status))) void apps.settled(owner);
+      });
       const request = owner && state.requests[owner];
       if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
         (method === "thread.task" && previousStatus !== params.status &&
@@ -4342,6 +4390,8 @@ export function createStore(ports: Ports) {
         return cloudAction(thread, async (controller) => { await controller.propose(text.trim()); });
       }
       const owner = owners.get(thread);
+      // What is being checked is of the work before this message (finishedAppStore.ts › goOn).
+      if (owner && making(state.requests[owner]?.finish) && !state.threads[thread]?.summarising) void apps.stop(owner);
       const request = owner && state.requests[owner];
       const lane = request ? request.lanes.find((item) => item.threadId === thread) : undefined;
       if (state.threads[thread]?.summarising) {
@@ -4395,6 +4445,18 @@ export function createStore(ports: Ports) {
           updateThread(thread, (t) => ({ ...t, stopping: false }));
         return;
       }
+      const request = Object.values(state.requests).find((each) => each.lanes.some((lane) => lane.threadId === thread));
+      const lane = request?.lanes.find((each) => each.threadId === thread);
+      if (request && lane && !lane.started && !lane.cloud) {
+        // The engine has no such agent yet: it doesn't start, and the project file's question goes when it was only for it.
+        const lanes = request.lanes.map((each) => (each === lane ? { ...each, baseConflict: undefined, cancelled: true } : each));
+        save({ ...request, lanes, updatedAt: ports.now() });
+        if (!orderLanes(lanes).readyToStart.length) environment.cancel(request.id, true);
+        return apps.settled(request.id);
+      }
+      // One a coordinator is starting is the engine's own.
+      const { creating } = state.threads[thread] ?? {};
+      if (creating && !creating.coordinated && await store.cancelCreation(thread)) return;
       updateThread(thread, (t) => ({ ...t, stopping: true }));
       try {
         await ports.stop(thread);

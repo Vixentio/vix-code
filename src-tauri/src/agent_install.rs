@@ -16,6 +16,8 @@
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
 
+use crate::agent_updates::{newer, plain_version};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Brew {
     Cask,
@@ -196,6 +198,9 @@ pub(crate) struct Place {
     pub home: PathBuf,
     /// Folders searched for a program, in order, as the engine searches them.
     pub folders: Vec<PathBuf>,
+    /// Where Node's version managers and package managers put programs, searched after those for Claude Code only. A shell
+    /// often learns of them in a file only an interactive one reads, and its package is a program that needs no Node.
+    pub nodes: Vec<PathBuf>,
     /// The projects in Vix Code: nothing inside one is ever run from here.
     pub projects: Vec<PathBuf>,
     /// Homebrew's own prefixes.
@@ -222,9 +227,11 @@ impl Place {
                 folders.push(folder);
             }
         }
+        let nodes = node_folders(&home);
         Place {
             home,
             folders,
+            nodes,
             projects,
             brews: ["/opt/homebrew", "/usr/local", "/home/linuxbrew/.linuxbrew"]
                 .map(PathBuf::from)
@@ -324,13 +331,77 @@ pub(crate) struct Found {
     pub install: Install,
 }
 
+fn node_folders(home: &Path) -> Vec<PathBuf> {
+    let versions = |under: &str, bin: &str| {
+        let all = std::fs::read_dir(home.join(under)).into_iter().flatten().flatten();
+        let mut all: Vec<_> = all.map(|version| version.path().join(bin)).collect();
+        all.sort();
+        all
+    };
+    [".npm-global/bin", ".bun/bin", ".volta/bin", "Library/pnpm"]
+        .map(|folder| home.join(folder))
+        .into_iter()
+        .chain(versions(".nvm/versions/node", "bin"))
+        .chain(versions(".local/share/fnm/node-versions", "installation/bin"))
+        .collect()
+}
+
+/// The copy of the agent the engine runs (InstalledProgram.swift has the same rule): the newest of those here, when the
+/// disk says their versions, else the first. The order of PATH alone can name an old one for good: `claude update` in a
+/// terminal updates the copy that terminal finds, and an older one of another installer may come first here.
+fn launcher(row: &Row, place: &Place) -> Option<PathBuf> {
+    let nodes: &[PathBuf] = if row.agent == "claudeCode" { &place.nodes } else { &[] };
+    let folders = place.folders.iter().chain(nodes);
+    let mut copies = folders.map(|folder| folder.join(row.program)).filter(|program| executable(program));
+    let first = copies.next()?;
+    let others: Vec<_> = copies.collect();
+    if others.is_empty() {
+        return Some(first);
+    }
+    let Some(version) = version_on_disk(&first) else {
+        return Some(first);
+    };
+    let mut best = (first, version);
+    for other in others {
+        match version_on_disk(&other) {
+            Some(version) if newer(&version, &best.1) => best = (other, version),
+            _ => {}
+        }
+    }
+    Some(best.0)
+}
+
+/// The version of an installed program without starting it: its npm package's, or what its installer named after it, the
+/// file or a folder over it (`…/claude/versions/2.1.3`, `Caskroom/claude-code/2.1.3/claude`, `Cellar/gemini-cli/0.9.0_1/bin/gemini`).
+/// A version manager's stand-in leads to the manager's own program (mise, Volta), whose version says nothing about this one;
+/// one with the platform after its name (`codex-aarch64-apple-darwin`) is the agent's.
+fn version_on_disk(program: &Path) -> Option<String> {
+    let real = program.canonicalize().ok()?;
+    let parts: Vec<_> = real.components().collect();
+    if let Some(at) = parts.iter().rposition(|part| part.as_os_str() == "node_modules") {
+        let scoped = parts.get(at + 1)?.as_os_str().to_str()?.starts_with('@');
+        let package: PathBuf = parts.iter().take(at + if scoped { 3 } else { 2 }).collect();
+        let file = std::fs::File::open(package.join("package.json")).ok()?;
+        let manifest: serde_json::Value = serde_json::from_reader(std::io::Read::take(file, 262_144)).ok()?;
+        return plain_version(manifest.get("version")?.as_str()?).map(str::to_owned);
+    }
+    let named = |path: &Path| {
+        let version = path.file_name()?.to_str()?.split(['@', '_']).next()?;
+        plain_version(version).filter(|_| !version.starts_with('v')).map(str::to_owned)
+    };
+    if let Some(version) = named(&real) {
+        return Some(version);
+    }
+    let (file, name) = (real.file_name()?.to_str()?, program.file_name()?.to_str()?);
+    if file != name && !file.strip_prefix(name).is_some_and(|rest| rest.starts_with('-')) {
+        return None;
+    }
+    real.ancestors().skip(1).find_map(named)
+}
+
 /// The agent's program, as the engine would find it, and how it got here.
 pub(crate) fn find(row: &Row, place: &Place) -> Option<Found> {
-    let launcher = place
-        .folders
-        .iter()
-        .map(|folder| folder.join(row.program))
-        .find(|program| executable(program))?;
+    let launcher = launcher(row, place)?;
     let real = launcher.canonicalize().ok()?;
     let install = if place.sound(&launcher) {
         classify(row, &launcher, &real, place)
@@ -351,12 +422,7 @@ pub(crate) struct Mark {
 }
 
 pub(crate) fn mark(row: &Row, place: &Place) -> Option<Mark> {
-    let launcher = place
-        .folders
-        .iter()
-        .map(|folder| folder.join(row.program))
-        .find(|program| executable(program))?;
-    let real = launcher.canonicalize().ok()?;
+    let real = launcher(row, place)?.canonicalize().ok()?;
     let file = std::fs::metadata(&real).ok()?;
     Some(Mark {
         size: file.len(),
@@ -913,6 +979,76 @@ pub(crate) mod tests {
         std::fs::remove_file(fake.root.join("usr/bin/npm")).unwrap();
         fake.script("project/bin/npm", "exit 0");
         assert_eq!(fake.command("codex"), Err(Cant::ToolMissing));
+    }
+
+    /// A person updates the copy their terminal finds. An older one of another installer that comes first in PATH doesn't
+    /// hide it.
+    #[test]
+    fn of_several_copies_the_newest_is_the_one_whatever_their_order() {
+        let mut fake = Fake::new();
+        let used = |fake: &Fake| {
+            let claude = row("claudeCode").unwrap();
+            fake.found("claudeCode")
+                .launcher
+                .strip_prefix(&fake.root)
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .to_owned()
+                + if mark(claude, &fake.place).is_some() { "" } else { " unseen" }
+        };
+        let npm = |fake: &Fake, prefix: &str, version: &str| {
+            let package = format!("{prefix}/lib/node_modules/@anthropic-ai/claude-code");
+            fake.script(&format!("{package}/bin/claude.exe"), "exit 0");
+            std::fs::write(
+                fake.root.join(&package).join("package.json"),
+                format!(r#"{{"version":"{version}"}}"#),
+            )
+            .unwrap();
+            fake.link(&format!("{prefix}/bin/claude"), &format!("{package}/bin/claude.exe"));
+        };
+        let own = |fake: &Fake, version: &str| {
+            let real = format!("home/.local/share/claude/versions/bundles/{version}@b8afcb8b/claude.app/Contents/MacOS/claude");
+            fake.script(&real, "exit 0");
+            let _ = std::fs::remove_file(fake.root.join("home/.local/bin/claude"));
+            fake.link("home/.local/bin/claude", &real);
+        };
+        // npm's copy comes first in PATH, then Homebrew's, then Claude Code's own.
+        fake.place.folders.rotate_left(1);
+        npm(&fake, "usr", "2.1.352");
+        assert_eq!(used(&fake), "usr/bin/claude");
+        fake.script("brew/Caskroom/claude-code/2.1.349/claude", "exit 0");
+        fake.link("brew/bin/claude", "brew/Caskroom/claude-code/2.1.349/claude");
+        own(&fake, "2.1.352");
+        assert_eq!(used(&fake), "usr/bin/claude", "the first of the same");
+        let before = mark(row("claudeCode").unwrap(), &fake.place);
+        own(&fake, "2.1.358");
+        assert_eq!(used(&fake), "home/.local/bin/claude");
+        assert_ne!(mark(row("claudeCode").unwrap(), &fake.place), before, "noticed without a restart");
+        // The one a Node version manager keeps, which PATH doesn't name here.
+        npm(&fake, "home/.nvm/versions/node/v22.4.0", "2.1.360");
+        npm(&fake, "home/.nvm/versions/node/v24.1.0", "2.1.359");
+        assert_eq!(used(&fake), "home/.local/bin/claude");
+        fake.place.nodes = node_folders(&fake.place.home);
+        assert_eq!(used(&fake), "home/.nvm/versions/node/v22.4.0/bin/claude");
+        // Claude Code's own installer also names the program itself after its version.
+        fake.script("home/.local/share/claude/versions/2.1.361", "exit 0");
+        std::fs::remove_file(fake.root.join("home/.local/bin/claude")).unwrap();
+        fake.link("home/.local/bin/claude", "home/.local/share/claude/versions/2.1.361");
+        assert_eq!(used(&fake), "home/.local/bin/claude");
+        // mise's and Volta's stand-ins lead to the manager's program: its version isn't Claude Code's.
+        fake.script("brew/Cellar/mise/2026.12.1/bin/mise", "exit 0");
+        std::fs::remove_file(fake.root.join("brew/bin/claude")).unwrap();
+        fake.link("brew/bin/claude", "brew/Cellar/mise/2026.12.1/bin/mise");
+        assert_eq!(used(&fake), "home/.local/bin/claude");
+        // Homebrew's Codex has the platform in its name.
+        fake.script("brew/Caskroom/codex/0.98.0/codex-aarch64-apple-darwin", "exit 0");
+        fake.link("brew/bin/codex", "brew/Caskroom/codex/0.98.0/codex-aarch64-apple-darwin");
+        assert_eq!(version_on_disk(&fake.root.join("brew/bin/codex")).as_deref(), Some("0.98.0"));
+        // A first one that doesn't say its version stays: nothing here tells it's older.
+        std::fs::remove_file(fake.root.join("usr/bin/claude")).unwrap();
+        fake.script("usr/bin/claude", "exit 0");
+        assert_eq!(used(&fake), "usr/bin/claude");
     }
 
     #[test]

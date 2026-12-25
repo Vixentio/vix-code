@@ -1,5 +1,6 @@
 import type { Failure } from "./ipc.ts";
 import { environmentEvent, IDLE_MINUTES, type Environment, type Inspection, type ProjectFile } from "./model/environment.ts";
+import { orderLanes } from "./model/request.ts";
 import { isRunning } from "./model/thread.ts";
 import { runsOf, type RunsFile } from "./model/workspaces.ts";
 import type { Ports, State } from "./store.ts";
@@ -86,7 +87,7 @@ export function createEnvironments(
       configure(thread, inspection);
       update(thread, { busy: false, configured: configured.get(thread) });
       if (!file?.devCommand) return found.has(thread) ? command(thread, "start") : undefined;
-    } else if (!read().requests[request]?.lanes.some(lane => !lane.cancelled && !lane.started)) return;
+    } else if (!orderLanes(read().requests[request]?.lanes ?? []).readyToStart.length) return;
     // Never ask means no question at the start either: the agent starts without the file's own setup, and its lane says so.
     // Starting the dev server is the person's own click, so that still asks.
     if (file && !thread && current.mode === "bypassPermissions" && (!trusted || changed)) return startReady(request, { file, trusted: false });
@@ -205,8 +206,9 @@ export function createEnvironments(
     notification, prepare, decide, configure, restored, forget, archive, start, activity,
     stop: (thread: string) => command(thread, "stop"),
     open: (thread: string) => command(thread, "open"),
-    cancel(request: string) {
-      set({ prompts: get().prompts.filter(p => p.request !== request) });
+    /** `start`: only the question before its agents start, not those for a dev server. */
+    cancel(request: string, start = false) {
+      set({ prompts: get().prompts.filter(p => p.request !== request || (start && !!p.thread)) });
     },
     setIdle(thread: string, enabled: boolean) {
       lastActive.set(thread, ports.now());

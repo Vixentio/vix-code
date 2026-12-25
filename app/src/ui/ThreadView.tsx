@@ -18,6 +18,7 @@ import { LessonLine, LessonOffer } from "./Lessons.tsx";
 import { AcrossPlanView } from "./AcrossPlan.tsx";
 import { RequestPlan } from "./RequestPlan.tsx";
 import { RequestTalk } from "./RequestTalk.tsx";
+import { RunProgress } from "./RunProgress.tsx";
 import { CoordinatorPlan } from "./CoordinatorPlan.tsx";
 import { oneAgent } from "../model/coordinator.ts";
 import { laneID } from "../model/team.ts";
@@ -31,14 +32,12 @@ import { PickedElements } from "./PickedElement.tsx";
 import { pickedMessage, picksMessageLimit } from "../model/pickedElement.ts";
 import { EarlierItems } from "./EarlierItems.tsx";
 import { Asks } from "./Asks.tsx";
-import { wrapUp } from "../model/wrapUp.ts";
 import { ChangeLine } from "./ChangeLine.tsx";
 import { Events, Stream } from "./Events.tsx";
 import { RequestComposer } from "./RequestComposer.tsx";
 import { TALK, TALK_FOOT, TALK_WIDE, Voice } from "./Voice.tsx";
 import { LaneFindBar, REQUEST_ROW } from "./FindBar.tsx";
 import { conversationItems } from "../model/findInLane.ts";
-import { Markdown } from "./Markdown.tsx";
 import { GONE, laneBranch, laneFacts } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 import { useTeamOf, useTeamPrompts } from "./useTeamPrompts.ts";
@@ -146,16 +145,10 @@ export function ThreadView({ request, followed, header, review }: { request: Req
           {/* Several agents: what was said and what happened, whoever it concerns. A coordinator's own words have it among them. */}
           {!single && !request.coordinator && request.lanes.length > 0 && <>
             {request.race && !request.race.winner && <li className="message"><Voice at={request.createdAt} /><p>{request.lanes.length} agents do the same work, each in its own copy. Compare them when they finish, and keep one.</p></li>}
-            <RequestTalk request={request} brief={!closed && !!review && !!wrapUp(request)} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
+            <RequestTalk request={request} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
           </>}
-          {request.handoffs.map(({ from, to, summary }) => (
-            <li key={from + ":" + to} className="mt-2 text-xs text-fg-secondary">
-              <details>
-                <summary className="rounded-row py-1 hover:bg-hover">{from} handed over to {to}</summary>
-                <Markdown className="selectable" text={summary || "No summary provided."} />
-              </details>
-            </li>
-          ))}
+          {/* How several agents get on: one block that changes in place, after what was said. */}
+          {!single && <RunProgress request={request} />}
           {single && thread && facts && <>
             <EarlierItems thread={thread.id} />
             <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} continued={!!request.proposal} writing={thread.id} />
@@ -168,7 +161,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
           ))}
           {otherSuggestions && <Suggestions steering={otherSuggestions} request={request} />}
           <TeamNotes work={request.cloud?.work ?? request.id} />
-          {/* One agent's failure is said here; several agents' are among the news (RequestTalk). */}
+          {/* One agent's failure is said here; several agents' are in their progress (RunProgress). */}
           {single && pending.map((item) => item.kind === "failed" && (
             <li key={item.id} role="alert" className="message flex min-w-0 items-baseline gap-2">
               <StateGlyph kind="failed" className="translate-y-px self-center" />

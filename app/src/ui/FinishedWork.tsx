@@ -6,14 +6,17 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { proof as engineProof, threads as engineThreads } from "../ipc.ts";
 import { changedFiles } from "../model/diff.ts";
+import { finishOf, passSays, report, verdicts } from "../model/finish.ts";
 import { oneList, oneOfEach, overviews, type Overview } from "../model/oneChange.ts";
 import { CHECK_WORDS, checksNote, checkTone, pictureSource, shownPictures } from "../model/proof.ts";
 import { cloudReviewLanes, writers } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
+import { wrapUp } from "../model/wrapUp.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { ChangeActions, useProofs } from "./ChangeLine.tsx";
 import { FilePath, LineCounts } from "./FilePath.tsx";
 import { rightPanel } from "./rightPanel.ts";
+import { Check } from "./RunProgress.tsx";
 import { useStore } from "./useStore.ts";
 
 const Markdown = lazy(() => import("./Markdown.tsx").then(({ Markdown }) => ({ default: Markdown })));
@@ -23,11 +26,17 @@ const HEADING = "mb-2 text-xs font-medium text-fg-tertiary";
 
 export function FinishedWork({ request, title, onReview }: { request: Request; title: string; onReview: () => void }) {
   const [, store] = useStore();
-  const said = overviews(request);
+  // Several agents' work was put together and checked as one: that is what counts, then each one's first words.
+  const parts = wrapUp(request);
+  const whole = parts && report(request);
+  const finish = parts ? finishOf(request) : undefined;
+  const pass = whole?.passWords ? passSays(request) : "";
+  const said = parts?.filter(({ lane }) => !pass || lane !== finish?.by) ?? overviews(request);
   const files = useFiles(request);
   const proofs = useProofs(request, true);
   const [all, setAll] = useState(false);
-  const checks = oneOfEach(proofs);
+  const checks = finish ? [] : oneOfEach(proofs);
+  const verdict = finish ? verdicts(finish) : [];
   const note = proofs.flatMap((proof) => (proof?.checks.length ? checksNote(proof) ?? [] : []))[0];
   const openFile = (lane: string, path: string) => {
     laneView.setTab(lane, "Diff");
@@ -39,6 +48,8 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
     <h2 className="selectable text-[20px] leading-7 font-semibold tracking-[-0.01em] wrap-anywhere">{title}</h2>
     <div className="mt-6 flex flex-col gap-8">
       <section aria-label="What happened" className="flex flex-col gap-5">
+        {whole && <p className="selectable"><strong className="font-semibold">{whole.lead}</strong> {whole.words}</p>}
+        {pass && <Words said={{ lane: "", name: "", text: pass }} named={false} />}
         {said.map((each) => <Words key={each.lane} said={each} named={said.length > 1} />)}
         {!said.length && <p className="text-fg-secondary">The agent finished without a summary. Its files are below.</p>}
       </section>
@@ -59,6 +70,12 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
             ))}
           </ul>
           {files.length > FILES && !all && <Button size="sm" variant="plain" className="-ml-2" onClick={() => setAll(true)}>Show all {files.length}</Button>}
+        </section>
+      )}
+      {verdict.length > 0 && (
+        <section aria-label="Checks">
+          <h3 className={HEADING}>Checks, on everyone’s work together</h3>
+          {verdict.map((check) => <Check key={check.id} check={check} />)}
         </section>
       )}
       {checks.length > 0 && (

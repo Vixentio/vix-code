@@ -26,6 +26,8 @@ export interface Environment {
   preview?: string;
   copy?: string;
   lines?: string[];
+  /** What a start does now, or did when it failed: the project's packages come first. */
+  step?: "installing";
   configured: boolean;
   stopOnIdle?: boolean;
   hibernating?: boolean;
@@ -39,12 +41,16 @@ export function environmentEvent(previous: Environment | undefined, params: Reco
   const { state, lines, copy, port, preview } = params;
   if (state !== "stopped" && state !== "starting" && state !== "running" && state !== "failed") return;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return;
+  const { step: before, ...rest } = previous ?? {};
+  // A start that failed did so where it was.
+  const step = state === "starting" && params.step === "installing" ? "installing" as const : state === "failed" ? before : undefined;
   return {
-    ...previous, state, port, configured, error: undefined,
+    ...rest, state, port, configured, error: undefined,
     hibernating: state === "stopped" && previous?.hibernating,
     copy: typeof copy === "string" ? copy : previous?.copy,
     preview: typeof preview === "string" ? preview : undefined,
     lines: state === "failed" && Array.isArray(lines) ? lines.filter(line => typeof line === "string") : undefined,
+    ...(step ? { step } : {}),
   };
 }
 

@@ -15,6 +15,10 @@ notifications (`thread.task`, `thread.activity`, `thread.question` and others) u
 **Lane.** One agent's part of a request, working in its own copy of the project. A lane can wait on other lanes, and
 its state reads as waiting, running, needs you, review, done, failed, stopped or blocked.
 
+**Final pass.** One more agent of a request, started with everyone's work in its copy once the others are done: it
+settles what several of them changed at the same place, fixes what the checks on all of it found, tries what the plan
+says to try, and goes on with the person's reply. It isn't one of the request's tasks (`app/src/model/finish.ts`).
+
 **Turn.** One stretch of an agent's work, from a message to where the agent stopped. The engine records a checkpoint
 where each turn ends, and the lane shows a divider there ("Turn 2 · 14:10 · 3 files").
 
@@ -212,12 +216,13 @@ each part the person approves becomes a request in its own project.
 **Race.** From + in New request: running two or more coding agents on the same request side by side, then comparing their diffs to keep one
 and archive the rest.
 
-**Lane browser.** A built-in native browser tab window per lane on macOS (`laneBrowserV1`, `src-tauri/src/browser.rs`)
-that both the person and a lane's Claude Code agent (under the guard) can navigate and inspect, with Pick an element
-and optional per-lane sign-in profiles.
+**Lane browser.** A built-in browser per lane on macOS (`laneBrowserV1`, `src-tauri/src/browser.rs`) that both the
+person and a lane's Claude Code agent (under the guard) can navigate and inspect, with Pick an element and optional
+per-lane sign-in profiles. A page the agent opened shows in the lane's Browser view; the person's own open in a window.
 
 **Browser tab.** A page of the same browser as a tab of the window's strip, opened from the + and tied to no lane
-(`app/src/ui/BrowserPage.tsx`, `src-tauri/src/browser_tabs.rs`). Only the person uses it.
+(`app/src/ui/BrowserPage.tsx`, `src-tauri/src/browser_tabs.rs`). Only the person uses it. Try it opens a finished app in
+one.
 
 **Voice input.** Speaking a message instead of typing it, in any message box (`app/src/ui/VoiceInput.tsx`, macOS 26 or
 later). The words go in at the cursor to be edited, and nothing is sent by itself. **Vix Code Voice** is the helper that
@@ -259,7 +264,8 @@ lists of one project: All, Mine and Waiting for my review (`src-tauri/src/projec
 here published opens the same page, without the parts that need an agent.
 
 **Page width.** How wide the lane's browser shows a page: Phone (390), Tablet (820), Full (1280) or a number from 360 to
-2560. It sizes the browser window, as an agent's own page size does, and always says the width the page has.
+2560. It sizes the page's window, as an agent's own page size does, and always says the width the page has. In the
+Browser view a wider page is drawn smaller.
 
 **Your comments on a diff.** What the person said on a line to the lane's agent. They're kept on this computer
 (`app/src/model/diffNotes.ts`), go with their line when its text is still in the diff, say "The line changed" when it

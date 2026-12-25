@@ -795,6 +795,36 @@ pub(crate) fn clean_console(raw: &str, after: u64, levels: &[String], limit: usi
     })
 }
 
+/// What Vix Code's own look at a finished app's page found (`browser.rs` › `browser_check_page`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub(crate) struct PageCheck {
+    /// The page loaded. Without it, nothing is known of the rest.
+    pub(crate) opened: bool,
+    /// Nothing is on it: no words, nothing drawn.
+    pub(crate) blank: bool,
+    /// The first errors it had, each once: its console's, and what it asked its own server for and didn't get.
+    pub(crate) errors: Vec<String>,
+}
+
+/// The most errors a look at a page tells of, and how much of each.
+const PAGE_ERRORS: usize = 5;
+const PAGE_ERROR_TEXT: usize = 300;
+
+/// The first errors among the console's lines (cleaned already), each once: what broke first is most often why. React
+/// writes its development hints there as errors too (a missing `key`, an attribute's name): the page works all the same,
+/// and what breaks it is thrown, which is another line.
+pub(crate) fn page_errors(entries: &[ConsoleEntry]) -> Vec<String> {
+    let hint = |text: &str| text.starts_with("Warning: ") || text.contains("https://react.dev/link/");
+    let mut errors: Vec<String> = Vec::new();
+    for entry in entries.iter().filter(|entry| entry.level == "error" && !hint(&entry.text)) {
+        let text: String = entry.text.chars().take(PAGE_ERROR_TEXT).collect();
+        if errors.len() < PAGE_ERRORS && !errors.contains(&text) {
+            errors.push(text);
+        }
+    }
+    errors
+}
+
 /// A page title, one bounded line.
 pub(crate) fn title(text: &str) -> String {
     line(Some(&Value::String(text.to_string())), TITLE_LIMIT).unwrap_or_default()
@@ -803,6 +833,42 @@ pub(crate) fn title(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What a look at a finished app's page answers: the first five errors, each once, cleaned and cut.
+    #[test]
+    fn a_pages_errors_are_few_short_and_clean() {
+        let entry = |seq: u64, level: &str, text: &str| json!({ "seq": seq, "level": level, "text": text, "at": 1 });
+        let long = "x".repeat(900);
+        let raw = json!({ "next": 9, "dropped": 0, "entries": [
+            entry(1, "log", "ready"),
+            entry(1, "error", "Warning: Each child in a list should have a unique \"key\" prop."),
+            entry(1, "error", "Each child in a list should have a unique \"key\" prop. See https://react.dev/link/warning-keys for more information."),
+            entry(2, "error", "Boom\u{1b}[31m \u{202e}now"),
+            entry(3, "error", "Boom\u{1b}[31m \u{202e}now"),
+            entry(4, "warn", "careful"),
+            entry(5, "error", &long),
+            entry(6, "error", "/api was answered with 500"),
+            entry(7, "error", "four"),
+            entry(8, "error", "five"),
+            entry(9, "error", "six"),
+        ]});
+        let read = clean_console(&raw.to_string(), 0, &["error".into()], CONSOLE_ENTRIES).unwrap();
+        let errors = page_errors(&read.entries);
+        assert_eq!(errors.len(), 5);
+        assert!(
+            errors[0].starts_with("Boom") && !errors[0].contains(['\u{1b}', '\u{202e}']),
+            "{errors:?}"
+        );
+        assert_eq!(errors[1].chars().count(), 300);
+        assert_eq!(errors[2..], ["/api was answered with 500", "four", "five"]);
+        let sent = serde_json::to_value(PageCheck {
+            opened: true,
+            blank: false,
+            errors: vec!["a".into()],
+        })
+        .unwrap();
+        assert_eq!(sent, json!({ "opened": true, "blank": false, "errors": ["a"] }));
+    }
     use serde_json::json;
 
     fn own() -> Vec<Url> {

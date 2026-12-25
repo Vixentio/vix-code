@@ -1,15 +1,15 @@
 import { Button, StatusDot } from "@vixentio/ui";
-import { CircleX, ExternalLink } from "lucide-react";
+import { ChevronRight, CircleX, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 
-import { together } from "../finishedAppStore.ts";
 import { proof as engineProof } from "../ipc.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { serverControls } from "../model/environment.ts";
+import { finishOf, isOver, making, passSays, report, together } from "../model/finish.ts";
 import { checksWord, oneChange } from "../model/oneChange.ts";
 import { parseProof, type Proof } from "../model/proof.ts";
 import { writers } from "../model/publication.ts";
-import type { Request } from "../model/request.ts";
+import { summariseRequest, type Request } from "../model/request.ts";
 import { wrapUp } from "../model/wrapUp.ts";
 import { openDevServer } from "./Environment.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -34,62 +34,79 @@ export function useProofs(request: Request, finished: boolean): (Proof | null)[]
   return read.of === of ? read.proofs : [];
 }
 
-/** Vix Code's last words on finished work: what each agent did, when there were several, then Try it and Review. */
+/** Vix Code's last words on finished work several agents did: what is true of it, in a sentence or two, then Try it and
+ *  Review. What each agent said is one press away. With one agent, its own last message says it. */
 export function ChangeLine({ request, onReview }: { request: Request; onReview: () => void }) {
   const [, store] = useStore();
+  const [open, setOpen] = useState(false);
   const change = oneChange(request);
-  const parts = change && wrapUp(request);
-  const entering = useAppeared(!!change);
-  if (!change) return null;
+  // While the work is put together and checked, its progress says so (RunProgress).
+  const shown = !!change && !making(request.finish);
+  const parts = shown ? wrapUp(request) : null;
+  const entering = useAppeared(shown);
+  if (!shown) return null;
+  const said = parts && report(request);
+  // Whole: a question for the person comes last in it.
+  const pass = said?.passWords ? passSays(request) : undefined;
   return (
     <li className={`message ${entering ? "animate-vx-enter" : ""}`}>
-      {parts && <>
+      {said && <>
         <Voice at={request.updatedAt} />
-        <p className="talk-words">{parts.length === 2 ? "Both agents are done." : `All ${parts.length} agents are done.`} Here’s what each one did.</p>
-        <ul className="mt-3 mb-1 flex flex-col gap-4">
-          {parts.map((part) => (
+        <p className="talk-words"><strong className="font-semibold">{said.lead}</strong> {said.words}</p>
+        {pass && <Markdown className="selectable md-talk mt-2 text-fg-secondary" text={pass} />}
+      </>}
+      <ChangeActions request={request} onReview={onReview} />
+      {parts && <>
+        <button type="button" className="mt-3 -ml-1 flex items-center gap-1 rounded-row px-1 text-xs text-fg-secondary hover:text-fg" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />What each agent did
+        </button>
+        {open && <ul className="mt-2 mb-1 flex flex-col gap-4 pl-5 animate-vx-fade">
+          {parts.filter(({ lane }) => !pass || lane !== request.finish?.by).map((part) => (
             <li key={part.lane} className="min-w-0">
               <button type="button" title="Open this agent’s work" className="font-semibold hover:underline" onClick={() => rightPanel.openAgent(store, request.id, part.lane)}>{part.name}</button>
               <Markdown className="selectable md-talk mt-0.5 text-fg-secondary" text={part.text} />
             </li>
           ))}
-        </ul>
+        </ul>}
       </>}
-      <ChangeActions request={request} onReview={onReview} />
     </li>
   );
 }
 
 /** Try it (the finished app in the browser, with everybody's work in it) and Review, at the start of the line. */
 export function ChangeActions({ request, onReview }: { request: Request; onReview: () => void }) {
-  const [{ environments, apps, engine }, store] = useStore();
+  const [{ environments, engine }, store] = useStore();
   const change = oneChange(request);
-  const checks = checksWord(useProofs(request, !!change));
-  if (!change) return null;
   const several = together(request) && laneFeature(engine, "finishedApp");
+  const finish = several ? finishOf(request) : undefined;
+  const checks = checksWord(useProofs(request, !!change && !several));
+  if (!change) return null;
   // One agent's copy is the whole of it; with an older engine, the last agent's has the most.
   const own = writers(request).at(-1)?.threadId;
-  const app = several ? apps[request.id] : undefined;
-  const id = several ? app?.id : own;
+  const id = several ? finish?.app : own;
   const env = id ? environments.lanes[id] : undefined;
-  const has = request.app || !!env?.configured;
+  const stuck = finish?.phase === "needsYou" || finish?.phase === "failed";
+  // One that couldn't be put together, or has nothing to start, isn't offered; nor is one made for work that is out or put away.
+  const over = several && isOver(request);
+  const has = several ? !over && (stuck ? !!finish.started : finish?.server !== false) : request.app || !!env?.configured;
   const { status, open } = env ? serverControls(env) : { status: null, open: false };
-  const starting = !!app?.busy || env?.state === "starting";
-  const error = app?.error ?? (env?.state === "failed" ? "The app didn’t start." : env?.error);
+  const starting = making(finish) || env?.state === "starting";
+  const error = env?.state === "failed" && !finish ? "The app didn’t start." : env?.error;
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-2 first:mt-0">
       <div className="flex flex-wrap items-center gap-2">
-        {has && <Button variant="primary" disabled={starting} title={open ? "Open the app in the browser" : "Start the app and open it in the browser"}
+        {stuck && !over && <Button variant="primary" onClick={() => void store.apps.again(request.id)}>Try again</Button>}
+        {has && <Button variant={stuck ? undefined : "primary"} disabled={starting} title={open ? "Open the app in the browser" : "Start the app and open it in the browser"}
           onClick={() => void (several ? store.apps.tryIt(request.id) : own && openDevServer(store, own))}><ExternalLink size={14} aria-hidden />Try it</Button>}
-        <Button variant={has ? undefined : "primary"} onClick={onReview}>Review</Button>
-        {has && (starting || open) && <span role="status" className="ml-1.5 flex items-center gap-2 text-xs text-fg-secondary">
-          {starting ? <StatusDot tone="running" word={several && app?.busy ? "Putting everyone’s work together" : "Starting the app"} /> : status && <StatusDot tone="done" word="The app is running" />}
+        <Button variant={has || stuck ? undefined : "primary"} onClick={onReview}>Review</Button>
+        {(starting || (has && open)) && <span role="status" className="ml-1.5 flex items-center gap-2 text-xs text-fg-secondary">
+          {starting ? <StatusDot tone="running" word={making(finish) ? summariseRequest(request).detail : "Starting the app"} /> : status && <StatusDot tone="done" word="The app is running" />}
           {open && !starting && id && <Button size="sm" variant="plain" disabled={env?.busy} onClick={() => void store.environment.stop(id)}>Stop</Button>}
         </span>}
         {checks === "failed" && <span className="ml-1.5 flex items-center gap-1 text-xs text-danger"><CircleX size={12} aria-hidden />A check failed</span>}
       </div>
       {error && !starting && <p role="status" className="text-xs text-danger">{error}</p>}
-      {env?.state === "failed" && !starting && !!env.lines?.length && (
+      {env?.state === "failed" && !finish && !starting && !!env.lines?.length && (
         <pre className="selectable max-h-32 overflow-auto rounded-control bg-surface-chrome px-3 py-2 font-mono text-[11px] text-fg-secondary">{env.lines.slice(-8).join("\n")}</pre>
       )}
     </div>

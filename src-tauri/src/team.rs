@@ -8,13 +8,13 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
+use crate::engine::REQUEST_LANES;
 use crate::failure::Failure;
 use crate::host::TeamProjectLink;
 
 /// A plan agent's jobs as the server takes them (`execution.ts`, never `integrate` or `coordinate`).
 const RESPONSIBILITIES: &[&str] = &["implement", "test", "review", "docs", "investigate"];
-/// A request's lanes (the planner's bound) and its title, as the engine checks them.
-const MAX_LANES: u8 = 8;
+/// A request's title, as the engine checks it.
 const MAX_TITLE: usize = 4_000;
 const MAX_LOCAL_MATCHES: usize = 20;
 
@@ -102,8 +102,8 @@ pub fn start_block(
     if title.is_empty() || title.chars().count() > MAX_TITLE || title.chars().any(char::is_control) {
         return Err(Failure::invalid("The request's title is empty or too long."));
     }
-    if !(1..=MAX_LANES).contains(&input.lanes) {
-        return Err(Failure::invalid("A request has one to eight lanes."));
+    if !(1..=REQUEST_LANES).contains(&usize::from(input.lanes)) {
+        return Err(Failure::invalid("A request has one to nine lanes."));
     }
     if let Some(job) = &input.responsibility {
         if !RESPONSIBILITIES.contains(&job.as_str()) {
@@ -236,13 +236,22 @@ mod tests {
             reason(start_block(&start, Some("abc"), &viewer, Some(user), device, false)),
             "notAllowed"
         );
+        // Eight agents and the one that settles what they made.
+        let settling = TeamStart { lanes: 9, ..start.clone() };
+        assert_eq!(
+            start_block(&settling, Some("abc"), &good, Some(user), device, false).unwrap()["lanes"],
+            9
+        );
         for bad in [
             TeamStart {
                 title: " \n".into(),
                 ..start.clone()
             },
             TeamStart { lanes: 0, ..start.clone() },
-            TeamStart { lanes: 9, ..start.clone() },
+            TeamStart {
+                lanes: 10,
+                ..start.clone()
+            },
             TeamStart {
                 responsibility: Some("integrate".into()),
                 ..start.clone()

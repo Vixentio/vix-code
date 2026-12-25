@@ -17,6 +17,7 @@ import { Composer } from "./Composer.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
 import { PlanThinking, Said } from "./PlanThinking.tsx";
+import { Tries } from "./RunProgress.tsx";
 import { byTask, planReason } from "../model/plan.ts";
 import { useAppeared } from "./motion.ts";
 import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
@@ -323,6 +324,7 @@ export function RequestPlan({ request }: { request: Request }) {
                     ) : null}
                   </div>
                 )}
+                {host === "local" && !!proposal.tries?.length && <div className="border-t border-hairline pt-2 pb-3 text-xs text-fg-secondary"><Tries request={request} /></div>}
                 <div className="-mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-hairline px-4 pt-3" ref={actions}>
                   <div className="mr-auto flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
                     <Segmented label="Run plan on" value={host} onChange={(next) => { setHostChoice(next); store.clearCloudApprovalError(id); }}
@@ -386,7 +388,7 @@ export function RequestPlan({ request }: { request: Request }) {
                 )}
               </div>
             ) : (
-              // Started: its agents are beside the conversation, and what they do is said in it (RequestTalk).
+              // Started: how its agents get on is said once, under this (RunProgress), and they are beside the conversation.
               <PlanFacts request={request} />
             )}
           </>}

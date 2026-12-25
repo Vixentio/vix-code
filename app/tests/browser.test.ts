@@ -2,13 +2,13 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
-  addressPlaceholder, agentBanner, devServerTab, BROWSER_WORDS, CONSOLE_KEEP, levelTone, MAX_TABS, mergeConsole, parseConsole, parseLane, parseSupport, namedWidth, shownTab, tabName, typedWidth,
+  addressPlaceholder, agentBanner, devServerTab, BROWSER_WORDS, CONSOLE_KEEP, levelTone, MAX_TABS, mergeConsole, parseConsole, parseLane, parseSupport, namedWidth, pageWait, shownTab, tabName, typedWidth,
   type ConsoleEntry,
 } from "../src/model/browser.ts";
 import { createStore, type Ports } from "../src/store.ts";
 
 const THREAD = "6f1c8a2e-1d2b-4c3d-8e4f-5a6b7c8d9e0f";
-const tab = (id: number, url = "http://127.0.0.1:41000/", title = "") => ({ id, url, title, loading: false, canBack: false, canForward: false, width: null });
+const tab = (id: number, url = "http://127.0.0.1:41000/", title = "") => ({ id, url, title, loading: false, canBack: false, canForward: false, width: null, started: false, failed: false, window: false });
 const lane = (change: Record<string, unknown> = {}) => ({
   thread: THREAD, tabs: [tab(1)], active: 1, keep: false, agent: { using: false, action: null, at: null }, stopped: false, ...change,
 });
@@ -33,6 +33,30 @@ test("Rust's view of a lane's browser is read field by field, wrong fields dropp
   assert.equal(parseLane({ thread: THREAD })!.active, null);
   assert.deepEqual(parseSupport({ available: true, pick: "yes" }), { available: true, pick: false, profiles: false });
   assert.deepEqual(parseSupport(null), { available: false, pick: false, profiles: false });
+});
+
+test("a tab says whether its page is there, opened and has a window, and only a plain yes counts", () => {
+  const read = parseLane({ thread: THREAD, tabs: [{ ...tab(1), started: true, failed: true, window: true }, { ...tab(2), started: 1, failed: "yes", window: 1 }] })!;
+  assert.deepEqual(read.tabs.map(({ started, failed, window }) => [started, failed, window]), [[true, true, true], [false, false, false]]);
+});
+
+test("while there is no page to show, the view says why, and offers Reload only when that could help", () => {
+  const at = (state: string) => ({ state, port: 41000 });
+  const page = (change: object) => ({ ...tab(1), ...change });
+  const line = (...asked: Parameters<typeof pageWait>) => pageWait(...asked)?.line ?? null;
+  assert.equal(line(null, at("starting")), "Starting the app");
+  assert.equal(line(page({ failed: true }), at("starting")), "Starting the app");
+  assert.equal(line(page({ loading: true }), at("running")), "Waiting for the app to answer");
+  assert.equal(line({ ...tab(1, "https://example.com/"), loading: true }, at("starting")), "Loading the page", "not the app's");
+  assert.deepEqual(pageWait(page({ failed: true }), at("running")), { line: "The page didn't open", reload: true });
+  assert.equal(line(page({ failed: true })), "The page didn't open");
+  // A page that is there stays while it goes on to the next one, and while the server starts again.
+  assert.equal(line(page({ loading: true, title: "Shop" }), at("running")), null);
+  assert.equal(line(page({ title: "Shop" }), at("starting")), null);
+  // So does one without a title that never stops asking for something.
+  for (const state of ["running", "starting"]) assert.equal(line(page({ loading: true, started: true }), at(state)), null, state);
+  assert.equal(line({ ...tab(1, "https://example.com/"), loading: true, started: true }), null);
+  assert.equal(line(null, at("stopped")), null);
 });
 
 test("console lines are kept once each, newest last, within the bound", () => {

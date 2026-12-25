@@ -185,6 +185,18 @@ test("parses server schema v2 answers: title, choices, read_only, normalized dep
   assert.equal(eightReaders.agents.length, 8);
 });
 
+test("what to try together is advice: a line that can't be used is left out, never the plan", () => {
+  const two = [agent("API", "implement"), agent("Page", "implement", ["API"])];
+  const tries = (value: unknown, agents = two) => {
+    const plan = parsePlanProposal({ ...planned(agents), tries: value });
+    return plan.status === "planned" ? plan.tries : null;
+  };
+  assert.deepEqual(tries(["Add an expense and see the chart change", " ", 4, "x".repeat(400)]), ["Add an expense and see the chart change"]);
+  assert.equal(tries(["1", "2", "3", "4", "5", "6"])?.length, PLAN_LIMITS.tries);
+  assert.equal(tries("no list"), undefined);
+  assert.equal(tries(["Read it"], [agent("API", "implement"), agent("Review", "review", ["API"])]), undefined, "nothing is put together");
+});
+
 test("rejects structural, limit, naming, role and cycle violations", () => {
   const refuse = (value: unknown, pattern?: RegExp) => {
     assert.throws(

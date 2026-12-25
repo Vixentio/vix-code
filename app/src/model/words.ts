@@ -92,7 +92,7 @@ export function ago(iso: string | number, now: number = Date.now()): string {
  *  the owner's name for it, 2026-12-21) becomes a new request's default only through the switch and the per-project
  *  setting Rust keeps, each set only after a native yes (model/runWithoutAsking.ts). */
 export const MODES = [
-  { id: "auto", word: "Auto", detail: "Gets on with the work: reads, edits, runs commands and opens your app. Asks before deleting, secrets and commands that send something or act elsewhere." },
+  { id: "auto", word: "Auto", detail: "Gets on with the work: reads, edits, runs commands and opens your app. Asks before deleting your files, secrets and commands that send something or act elsewhere." },
   { id: "alwaysAsk", word: "Always Ask", detail: "Asks before every edit and command; only reading the project doesn’t ask." },
   { id: "bypassPermissions", word: "Never ask", detail: "Nothing asks you. What is never allowed, such as pushing code or deleting whole folders, is refused and the agent is told why. Possible secrets are taken out of your words, not out of pictures or attachments." },
 ] as const;

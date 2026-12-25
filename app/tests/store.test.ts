@@ -411,6 +411,8 @@ test("a join sends engine ids in plan order even when dependencies are named and
   assert.deepEqual(calls.map(([thread, , , , after]) => [thread, after]), [
     ["t3", undefined], ["t4", undefined], ["t2", ["t3", "t4"]],
   ]);
+  assert.match(calls[0]![2], /Their work and yours become one\. Put what is only yours in files of its own/, "agents at work at once are told how to share a file");
+  assert.doesNotMatch(calls[2]![2], /become one/, "one that works alone isn't");
 });
 
 async function conflictedPlan(reason = "baseConflict") {
@@ -459,6 +461,40 @@ test("conflicts wait for a decision, then retry exactly once from committed stat
   assert.equal(needsYouItems(current()).length, 0);
   store.notification("thread.task", { thread: "t2", status: "needsReview", files: 1 });
   assert.deepEqual(calls[4]![4], ["t2"]);
+});
+
+test("work that overlaps is settled by the agent that builds on it, or by a final pass before one that only reads", async () => {
+  const agents = [
+    { name: "API", responsibility: "implement", brief: "Build the API.", depends_on: [], areas: [] }, { name: "Page", responsibility: "implement", brief: "Build the page.", depends_on: [], areas: [] },
+    { name: "Tests", responsibility: "test", brief: "Test both.", depends_on: ["API", "Page"], areas: [] }, { name: "Review", responsibility: "review", brief: "Review both.", depends_on: ["API", "Page"], areas: [] },
+  ];
+  const calls: Parameters<Ports["start"]>[] = [];
+  const store = createStore(ports({
+    planRequest: async () => gateway({ ...planned, agents }),
+    start: async (...args) => {
+      calls.push(args);
+      const after = args[4] ?? [];
+      if (after.length === 2 && !args[13]) throw { reason: "baseConflict", message: "Cannot apply change.", files: ["src/api.ts"] };
+      return after.length === 2 ? { conflicts: ["src/api.ts"] } : {};
+    },
+  }));
+  store.engineStatus({ state: "ready", message: null, features: { ...store.get().engine.features, laneBase: "available", finishedApp: "available", settles: "available" } } as never);
+  const id = await store.startRequest(project, "Refunds", "auto");
+  const current = () => store.get().requests[id]!, called = (name: string) => calls.filter((args) => args[5] === name);
+  await store.approveRequest(id);
+  const thread = (name: string) => current().lanes.find((lane) => lane.name === name)!.threadId;
+  for (const name of ["API", "Page"]) store.notification("thread.task", { thread: thread(name), status: "needsReview", files: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.equal(called("Tests").length, 1);
+  assert.equal(called("Tests")[0]![13], true, "it settles them, then builds on that");
+  assert.ok(store.get().threads[thread("Tests")]!.items.some((item) => "text" in item && /Starts by settling src\/api\.ts/.test(String(item.text))));
+  assert.deepEqual([called("Review").length, called("Final pass").length], [1, 1]);
+  assert.deepEqual([called("Final pass")[0]![4], called("Final pass")[0]![13]], [[thread("API"), thread("Page")], true]);
+  assert.match(called("Final pass")[0]![2], /src\/api\.ts/);
+  assert.ok(!needsYouItems(current()).some(({ kind }) => kind === "baseConflict"), "nobody is asked");
+  store.notification("thread.task", { thread: thread("Final pass"), status: "needsReview", files: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual(called("Review").at(-1)![4], [thread("API"), thread("Page"), thread("Final pass")], "the review reads what was settled");
 });
 
 test("cancel lane blocks dependents and does not stop an engine thread that never started", async () => {

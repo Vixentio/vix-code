@@ -1,6 +1,7 @@
 //! One registry per live sidecar. Only a running lane may route browser traffic, and its
 //! destination is always the port we assigned, never one supplied by the webview or a project.
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::net::{Ipv4Addr, Ipv6Addr, TcpListener};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -21,6 +22,10 @@ const BLOCK: u16 = 10;
 /// The agents' work put together in a copy of its own, packages included.
 const TOGETHER: Option<Duration> = Some(Duration::from_secs(180));
 const QUICK: Option<Duration> = Some(Duration::from_secs(20));
+/// How long a finished app waits for the agents' own servers to stop. One that takes longer still stops.
+const MAKE_WAY: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 5_000 });
+/// The most files an app's answer names.
+const MOST_KEPT: usize = 200;
 
 fn free(port: u16) -> bool {
     TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok()
@@ -62,8 +67,27 @@ struct Lane {
     output: Vec<String>,
     /// The person stopped it: their agent doesn't start it until they have. Kept while the app runs.
     stopped_by_person: bool,
+    /// A finished app (`run_app`): the engine makes one for as long as it takes, and stops it whenever it's told to.
+    app: bool,
+    /// The engine may still have the app that ran here: it's stopped before the next one.
+    left: bool,
+    /// How often it was stopped: a finished app being made knows by it that a Stop came for it (`Making`).
+    stops: u64,
     // Serialize lifecycle commands for this lane only. Notifications never take this lock.
     gate: Arc<AsyncMutex<()>>,
+}
+
+/// A finished app from the moment it's asked for (`run_app`).
+struct Making {
+    gate: Arc<AsyncMutex<()>>,
+    stops: u64,
+}
+
+impl Making {
+    /// It was stopped or put away since. A run asked for after that doesn't undo it.
+    fn ended(&self, lane: Option<&Lane>) -> bool {
+        lane.is_none_or(|lane| !Arc::ptr_eq(&lane.gate, &self.gate) || lane.stops != self.stops)
+    }
 }
 
 /// Port blocks reserved for a coordinator's lanes before the engine starts them (`coordinatorEnvironmentsV1`): its
@@ -93,6 +117,10 @@ fn missing() -> Failure {
 
 fn stopped_by_person() -> Failure {
     Failure::new("browserServerStopped", crate::browser_policy::SERVER_STOPPED)
+}
+
+fn app_stopped() -> Failure {
+    Failure::new("appStopped", "The app was stopped.")
 }
 
 fn changed() -> Failure {
@@ -130,6 +158,9 @@ impl Environments {
                 server: Server::Stopped,
                 output: vec![],
                 stopped_by_person: false,
+                app: false,
+                left: false,
+                stops: 0,
                 gate,
             },
         );
@@ -225,6 +256,9 @@ impl Environments {
                         server: Server::Stopped,
                         output: vec![],
                         stopped_by_person: false,
+                        app: false,
+                        left: false,
+                        stops: 0,
                         gate: Default::default(),
                     },
                 );
@@ -272,6 +306,9 @@ impl Environments {
                 server: Server::Stopped,
                 output: vec![],
                 stopped_by_person: false,
+                app: false,
+                left: false,
+                stops: 0,
                 gate: Default::default(),
             },
         );
@@ -286,6 +323,32 @@ impl Environments {
     fn set_stopped_by_person(&self, thread: Uuid) {
         if let Some(lane) = self.lanes.lock().unwrap().get_mut(&thread) {
             lane.stopped_by_person = true;
+            lane.stops += 1;
+        }
+    }
+
+    /// A finished app is asked for: it has its lane from now on, so a Stop finds it before the engine has heard of it.
+    fn begin_app(&self, app: Uuid, project: Uuid) -> Result<Making, Failure> {
+        if self.port(app).is_none() {
+            self.reserve(app, project, Default::default())?;
+        }
+        let mut lanes = self.lanes.lock().unwrap();
+        let lane = lanes.get_mut(&app).ok_or_else(missing)?;
+        lane.app = true;
+        lane.stopped_by_person = false;
+        Ok(Making {
+            gate: lane.gate.clone(),
+            stops: lane.stops,
+        })
+    }
+
+    fn ended(&self, app: Uuid, making: &Making) -> bool {
+        making.ended(self.lanes.lock().unwrap().get(&app))
+    }
+
+    fn set_left(&self, app: Uuid, left: bool) {
+        if let Some(lane) = self.lanes.lock().unwrap().get_mut(&app) {
+            lane.left = left;
         }
     }
 
@@ -471,10 +534,23 @@ impl Session {
 
     async fn control(&self, registry: &Projects, thread: Uuid, action: Action) -> Result<(), Failure> {
         let env = &self.environments;
-        let gate = env.lanes.lock().unwrap().get(&thread).ok_or_else(missing)?.gate.clone();
+        let (gate, app) = {
+            let lanes = env.lanes.lock().unwrap();
+            let lane = lanes.get(&thread).ok_or_else(missing)?;
+            (lane.gate.clone(), lane.app)
+        };
         // Before the wait too: an agent's start already waiting for the gate must not run after the person's Stop.
         if matches!(action, Action::Stop) {
             env.set_stopped_by_person(thread);
+        }
+        // `run_app` holds the gate until the engine has put the app together, and only this ends that early.
+        if app && matches!(action, Action::Stop | Action::Archive) {
+            env.set_stopped_by_person(thread);
+            env.disable(thread);
+            self.stop_app(thread).await?;
+            if matches!(action, Action::Stop) {
+                return Ok(());
+            }
         }
         let _changing = gate.lock().await;
         let (project, port, server) = {
@@ -540,7 +616,10 @@ impl Session {
                     env.set_stopped_by_person(thread);
                 }
                 env.disable(thread);
-                self.request("environment.stop", json!({"thread":thread}), QUICK).await?;
+                // An app's was sent before the wait.
+                if !app {
+                    self.request("environment.stop", json!({"thread":thread}), QUICK).await?;
+                }
                 if matches!(action, Action::Archive) {
                     env.release(thread);
                 }
@@ -591,6 +670,12 @@ impl Session {
             let given = if found { Given::found() } else { given };
             self.control(registry, thread, Action::AgentStart(given)).await?;
         }
+        self.wait_for_agent(thread, patience).await
+    }
+
+    /// Waits until the lane's server answers or stopped, for at most `patience`. Starts nothing.
+    pub(crate) async fn wait_for_agent(&self, thread: Uuid, patience: Duration) -> Result<(u16, &'static str, Vec<String>), Failure> {
+        let env = &self.environments;
         let until = tokio::time::Instant::now() + patience;
         loop {
             let (port, word) = env.server(thread).ok_or_else(missing)?;
@@ -607,28 +692,32 @@ impl Session {
 
     /// A request several agents worked on, run as one app: the engine puts their work together in a copy and starts one
     /// server on it. `app` stands where a lane's id does from then on (its state, its page, its stop). Asked again, the
-    /// one that runs stops first: the agents may have gone on.
+    /// one that runs stops first: the agents may have gone on. `given` is looked up only for a project file whose command
+    /// runs.
     pub(crate) async fn run_app(
         &self,
         registry: &Projects,
         app: Uuid,
         project: Uuid,
-        threads: &[Uuid],
-        all: &[Uuid],
-        given: Given,
-    ) -> Result<(), Failure> {
+        request: Together<'_>,
+        given: impl Future<Output = Result<Given, Failure>>,
+    ) -> Result<AppRun, Failure> {
         let env = &self.environments;
-        if env.port(app).is_none() {
-            env.reserve(app, project, Default::default())?;
+        // A Stop from here on is about this run.
+        let making = env.begin_app(app, project);
+        // Whatever comes of the app: the agents are done, and what their servers hold is free again.
+        self.make_way(request.all).await;
+        let making = making?;
+        let _changing = making.gate.lock().await;
+        if env.ended(app, &making) {
+            return Err(app_stopped());
         }
-        let gate = env.lanes.lock().unwrap().get(&app).ok_or_else(missing)?.gate.clone();
-        let _changing = gate.lock().await;
-        let (port, server) = env
+        let (port, left) = env
             .lanes
             .lock()
             .unwrap()
             .get(&app)
-            .map(|lane| (lane.port, lane.server))
+            .map(|lane| (lane.port, lane.left))
             .ok_or_else(missing)?;
         let read = self.inspect(registry, &registered(registry, project).await?).await?;
         let found = names_no_server(&read);
@@ -638,41 +727,92 @@ impl Session {
                 "Review this project's file first: start the dev server of one of the agents, then try again.",
             ));
         }
-        if server != Server::Stopped {
+        let given = if found { Given::default() } else { given.await? };
+        if left {
             env.disable(app);
-            self.request("environment.stop", json!({"thread":app}), QUICK).await?;
+            self.stop_app(app).await?;
         }
         if !free_settled(port).await {
             return Err(Failure::new("portBusy", "The app's port is in use."));
         }
         {
             let mut lanes = env.lanes.lock().unwrap();
+            if making.ended(lanes.get(&app)) {
+                return Err(app_stopped());
+            }
             let lane = lanes.get_mut(&app).ok_or_else(missing)?;
             lane.server = Server::Starting;
             lane.output.clear();
-            lane.stopped_by_person = false;
+            lane.left = true;
         }
         let digest = if found { None } else { registry.approved_file(project) };
-        let mut params = json!({"app":app,"threads":threads,"portBase":port,"trustedSha256":digest});
-        if !found {
-            if let Some(team) = given.team {
-                params["teamEnvironment"] = Value::Object(team);
-            }
-            if !given.looked_up.is_empty() {
-                params["lookedUp"] = Value::Object(given.looked_up);
-            }
+        let mut params = json!({"app":app,"threads":request.threads,"portBase":port,"trustedSha256":digest});
+        if request.check && self.features.finished_checks == crate::features::Availability::Available {
+            params["check"] = json!(true);
         }
-        if let Err(error) = self.request("request.runApp", params, TOGETHER).await {
+        if let Some(team) = given.team {
+            params["teamEnvironment"] = Value::Object(team);
+        }
+        if !given.looked_up.is_empty() {
+            params["lookedUp"] = Value::Object(given.looked_up);
+        }
+        let made = self.request("request.runApp", params, TOGETHER).await;
+        // Stopped meanwhile. The engine may have heard of the Stop before it heard of the app.
+        if env.ended(app, &making) {
             env.disable(app);
-            if error.reason == "engineTimeout" {
-                let _ = self.request("environment.stop", json!({"thread":app}), QUICK).await;
+            if made.is_ok() {
+                self.stop_app(app).await?;
             }
-            return Err(error);
+            return Err(app_stopped());
         }
-        for &thread in all {
-            self.stand_down(thread).await;
+        match made {
+            Ok(answer) => {
+                let run = AppRun::from(&answer);
+                if !run.server {
+                    env.disable(app);
+                }
+                Ok(run)
+            }
+            Err(error) => {
+                env.disable(app);
+                if error.reason == "engineTimeout" {
+                    // It may still be at it. A stop that doesn't get through either is sent again before the next run.
+                    let _ = self.stop_app(app).await;
+                } else {
+                    env.set_left(app, false);
+                }
+                Err(error)
+            }
         }
-        Ok(())
+    }
+
+    /// Stops the finished app wherever it is: being put together, installed, started, checked or running. Its copy goes.
+    async fn stop_app(&self, app: Uuid) -> Result<(), Failure> {
+        match self.request("environment.stop", json!({"thread":app}), QUICK).await {
+            // The engine has none by that id: nothing is left of it.
+            Err(error) if error.reason != "threadNotFound" => Err(error),
+            _ => {
+                self.environments.set_left(app, false);
+                Ok(())
+            }
+        }
+    }
+
+    /// The agents' own servers stop, all at once. One that is slow to is waited for a moment only, and stops by itself.
+    async fn make_way(&self, threads: &[Uuid]) {
+        let stops: Vec<_> = threads
+            .iter()
+            .map(|&thread| {
+                let session = self.clone();
+                tauri::async_runtime::spawn(async move { session.stand_down(thread).await })
+            })
+            .collect();
+        let _ = tokio::time::timeout(MAKE_WAY, async {
+            for stop in stops {
+                let _ = stop.await;
+            }
+        })
+        .await;
     }
 
     /// An agent's own server makes way for the finished app's. Not the person's Stop: the agent may start it again when
@@ -707,6 +847,37 @@ impl Session {
             }
         }
         result
+    }
+}
+
+/// Which lanes a finished app is made of (`threads`), whose servers make way for it (`all` of the request's), and whether
+/// the engine checks it too.
+pub(crate) struct Together<'a> {
+    pub(crate) threads: &'a [Uuid],
+    pub(crate) all: &'a [Uuid],
+    pub(crate) check: bool,
+}
+
+/// What came of `request.runApp`.
+#[derive(Debug, PartialEq, serde::Serialize)]
+pub(crate) struct AppRun {
+    /// A dev server is starting. Without one there is no page to open; the copy is there and can be checked.
+    server: bool,
+    /// Files where two agents added at one place and both were kept.
+    kept: Vec<String>,
+}
+
+impl From<&Value> for AppRun {
+    fn from(answer: &Value) -> Self {
+        let kept = answer["kept"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        AppRun {
+            // An older engine says nothing of it, and always starts one.
+            server: answer["server"].as_bool().unwrap_or(true),
+            kept: kept
+                .filter_map(|path| crate::commands::change_path(path).ok())
+                .take(MOST_KEPT)
+                .collect(),
+        }
     }
 }
 
@@ -1007,8 +1178,10 @@ pub(crate) async fn environment_start(
     session.start_server(&state.projects, &confirmations, thread, given).await
 }
 
-/// Runs what a request's agents made together as one app, and stops the servers of `all` its agents (`Session::run_app`).
+/// Runs what a request's agents made together as one app, after the servers of `all` its agents stopped
+/// (`Session::run_app`). `check`: the engine checks it as well and says how that goes (`request.checks`).
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub(crate) async fn request_run_app(
     state: State<'_, AppState>,
     variables: State<'_, Arc<PersonalEnv>>,
@@ -1016,7 +1189,8 @@ pub(crate) async fn request_run_app(
     project_id: Uuid,
     threads: Vec<Uuid>,
     all: Vec<Uuid>,
-) -> Result<(), Failure> {
+    check: Option<bool>,
+) -> Result<AppRun, Failure> {
     let session = state.engine.session().await?;
     if session.features.finished_app != crate::features::Availability::Available {
         return Err(Failure::new(
@@ -1025,11 +1199,18 @@ pub(crate) async fn request_run_app(
         ));
     }
     // The variables go by a lane of the request: they're its project's.
-    let given = match threads.first() {
-        Some(&thread) if state.projects.approved_file(project_id).is_some() => given(&state, &variables, &session, thread).await?,
-        _ => Given::default(),
+    let given = async {
+        match threads.first() {
+            Some(&thread) => given(&state, &variables, &session, thread).await,
+            None => Ok(Given::default()),
+        }
     };
-    session.run_app(&state.projects, app, project_id, &threads, &all, given).await
+    let request = Together {
+        threads: &threads,
+        all: &all,
+        check: check == Some(true),
+    };
+    session.run_app(&state.projects, app, project_id, request, given).await
 }
 
 /// What a start gives the dev server: the team's variables, and the person's that are looked up now. Those only for a
@@ -1072,12 +1253,14 @@ async fn team_variables(state: &AppState, session: &Session, thread: Uuid) -> Op
 }
 
 #[tauri::command]
-pub(crate) async fn environment_stop(state: State<'_, AppState>, thread: Uuid) -> Result<(), Failure> {
+pub(crate) async fn environment_stop(app: AppHandle, state: State<'_, AppState>, thread: Uuid) -> Result<(), Failure> {
+    crate::browser::close_check(&app, thread);
     state.engine.session().await?.control(&state.projects, thread, Action::Stop).await
 }
 
 #[tauri::command]
 pub(crate) async fn environment_archive(
+    app: AppHandle,
     state: State<'_, AppState>,
     terminals: State<'_, Arc<crate::terminal::Terminals>>,
     thread: Uuid,
@@ -1088,6 +1271,7 @@ pub(crate) async fn environment_archive(
         .await?
         .control(&state.projects, thread, Action::Archive)
         .await?;
+    crate::browser::close_check(&app, thread);
     terminals.forget_lane(thread);
     Ok(())
 }
@@ -1248,6 +1432,19 @@ mod tests {
         file: Arc<Mutex<Value>>,
         requests: Arc<Mutex<Vec<Value>>>,
         next_error: Arc<Mutex<Option<Failure>>>,
+        runs: Arc<Mutex<Runs>>,
+    }
+
+    /// How the engine takes `request.runApp`.
+    #[derive(Default)]
+    struct Runs {
+        error: Option<Failure>,
+        answer: Option<Value>,
+        /// The answer to the next `environment.stop`.
+        stop_error: Option<Failure>,
+        /// It isn't done with one until the app is stopped.
+        holds: bool,
+        held: Option<Value>,
     }
 
     impl Fixture {
@@ -1275,6 +1472,8 @@ mod tests {
             let log = requests.clone();
             let next_error = Arc::new(Mutex::new(None));
             let pending = next_error.clone();
+            let runs = Arc::new(Mutex::new(Runs::default()));
+            let running = runs.clone();
             tokio::spawn(async move {
                 let mut lines = BufReader::new(input).lines();
                 while let Ok(Some(line)) = lines.next_line().await {
@@ -1288,6 +1487,25 @@ mod tests {
                         format!("{line}\n")
                     } else if request["method"] == "environment.inspect" {
                         result_line(id, contents.lock().unwrap().clone()).unwrap()
+                    } else if request["method"] == "request.runApp" {
+                        let mut runs = running.lock().unwrap();
+                        if runs.holds {
+                            runs.held = Some(id.clone());
+                            continue;
+                        }
+                        match runs.error.take() {
+                            Some(error) => error_line(id, -32000, &error),
+                            None => result_line(id, runs.answer.clone().unwrap_or(Value::Null)).unwrap(),
+                        }
+                    } else if request["method"] == "environment.stop" {
+                        let mut runs = running.lock().unwrap();
+                        let held = runs.held.take();
+                        let stopped = held.map(|held| error_line(&held, -32000, &Failure::new("appStopped", "Stopped.")));
+                        let answer = match runs.stop_error.take() {
+                            Some(error) => error_line(id, -32000, &error),
+                            None => result_line(id, request["params"].clone()).unwrap(),
+                        };
+                        format!("{}{answer}", stopped.unwrap_or_default())
                     } else {
                         result_line(id, request["params"].clone()).unwrap()
                     };
@@ -1302,7 +1520,41 @@ mod tests {
                 file,
                 requests,
                 next_error,
+                runs,
             }
+        }
+
+        /// What the engine was asked, but for the reads of the project's file.
+        fn sent(&self) -> Vec<(String, Value)> {
+            let all = self.requests.lock().unwrap();
+            all.iter()
+                .filter(|sent| sent["method"] != "environment.inspect")
+                .map(|sent| (sent["method"].as_str().unwrap().to_owned(), sent["params"].clone()))
+                .collect()
+        }
+
+        /// Runs what `threads` made as the app, with the servers of `all` out of its way.
+        async fn run(&self, app: Uuid, threads: &[Uuid], all: &[Uuid], check: bool) -> Result<AppRun, Failure> {
+            self.run_with(app, threads, all, check, async { Ok(Given::default()) }).await
+        }
+
+        async fn run_with(
+            &self,
+            app: Uuid,
+            threads: &[Uuid],
+            all: &[Uuid],
+            check: bool,
+            given: impl Future<Output = Result<Given, Failure>>,
+        ) -> Result<AppRun, Failure> {
+            let request = Together { threads, all, check };
+            self.session.run_app(&self.registry, app, self.project.id, request, given).await
+        }
+
+        /// A lane whose own dev server runs.
+        fn serving(&self, lane: Uuid) {
+            let env = &self.session.environments;
+            env.reserve(lane, self.project.id, Default::default()).unwrap();
+            env.lanes.lock().unwrap().get_mut(&lane).unwrap().server = Server::Running;
         }
     }
 
@@ -1734,44 +1986,213 @@ mod tests {
     #[tokio::test]
     async fn a_request_runs_as_one_app_and_again_from_the_start() {
         let f = Fixture::new(true).await;
-        let (s, r, id) = (&f.session, &f.registry, f.project.id);
+        let (s, r) = (&f.session, &f.registry);
         let (app, threads) = (Uuid::new_v4(), [Uuid::new_v4(), Uuid::new_v4()]);
-        let sent = || {
-            let all = f.requests.lock().unwrap();
-            all.iter()
-                .filter(|sent| sent["method"] != "environment.inspect")
-                .map(|sent| (sent["method"].as_str().unwrap().to_owned(), sent["params"].clone()))
-                .collect::<Vec<_>>()
-        };
-        s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap();
+        // An engine that says nothing of it started a server, and kept nothing back.
+        let made = f.run(app, &threads, &[], false).await.unwrap();
+        assert_eq!(serde_json::to_value(made).unwrap(), json!({"server":true,"kept":[]}));
         let port = s.environments.port(app).unwrap();
         let run = (
             "request.runApp".to_owned(),
             json!({"app":app,"threads":threads,"portBase":port,"trustedSha256":null}),
         );
-        assert_eq!(sent(), std::slice::from_ref(&run));
-        s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap();
-        assert_eq!(sent(), [run.clone(), ("environment.stop".to_owned(), json!({"thread":app})), run]);
+        assert_eq!(f.sent(), std::slice::from_ref(&run));
+        f.run(app, &threads, &[], false).await.unwrap();
+        let stop = |thread: Uuid| ("environment.stop".to_owned(), json!({"thread":thread}));
+        assert_eq!(f.sent(), [run.clone(), stop(app), run.clone()]);
         s.control(r, app, Action::Stop).await.unwrap();
-        // An agent's own server stops without that being the person's Stop.
-        let lane = threads[0];
-        s.environments.reserve(lane, id, Default::default()).unwrap();
-        s.environments.lanes.lock().unwrap().get_mut(&lane).unwrap().server = Server::Running;
-        s.run_app(r, app, id, &threads, &threads, Given::default()).await.unwrap();
-        assert_eq!(sent().last().unwrap(), &("environment.stop".to_owned(), json!({"thread":lane})));
-        assert!(!s.environments.stopped_by_person(lane));
-        assert_eq!(s.environments.server(lane).unwrap().1, "stopped");
-        s.control(r, app, Action::Stop).await.unwrap();
+        // Stopped already: nothing is left to stop before the next one.
+        f.run(app, &threads, &[], false).await.unwrap();
+        assert_eq!(f.sent().last(), Some(&run));
+        assert_eq!(f.sent().iter().filter(|sent| **sent == stop(app)).count(), 2);
         // A file that names a command nobody approved: nothing starts, and it can be asked for again.
+        s.control(r, app, Action::Stop).await.unwrap();
         *f.file.lock().unwrap() = json!({"file":{"sha256":"e".repeat(64),"devCommand":"npm run dev"}});
-        let before = sent().len();
-        assert_eq!(
-            s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap_err().reason,
-            "projectFileChanged"
-        );
-        assert_eq!(sent().len(), before);
+        let before = f.sent().len();
+        assert_eq!(f.run(app, &threads, &[], false).await.unwrap_err().reason, "projectFileChanged");
+        assert_eq!(f.sent().len(), before);
         s.control(r, app, Action::Archive).await.unwrap();
         assert!(s.environments.port(app).is_none());
+    }
+
+    /// The agents' own servers stop before the app is made, and also when their work can't be put together.
+    #[tokio::test]
+    async fn the_agents_servers_make_way_first_whatever_happens_to_the_app() {
+        let f = Fixture::new(true).await;
+        let env = &f.session.environments;
+        let (app, threads) = (Uuid::new_v4(), [Uuid::new_v4(), Uuid::new_v4(), Uuid::new_v4()]);
+        threads.iter().for_each(|&lane| f.serving(lane));
+        f.runs.lock().unwrap().error = Some(Failure::new("integrationConflict", "They changed the same lines."));
+        let refused = f.run(app, &threads, &threads, false).await.unwrap_err();
+        assert_eq!(refused.reason, "integrationConflict");
+        let sent = f.sent();
+        let mut stood: Vec<_> = sent[..3].iter().map(|(method, params)| (method.as_str(), params.clone())).collect();
+        stood.sort_by_key(|(_, params)| params.to_string());
+        let mut expected: Vec<_> = threads.iter().map(|lane| ("environment.stop", json!({"thread":lane}))).collect();
+        expected.sort_by_key(|(_, params)| params.to_string());
+        assert_eq!(stood, expected);
+        assert_eq!(sent[3].0, "request.runApp");
+        for lane in threads {
+            // Not the person's Stop: the agent may start it again when it goes on.
+            assert_eq!(env.server(lane).unwrap().1, "stopped");
+            assert!(!env.stopped_by_person(lane));
+        }
+        // Nor does a project file nobody approved keep them running.
+        env.lanes.lock().unwrap().get_mut(&threads[0]).unwrap().server = Server::Running;
+        *f.file.lock().unwrap() = json!({"file":{"sha256":"e".repeat(64),"devCommand":"npm run dev"}});
+        assert_eq!(
+            f.run(app, &threads, &threads, false).await.unwrap_err().reason,
+            "projectFileChanged"
+        );
+        assert_eq!(env.server(threads[0]).unwrap().1, "stopped");
+    }
+
+    /// One agent's server that takes its time to stop doesn't keep the app waiting.
+    #[tokio::test]
+    async fn an_agents_slow_stop_does_not_hold_the_app_back() {
+        let f = Fixture::new(true).await;
+        let lane = Uuid::new_v4();
+        f.serving(lane);
+        let gate = f.session.environments.lanes.lock().unwrap()[&lane].gate.clone();
+        let changing = gate.lock().await;
+        let begun = tokio::time::Instant::now();
+        f.run(Uuid::new_v4(), &[lane], &[lane], false).await.unwrap();
+        assert!(begun.elapsed() < Duration::from_secs(5));
+        // It still stops, once it can.
+        drop(changing);
+        for _ in 0..200 {
+            if f.session.environments.server(lane).unwrap().1 == "stopped" {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the agent's server never stopped");
+    }
+
+    /// Stop on an app that is still being put together reaches the engine at once, and the run ends as stopped.
+    #[tokio::test]
+    async fn stop_reaches_the_engine_while_the_app_is_being_put_together() {
+        let f = Fixture::new(true).await;
+        let (app, threads) = (Uuid::new_v4(), [Uuid::new_v4()]);
+        f.runs.lock().unwrap().holds = true;
+        let stop = async {
+            while f.runs.lock().unwrap().held.is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            f.session.control(&f.registry, app, Action::Stop).await
+        };
+        let both = async { tokio::join!(f.run(app, &threads, &[], false), stop) };
+        let (run, stopped) = tokio::time::timeout(Duration::from_secs(10), both).await.unwrap();
+        stopped.unwrap();
+        assert_eq!(run.unwrap_err().reason, "appStopped");
+        assert_eq!(f.session.environments.server(app).unwrap().1, "stopped");
+        assert_eq!(f.sent().len(), 2);
+        // And it can be run again.
+        f.runs.lock().unwrap().holds = false;
+        f.run(app, &threads, &[], false).await.unwrap();
+        assert_eq!(f.sent().last().unwrap().0, "request.runApp");
+    }
+
+    /// Stop ends an app before the engine has heard of it too: while the agents' servers still make way for it, the first
+    /// time it runs and every later one.
+    #[tokio::test]
+    async fn a_stop_while_the_agents_servers_make_way_ends_the_app() {
+        let f = Fixture::new(true).await;
+        let (app, slow) = (Uuid::new_v4(), Uuid::new_v4());
+        let threads = [slow];
+        f.serving(slow);
+        let gate = f.session.environments.lanes.lock().unwrap()[&slow].gate.clone();
+        let _changing = gate.lock().await;
+        for run in 0..2 {
+            let stop = async {
+                tokio::time::sleep(MAKE_WAY / 4).await;
+                f.session.control(&f.registry, app, Action::Stop).await
+            };
+            let (made, stopped) = tokio::join!(f.run(app, &threads, &threads, false), stop);
+            stopped.unwrap();
+            assert_eq!(made.unwrap_err().reason, "appStopped", "run {run}");
+            assert!(!f.sent().iter().any(|(method, _)| method == "request.runApp"), "run {run}");
+        }
+        // And one asked for after that is made.
+        f.run(app, &threads, &threads, false).await.unwrap();
+        assert_eq!(f.sent().last().unwrap().0, "request.runApp");
+    }
+
+    /// The project's variables are looked up once the agents' servers have made way: one that can't be had ends only the
+    /// app, and so does a Stop while they are looked up, also when another run was asked for since.
+    #[tokio::test]
+    async fn an_app_whose_variables_cant_be_had_still_makes_room() {
+        let f = Fixture::new(true).await;
+        let env = &f.session.environments;
+        let (app, lane) = (Uuid::new_v4(), Uuid::new_v4());
+        let threads = [lane];
+        let digest = "e".repeat(64);
+        *f.file.lock().unwrap() = json!({"file":{"sha256":digest,"devCommand":"npm run dev"}});
+        f.registry.approve_file(f.project.id, &digest).unwrap();
+        f.serving(lane);
+        let locked = async { Err(Failure::new("variablesUnavailable", "The vault is locked.")) };
+        let refused = f.run_with(app, &threads, &threads, false, locked).await.unwrap_err();
+        assert_eq!(refused.reason, "variablesUnavailable");
+        assert_eq!(env.server(lane).unwrap().1, "stopped");
+
+        let begun = tokio::sync::Notify::new();
+        let slow = async {
+            begun.notify_one();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            Ok(Given::default())
+        };
+        let again = async {
+            begun.notified().await;
+            f.session.control(&f.registry, app, Action::Stop).await.unwrap();
+            f.run(app, &threads, &threads, false).await
+        };
+        let (stopped, made) = tokio::join!(f.run_with(app, &threads, &threads, false, slow), again);
+        assert_eq!(stopped.unwrap_err().reason, "appStopped");
+        made.unwrap();
+        assert_eq!(f.sent().iter().filter(|(method, _)| method == "request.runApp").count(), 1);
+        assert_eq!(env.server(app).unwrap().1, "starting");
+    }
+
+    /// An app the engine didn't answer about in time may still be there: it's stopped then, and once more before the next
+    /// one when that didn't get through.
+    #[tokio::test]
+    async fn an_app_that_took_too_long_is_stopped_before_it_runs_again() {
+        let f = Fixture::new(true).await;
+        let (app, threads) = (Uuid::new_v4(), [Uuid::new_v4()]);
+        let late = || Some(Failure::new("engineTimeout", "The engine didn't answer in time."));
+        {
+            let mut runs = f.runs.lock().unwrap();
+            (runs.error, runs.stop_error) = (late(), late());
+        }
+        assert_eq!(f.run(app, &threads, &[], false).await.unwrap_err().reason, "engineTimeout");
+        f.run(app, &threads, &[], false).await.unwrap();
+        let methods: Vec<_> = f.sent().into_iter().map(|(method, _)| method).collect();
+        assert_eq!(
+            methods,
+            ["request.runApp", "environment.stop", "environment.stop", "request.runApp"]
+        );
+    }
+
+    /// Only an engine that checks a finished app is asked to; a request that runs nothing is an answer, not an error.
+    #[tokio::test]
+    async fn a_finished_app_is_checked_when_the_engine_can_and_may_have_no_server() {
+        let threads = [Uuid::new_v4()];
+        for (words, asked) in [
+            (json!(["environmentsV1", "finishedAppV1"]), None),
+            (json!(["environmentsV1", "finishedAppV1", "finishedChecksV1"]), Some(json!(true))),
+        ] {
+            let f = Fixture::with_hello(json!({"capabilities":words})).await;
+            let app = Uuid::new_v4();
+            f.runs.lock().unwrap().answer = Some(json!({"server":false,"kept":["src/a.ts","../b","src/c.ts"],"more":1}));
+            let made = f.run(app, &threads, &[], true).await.unwrap();
+            assert_eq!(
+                serde_json::to_value(made).unwrap(),
+                json!({"server":false,"kept":["src/a.ts","src/c.ts"]})
+            );
+            assert_eq!(f.sent()[0].1.get("check"), asked.as_ref());
+            // Nothing runs, so nothing is waited for or opened.
+            assert_eq!(f.session.environments.server(app).unwrap().1, "stopped");
+        }
     }
 
     /// The project's file names no dev command: the copy's own runs, for the agent and the person's button, without a
@@ -1875,6 +2296,10 @@ mod tests {
             (word, output.len(), output.last().unwrap().as_str()),
             ("stopped", OUTPUT_LINES, "line 29")
         );
+        // Only waited for, a server that stopped stays stopped.
+        let sent = f.requests.lock().unwrap().len();
+        assert_eq!(s.wait_for_agent(thread, Duration::from_secs(5)).await.unwrap().1, "stopped");
+        assert_eq!(f.requests.lock().unwrap().len(), sent);
     }
 
     /// The person's Stop holds for the agent until the person starts the server again; a server that stopped by itself

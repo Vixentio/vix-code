@@ -10,7 +10,7 @@ use tauri::State;
 use uuid::Uuid;
 
 use crate::commands::{change_path, AppState};
-use crate::engine::{Busy, Session};
+use crate::engine::{Busy, Session, REQUEST_LANES};
 use crate::failure::Failure;
 use crate::features::Availability;
 
@@ -36,8 +36,9 @@ fn unreadable() -> Failure {
 }
 
 fn checked(tried: FolderTry) -> Result<FolderTry, Failure> {
-    let fine =
-        (1..=8).contains(&tried.threads.len()) && tried.left.len() <= MOST_FILES && tried.left.iter().all(|path| change_path(path).is_ok());
+    let fine = (1..=REQUEST_LANES).contains(&tried.threads.len())
+        && tried.left.len() <= MOST_FILES
+        && tried.left.iter().all(|path| change_path(path).is_ok());
     if fine {
         Ok(tried)
     } else {
@@ -115,7 +116,7 @@ mod tests {
         for (field, value) in [
             ("project", json!("acme")),
             ("threads", json!([])),
-            ("threads", json!(vec![Uuid::new_v4(); 9])),
+            ("threads", json!(vec![Uuid::new_v4(); 10])),
             ("files", json!(-1)),
             ("left", json!(null)),
             ("left", json!(["../out"])),

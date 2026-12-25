@@ -567,6 +567,7 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "diagnostics::open_feedback",
         "diagnostics::diagnostics_preview",
         "diagnostics::diagnostics_export",
+        "diagnostics::diagnostics_finish",
         "export_all::export_begin",
         "export_all::export_write",
         "diagnostics::github_recover",
@@ -606,6 +607,7 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "browser::browser_close",
         "browser::browser_pick",
         "browser::browser_console",
+        "browser::browser_check_page",
         "browser::browser_set_profile",
         "browser::browser_forget_profile",
         "browser::browser_stop_agent",
@@ -743,6 +745,15 @@ fn the_browser_opens_only_from_known_places_and_the_web_page_command_takes_only_
         .next()
         .unwrap();
     assert_eq!(export_sig.trim(), "app: AppHandle, state: State<'_, AppState>");
+    // What the window adds to it is a phase, numbers and yes or no: nothing that could hold words.
+    let step = diag_code
+        .split("pub struct FinishStep {")
+        .nth(1)
+        .unwrap()
+        .split('}')
+        .next()
+        .unwrap();
+    assert!(diag_code.contains("pub fn diagnostics_finish(step: FinishStep) {") && !step.contains("String") && !step.contains("Value"));
     // Rust checks the link against the configured backend or Composio. The command takes an app name, never an address.
     let connectors = std::fs::read_to_string(format!("{source}/connectors.rs")).unwrap();
     let code = connectors.split("#[cfg(test)]").next().unwrap();
@@ -1370,13 +1381,13 @@ fn a_cloud_change_takes_only_ids_and_answers_only_numbers() {
 /// get no capability (`preview_windows_get_no_capability_and_their_commands_take_only_the_lane` checks every capability
 /// file names only `main`), so a page reaches no command, plugin or event. Its commands are the main window's and take
 /// the lane, a tab number, an address the person typed (checked by `browser_policy::typed_address`), a console position,
-/// a page width or the profile switch: nothing from a page. Every navigation, new window and download of a tab is decided by Rust.
+/// a page width, a finished app's port or the profile switch: nothing from a page. Every navigation, new window and download of a tab is decided by Rust.
 #[test]
 fn browser_commands_take_only_the_lane_and_plain_words_from_the_main_window() {
     let text = std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/src/browser.rs")).unwrap();
     let code = text.split("#[cfg(test)]").next().unwrap();
     let commands: Vec<&str> = code.split("#[tauri::command]").skip(1).collect();
-    assert_eq!(commands.len(), 16);
+    assert_eq!(commands.len(), 17);
     for command in commands {
         let signature = command.split_once(" fn ").unwrap().1;
         let parameters = signature.split_once('(').unwrap().1.split_once(')').unwrap().0;
@@ -1396,6 +1407,8 @@ fn browser_commands_take_only_the_lane_and_plain_words_from_the_main_window() {
                 "state" | "browsers" => kind.trim().starts_with("State<"),
                 "thread" => kind.trim() == "Uuid",
                 "tab" | "after" => kind.trim() == "u64",
+                // Checked against the finished app's own.
+                "port" => kind.trim() == "u16",
                 "address" => matches!(kind.trim(), "String" | "Option<String>"),
                 "keep" => kind.trim() == "bool",
                 "width" => kind.trim() == "u32",
@@ -1436,9 +1449,9 @@ fn a_browser_tabs_page_stays_out_of_the_main_window_for_tauri() {
         commands,
         [
             "browser_page_open(app: AppHandle, thread: Uuid, address: String)",
-            "browser_page_place(app: AppHandle, thread: Uuid, area: Option<Area>)",
-            "browser_page_picture(app: AppHandle, thread: Uuid)",
-            "browser_page_pop_out(app: AppHandle, thread: Uuid)",
+            "browser_page_place(app: AppHandle, thread: Uuid, tab: Option<u64>, area: Option<Area>)",
+            "browser_page_picture(app: AppHandle, thread: Uuid, tab: Option<u64>)",
+            "browser_page_pop_out(app: AppHandle, thread: Uuid, tab: Option<u64>)",
             "browser_page_close(app: AppHandle, thread: Uuid)",
         ]
     );

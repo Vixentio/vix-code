@@ -770,6 +770,7 @@ pub(crate) async fn thread_resume(
 
 #[tauri::command]
 pub(crate) async fn thread_archive(
+    app: tauri::AppHandle,
     state: State<'_, AppState>,
     terminals: State<'_, Arc<crate::terminal::Terminals>>,
     attachments: State<'_, Arc<crate::attachments::Store>>,
@@ -780,6 +781,8 @@ pub(crate) async fn thread_archive(
     let teardown = session.remove_lane(&state.projects, workspaces.archive(), thread).await?;
     terminals.forget_lane(thread);
     attachments.forget_thread(thread);
+    crate::browser_tabs::leave(&app, thread, None).await;
+    crate::browser::close_unseen(&app, Some(thread));
     Ok(json!({ "teardown": teardown }))
 }
 

@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import type { Lane } from "../src/model/request.ts";
+import { base, version, type Finish } from "../src/model/finish.ts";
+import { needsYouItems, summariseRequest, type Lane, type Request } from "../src/model/request.ts";
+import { requestProgress } from "../src/model/requestProgress.ts";
 import { requestTalk } from "../src/model/requestTalk.ts";
 import { changesByAgent, taskGroups, taskTitle } from "../src/model/requestTasks.ts";
 import type { ChatItem, Thread } from "../src/model/thread.ts";
@@ -63,20 +65,76 @@ test("the same words sent again to an agent are a new message, and another's wor
   assert.equal(requestTalk({ lanes }).filter((entry) => entry.kind === "you").length, 2);
 });
 
-test("agents that start together are one line, and each end is one, in the order they happened", () => {
-  const lanes = [
-    lane("api", "needsReview", {}, [says("s1", "**Added** the route.\nMore.", 9000)], { task: { status: "needsReview", files: 1 } as never }),
-    lane("ui", "failed", {}, [], { createdAt: 3000, task: { status: "failed", failure: { code: "x", message: "It ran out of memory." } } as never }),
-    lane("note", "applying", {}, [says("n1", "Reading.", 200_500)], { createdAt: 200_000 }),
-  ];
-  assert.deepEqual(requestTalk({ lanes }).map((entry) => entry.kind === "started" ? ["started", ...entry.agents.map(({ name }) => name)] : entry.kind === "you" ? [] : [entry.kind, entry.name, entry.words]), [
-    ["started", "API", "UI"], ["failed", "UI", "It ran out of memory."], ["finished", "API", "Added the route."], ["started", "NOTE"],
-  ]);
+test("what an agent answers to the person is said after the message; that it started, planned or finished isn't", () => {
+  const turn = (n: number, at: number): ChatItem => ({ kind: "turn", id: `turn${n}`, thread: "t-api", number: n, at });
+  const done = { task: { status: "needsReview", files: 1 } as never };
+  const planned = lane("api", "needsReview", {}, [says("p", "Here is my plan.", 1500), turn(1, 1600), says("s1", "Built the route.", 2000), turn(2, 2100)], done);
+  assert.deepEqual(requestTalk({ lanes: [planned, lane("ui", "failed")] }), [], "two turns of its own are no news");
+  const asked = lane("api", "needsReview", {}, [says("s1", "Built the route.", 2000), turn(1, 2100), you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500), says("s3", "# Answer\n\nTo keep the order.\n\nMore.", 4000), turn(2, 4100)], done);
+  assert.deepEqual(requestTalk({ lanes: [asked, lane("ui", "applying")] }).map((entry) => (entry.kind === "you" ? ["you", entry.text, entry.to] : [entry.name, entry.text])),
+    [["you", "Why a queue?", ["API"]], ["API", "To keep the order."]]);
+  const still = lane("api", "applying", {}, [you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500)]);
+  assert.equal(requestTalk({ lanes: [still] }).length, 1, "not before it's done");
 });
 
-test("a turn that ended before a follow-up stays said, and the follow-up's end is said after it", () => {
-  const lanes = [lane("api", "complete", {}, [says("s1", "First.", 2000), { kind: "turn", id: "turn1", thread: "t-api", number: 1, at: 2100 }, you("y", "Again", 3000), says("s2", "Second.", 4000)])];
-  assert.deepEqual(requestTalk({ lanes }).slice(1).map((entry) => ("words" in entry ? entry.words : entry.kind)), ["First.", "you", "Second."]);
+const planned = (lanes: Lane[], more: Partial<Request> = {}): Request => ({ id: "r", projectId: "p", phase: "active", mode: "auto", handoffs: [], lanes, updatedAt: 1,
+  proposal: { status: "planned", title: "T", summary: "S", readOnly: false, agents: [] }, ...more } as unknown as Request);
+const wrote = { task: { status: "needsReview", state: "needsReview", files: 1, added: 1, removed: 0 } as never };
+const lines = (request: Request, joins = true) => requestProgress(request, undefined, joins)!.stages.map(({ mark, label, note, count }) => [mark, label, note, count]);
+
+test("a request's progress is a few stages with real counts, however often its agents took a turn", () => {
+  const building = planned([lane("api", "needsReview", {}, [says("a", "x", 1), says("b", "y", 2)], wrote), lane("ui", "applying"), lane("docs", "applying"), lane("note", null, { dependsOnLaneIds: ["ui"], dependsOn: ["UI"] })]);
+  assert.deepEqual(lines(building), [["review", "Plan", "", "4 tasks"], ["running", "Building", "UI and DOCS", "1 of 4"], ["waiting", "Put together", "", ""], ["waiting", "Check", "", ""]]);
+  assert.deepEqual(lines(building, false).map(([, label]) => label), ["Plan", "Building"], "an engine that can't put it together promises nothing");
+  const failed = requestProgress(planned([lane("api", "failed"), lane("ui", "needsReview", {}, [], wrote)]), undefined, true)!;
+  assert.deepEqual([failed.stages[1]!.mark, failed.stages[1]!.count, failed.stuck.map(({ name }) => name), failed.settled], ["failed", "1 of 2", ["API"], false]);
+  const task = { task: "Checkout" };
+  const shared = planned([lane("api", "needsReview", task, [], wrote), lane("ui", "applying", task), lane("docs", "needsReview", {}, [], wrote)]);
+  assert.equal(requestProgress(shared, undefined, true)!.stages[1]!.count, "1 of 2", "a task is done when all of its agents are");
+  assert.equal(requestProgress(planned([lane("api", "applying")]), undefined, true), null, "one agent's own conversation says it");
+});
+
+test("all agents being done isn't a finished request until their work was put together and checked", () => {
+  const lanes = [lane("api", "needsReview", {}, [], wrote), lane("ui", "needsReview", {}, [], wrote)];
+  const none = requestProgress(planned(lanes), undefined, true)!;
+  assert.equal(none.settled, false);
+  assert.equal(none.stages[1]!.label, "Built");
+  const finish = (more: Partial<Finish>): Request => {
+    const request = planned(lanes);
+    return { ...request, finish: { app: "a", phase: "ready", of: version(request), base: base(request), told: 0, rounds: 0, checks: [], checked: true, ...more } };
+  };
+  assert.deepEqual(lines(finish({ phase: "joining" })).at(-2), ["running", "Putting the work together", "", ""]);
+  assert.deepEqual(lines(finish({ phase: "settling", overlaps: ["src/styles.css"] })).at(-2), ["running", "Settling what overlaps", "src/styles.css", ""]);
+  const checking = finish({ phase: "checking", server: true, checks: [{ name: "npm test", role: "test", state: "running" }, { name: "tsc", role: "typecheck", state: "passed" }], checked: false });
+  assert.deepEqual(lines(checking).at(-1), ["running", "Checking", "Starting the app and Tests", "1 of 4"]);
+  const ready = requestProgress(finish({ server: true, started: true, page: { opened: true, blank: false, errors: [] }, checks: [{ name: "npm test", role: "test", state: "passed" }] }), undefined, true)!;
+  assert.deepEqual([ready.settled, ready.summary], [true, "Built 2 tasks · put together · 3 checks passed"]);
+  const unchecked = requestProgress(finish({ server: true, started: true, page: null, checks: null }), undefined, true)!;
+  assert.equal(unchecked.stages.at(-1)!.count, "1 of 2 passed");
+  const stuck = requestProgress(finish({ phase: "needsYou", overlaps: ["src/styles.css"], why: "x" }), undefined, true)!;
+  assert.deepEqual([stuck.settled, stuck.stages.at(-2)!.mark, stuck.stages.at(-2)!.label], [false, "needs-you", "Not put together"]);
+});
+
+test("a final pass that an agent still waits for is shown when it fails or is stopped; one nobody waits for isn't", () => {
+  const failure = { task: { status: "failed", state: "failed", files: 0, added: 0, removed: 0, failure: { code: "limit", message: "The usage limit is reached." } } as never };
+  const writers = [lane("api", "needsReview", {}, [], wrote), lane("ui", "needsReview", {}, [], wrote)];
+  const pass = lane("final", "failed", { name: "Final pass", responsibility: "integrate", dependsOnLaneIds: ["api", "ui"] }, [], failure);
+  const reader = lane("read", null, { writes: false, dependsOn: ["Final pass"], dependsOnLaneIds: ["final"] });
+  const waits = planned([...writers, reader, pass]);
+  assert.deepEqual(needsYouItems(waits).filter(({ kind }) => kind === "failed").map((item) => [item.laneName, "summary" in item && item.summary]), [["Final pass", "The usage limit is reached."]]);
+  const progress = requestProgress(waits, undefined, true)!;
+  assert.deepEqual([progress.stages[1]!.mark, progress.stages[1]!.count, progress.stuck.map(({ name }) => name), progress.lanes.length], ["failed", "2 of 3", ["Final pass"], 4]);
+  const { state, section, counts } = summariseRequest(waits);
+  assert.deepEqual([state.tone, section, counts.failed, counts.blocked, counts.total], ["failed", "needs-you", 1, 1, 4]);
+  const stopped = requestProgress(planned([...writers, reader, { ...pass, started: false, thread: null, cancelled: true }]), undefined, true)!;
+  assert.deepEqual([stopped.stages[1]!.mark, stopped.stuck.map(({ name }) => name)], ["paused", ["Final pass"]]);
+  // The one that waited was stopped too, or nobody ever did: the others' work stands without it.
+  for (const lanes of [[...writers, { ...reader, cancelled: true }, pass], [...writers, pass]]) {
+    const alone = planned(lanes);
+    assert.equal(needsYouItems(alone).some(({ kind }) => kind === "failed"), false);
+    assert.equal(requestProgress(alone, undefined, true)!.stuck.some(({ name }) => name === "Final pass"), false);
+    assert.equal(summariseRequest(alone).counts.failed, 0);
+  }
 });
 
 test("the request's list is there until it's hidden, and in a narrow window only when it's asked for", () => {

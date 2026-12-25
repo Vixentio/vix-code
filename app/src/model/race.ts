@@ -8,7 +8,7 @@
 import { agentVoice } from "./agents.ts";
 import { DEFAULT_AGENT } from "./agentRegistry.ts";
 import type { ArchivedLane } from "./workspaces.ts";
-import type { Lane, LaneAgentChoice, Request } from "./request.ts";
+import { setAside, type Lane, type LaneAgentChoice, type Request } from "./request.ts";
 import { isRunning, type Thread } from "./thread.ts";
 
 export const RACE_MIN = 2;
@@ -67,10 +67,11 @@ export function racing(request: Pick<Request, "race">): boolean {
   return !!request.race && !request.race.winner;
 }
 
-/** The lanes that count for Review and Publish: a decided race's winner alone, else every lane. */
+/** The lanes that count for Review and Publish: a decided race's winner alone, else every lane but a final pass that
+ *  didn't get done or was replaced. */
 export function contenders(request: Pick<Request, "race" | "lanes">): Lane[] {
   const winner = request.race?.winner;
-  return winner ? request.lanes.filter((lane) => lane.id === winner) : request.lanes;
+  return winner ? request.lanes.filter((lane) => lane.id === winner) : request.lanes.filter((lane) => !setAside(lane));
 }
 
 /** A race lane the person didn't pick. */

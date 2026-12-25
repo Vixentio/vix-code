@@ -6,6 +6,9 @@
 //   &browser=stopped      the person stopped it: Let the agent use it again
 //   &browser=keep         the lane keeps its own sign-ins
 //   &browser=refused      a typed file: address refused, said plainly
+//   &browser=waiting      the app's first page is still coming (with state=starting: the app starts)
+//   &browser=failed       the page didn't open: Reload
+//   &browser=window       the tabs are the person's own, in windows
 //   &width=390            how wide the pages are (1200 without it)
 //   &browser=unavailable  a computer without the browser (Windows)
 // `&agents=old`: an engine without laneBrowserV1. Nothing here opens a page.
@@ -18,7 +21,7 @@ import type { Store } from "../store.ts";
 const mode = () => new URLSearchParams(location.search).get("browser");
 
 export const tab = (id: number, url: string, title: string, extra: Record<string, unknown> = {}) =>
-  ({ id, url, title, loading: false, canBack: id === 1, canForward: false, width: Number(new URLSearchParams(location.search).get("width")) || 1200, ...extra });
+  ({ id, url, title, loading: false, canBack: id === 1, canForward: false, width: Number(new URLSearchParams(location.search).get("width")) || 1200, started: extra.loading !== true, failed: false, window: mode() === "window", ...extra });
 
 const TABS = [
   tab(1, "http://127.0.0.1:41000/refunds", "Refunds · Acme admin"),
@@ -40,7 +43,8 @@ export const lanes = new Map<string, Record<string, unknown>>();
 
 export function laneFor(thread: string) {
   const m = mode();
-  const tabs = m === "empty" || m === "refused" ? [] : TABS;
+  const tabs = m === "empty" || m === "refused" ? []
+    : m === "waiting" || m === "failed" ? [tab(1, "http://127.0.0.1:41000/", "", { loading: m === "waiting", failed: m === "failed", canBack: false })] : TABS;
   return {
     thread,
     tabs,
@@ -74,6 +78,8 @@ export function previewBrowserCommand(command: string, args: Record<string, unkn
   switch (command) {
     case "browser_support":
       return mode() === "unavailable" ? { available: false, pick: false, profiles: false } : { available: true, pick: true, profiles: true };
+    case "browser_check_page":
+      return { opened: true, blank: false, errors: [] };
     case "browser_state":
       return lane;
     case "browser_open":
@@ -101,6 +107,10 @@ export function previewBrowserCommand(command: string, args: Record<string, unkn
       const after = Number(args.after) || 0;
       return { entries: args.tab === 1 ? CONSOLE.filter((entry) => entry.seq > after) : [], next: args.tab === 1 ? CONSOLE.length : 0, dropped: 0 };
     }
+    case "browser_reload":
+      return update({ tabs: (lane.tabs as { id: number }[]).map((item) => item.id === args.tab ? { ...item, failed: false, title: "Acme admin" } : item) });
+    case "browser_check_page":
+      return { opened: true, blank: false, errors: [] };
     case "browser_pick":
       return { outcome: "cancelled" };
     default:

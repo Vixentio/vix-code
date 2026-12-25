@@ -5,6 +5,7 @@
 import { agentKindOf, agentVoice, DEFAULT_AGENT, startModel, type AgentKind } from "./agents.ts";
 import { pullTitle } from "./mergeRequest.ts";
 import type { Draft, Publication } from "./publication.ts";
+import { finishOf, making, passing } from "./finish.ts";
 import { FILES_HELD_ROW } from "./cloudFiles.ts";
 import { acrossBlock } from "./across.ts";
 import { withContext } from "./goalContext.ts";
@@ -76,6 +77,13 @@ export interface Lane {
   /** A failed base leaves no running engine thread. Only an explicit decision releases the lane. */
   baseConflict?: string[];
   committedOnly?: boolean;
+  /** A final pass (`isFinalPass`) whose work was made for an older version: a later one took its place. */
+  replaced?: true;
+  /** The agents' work a final pass started with (model/finish.ts `base`): once that changes, its copy is of older work. */
+  holds?: string;
+  /** A final pass the person's reply started, once everyone was done: their words, and what they attached. */
+  asked?: string;
+  attached?: import("./attachments.ts").Attachment[];
   /** The agent this local lane runs on and the model chosen for it (absent: Claude Code on Auto). */
   agent?: AgentKind;
   model?: string | null;
@@ -318,6 +326,8 @@ export interface Request {
   seenAt?: number;
   /** An agent ran the project's app while it worked, so there is one to try. */
   app?: boolean;
+  /** What became of several agents' work once they were done: put together, checked, ready or not (model/finish.ts). */
+  finish?: import("./finish.ts").Finish;
   /** Archived on this computer: out of the sidebar, in Settings › Workspaces until restored. */
   archived?: import("./workspaces.ts").Archived;
 }
@@ -752,7 +762,7 @@ export function startLane(request: Request, laneIdOrThreadId: string, now: numbe
   nextLanes[index] = {
     ...lane,
     started: true,
-    thread: lane.thread ?? newThread(lane.threadId, request.projectId, request.projectName, lane.brief, now, lane.agent, request.attachments),
+    thread: lane.thread ?? newThread(lane.threadId, request.projectId, request.projectName, lane.brief, now, lane.agent, startsWith(request, lane)),
   };
   return {
     ...request, updatedAt: now, lanes: nextLanes,
@@ -760,6 +770,10 @@ export function startLane(request: Request, laneIdOrThreadId: string, now: numbe
     handoffs: [...request.handoffs.filter((item) => item.to !== lane.name), ...handoffs],
   };
 }
+
+/** What was attached for a lane: to the request, and to the reply that started it. */
+export const startsWith = (request: Pick<Request, "attachments">, lane: Pick<Lane, "attached">) =>
+  (request.attachments || lane.attached ? [...(request.attachments ?? []), ...(lane.attached ?? [])] : undefined);
 
 /** An upstream patch excludes its own starting copy. Include its ancestors once, stopping at explicit
  * committed starts. Plan order breaks ties, even if dependencies were named or completed out of order. */
@@ -813,6 +827,9 @@ function laneWords(request: Request, lane: Lane, room: number): string {
       other.started && !isSatisfied(other) && !isFailedOrStopped(other));
     if (parallel.length) lines.push("Parallel lanes, stay out of their areas: " +
       parallel.map((other) => other.name + " (" + (other.areas.join(", ") || other.brief) + ")").join(" · "));
+    // Their work is put together afterwards, line by line: what each adds to the same place is where it goes wrong.
+    if (parallel.length && lane.writes) lines.push("Their work and yours become one. Put what is only yours in files of its own, its styles too, and name them after your part. " +
+      "In a file you all need (a stylesheet, a list of pages, the main file) add only the lines your part needs, and don’t move, reformat or rename what is there.");
   }
   if (!lane.writes) lines.push("Read only. Do not change files.");
   const handoffs = request.handoffs.filter((item) => item.to === lane.name);
@@ -934,6 +951,17 @@ function findUpstreamFailures(lane: Lane, byId: ReadonlyMap<string, Lane>): stri
   }
   return failed;
 }
+
+/** The agent Vix Code added to put the others' work in order (model/finish.ts), rather than one of the plan's. */
+export const isFinalPass = (lane: Pick<Lane, "responsibility" | "cloud">): boolean => lane.responsibility === "integrate" && !lane.cloud;
+
+/** A final pass that failed, was stopped or was replaced: the others' work stands without it. */
+export const setAside = (lane: Lane): boolean => isFinalPass(lane) && (!!lane.replaced || !!lane.gone || isFailedOrStopped(lane));
+
+/** One that failed or was stopped while an agent still waits for its work: that agent never starts, so it's said like any
+ *  other's failure. */
+export const waitedFor = (request: Pick<Request, "lanes">, lane: Lane): boolean =>
+  setAside(lane) && !lane.replaced && request.lanes.some((other) => !other.started && !other.cancelled && other.dependsOnLaneIds.includes(lane.id));
 
 /** Current stage of a lane, taking upstream dependencies into account before start. */
 export function laneStage(lane: Lane, allLanes: readonly Lane[]): LaneStage {
@@ -1096,7 +1124,10 @@ export function needsYouItems(request: Request): NeedsYouItem[] {
     });
   }
 
+  // The agents finished, but their work is still being put together and checked: there is nothing to review yet.
+  const finishing = making(request.finish) || passing(request.finish);
   for (const lane of request.lanes) {
+    if (setAside(lane) && !waitedFor(request, lane)) continue;
     if (lane.baseConflict && !lane.cancelled) {
       urgent.push({
         kind: "baseConflict",
@@ -1142,6 +1173,7 @@ export function needsYouItems(request: Request): NeedsYouItem[] {
     if (!unpublished && (stage === "stopped" || stage === "done") && !openQuestions(thread).length) continue;
 
     if ((stage === "review" || unpublished) && thread.task && !openQuestions(thread).length) {
+      if (finishing) continue;
       reviews.push({
         kind: "review",
         id: `${lane.threadId}:review`,
@@ -1212,6 +1244,10 @@ export function visiblePublication(request: Request): Publication | undefined {
     !request.lanes.some(({ thread }) => thread?.task?.files) ? undefined : publication;
 }
 
+const FINISHING: Partial<Record<import("./finish.ts").FinishPhase, string>> = {
+  joining: "Putting the work together", settling: "Settling what overlaps", checking: "Checking", fixing: "Fixing what the checks found", trying: "Trying the tasks together",
+};
+
 /** Summarises the request's state word, sidebar section and lane counts using `model/words.ts`. */
 export function summariseRequest(request: Request): RequestSummary {
   const counts = {
@@ -1281,6 +1317,7 @@ export function summariseRequest(request: Request): RequestSummary {
   }
 
   for (const lane of request.lanes) {
+    if (setAside(lane) && !waitedFor(request, lane)) { counts.total -= 1; continue; }
     switch (laneStage(lane, request.lanes)) {
       case "done":
         counts.done += 1;
@@ -1354,6 +1391,13 @@ export function summariseRequest(request: Request): RequestSummary {
   // While a coordinator runs it may still start, steer or stop its lanes: the request is running unless one needs the
   // person or failed.
   if (coordinating && state.tone !== "needs-you" && state.tone !== "failed") state = taskStatusWord("");
+
+  // Agents that are done aren't a finished request: their work is put together and checked first.
+  const finish = finishOf(request);
+  if (finish && state.tone !== "failed" && !counts.needsYou) {
+    if (making(finish) || passing(finish)) return { state: taskStatusWord(""), section: "running", counts, detail: FINISHING[finish.phase]! };
+    if (!counts.running && (finish.phase === "needsYou" || finish.phase === "failed")) return { state: taskStatusWord("", "permission"), section: "needs-you", counts, detail: finish.why ?? "" };
+  }
 
   const parts = [`${counts.done} of ${counts.total} done`];
   if (counts.review > 0) parts.push(`${counts.review} needs review`);

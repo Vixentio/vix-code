@@ -1,24 +1,23 @@
-import { StateGlyph } from "@vixentio/ui";
 import type { ReactNode } from "react";
 
 import type { Request } from "../model/request.ts";
-import { requestTalk, type TalkEntry } from "../model/requestTalk.ts";
+import { requestTalk } from "../model/requestTalk.ts";
 import { SentAttachments } from "./Attachments.tsx";
+import { Markdown } from "./Markdown.tsx";
 import { useArrivals } from "./motion.ts";
 import { rightPanel } from "./rightPanel.ts";
 import { useStore } from "./useStore.ts";
 import { Voice } from "./Voice.tsx";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });
-type News = Exclude<TalkEntry, { kind: "you" }>;
-/** Something Vix Code says at a moment (a coordinator's words), beside what the agents did. */
+/** Something Vix Code says at a moment (a coordinator's words), beside what the agents answered. */
 export interface Said { id: string; at: number; node: ReactNode }
 
-/** The middle of a request several agents work on, in the order it happened: the person's messages, Vix Code's words
- *  (`said`), and when agents started and finished, a line each. An agent's line opens it on the right.
- *  `continued`: Vix Code speaks already, so its first lines go under the name above. `brief`: what each agent did is told
- *  under them (ChangeLine), so its line only says that it finished. */
-export function RequestTalk({ request, said = [], continued = false, brief = false }: { request: Request; said?: Said[]; continued?: boolean; brief?: boolean }) {
+/** The middle of a request several agents work on, in the order it happened: the person's messages, what the agents
+ *  answered to them, and Vix Code's words (`said`). How the work goes is one block under it (RunProgress).
+ *  `continued`: Vix Code speaks already, so its first lines go under the name above. */
+export function RequestTalk({ request, said = [], continued = false }: { request: Request; said?: Said[]; continued?: boolean }) {
+  const [, store] = useStore();
   const arrived = useArrivals();
   const all = [...said.map((each) => ({ ...each, kind: "said" as const })), ...requestTalk(request)].sort((a, b) => a.at - b.at);
   // One name over everything Vix Code says between two messages of the person's.
@@ -40,30 +39,17 @@ export function RequestTalk({ request, said = [], continued = false, brief = fal
     return (
       <li key={first.id} className="message">
         {!(continued && index === 0) && <Voice at={first.at} />}
-        <div className="flex flex-col gap-1">
+        <div className="flex flex-col gap-2">
           {entries.map((entry) => (
             <div key={entry.id} className={arrived(entry.id) ? "animate-vx-enter" : undefined}>
-              {entry.kind === "said" ? entry.node : entry.kind !== "you" && <NewsLine request={request} news={brief && entry.kind === "finished" ? { ...entry, words: "" } : entry} />}
+              {entry.kind === "said" ? entry.node : entry.kind === "answer" && <>
+                <button type="button" title="Open this agent’s work" className="font-semibold hover:underline" onClick={() => rightPanel.openAgent(store, request.id, entry.thread)}>{entry.name}</button>
+                <Markdown className="selectable md-talk mt-0.5" text={entry.text} />
+              </>}
             </div>
           ))}
         </div>
       </li>
     );
   })}</>;
-}
-
-const LINE = "flex min-h-6 w-full min-w-0 items-center gap-2 text-left text-fg-secondary";
-const ENDED = { finished: { word: "finished", glyph: "review" }, failed: { word: "failed", glyph: "failed" }, stopped: { word: "stopped", glyph: "paused" } } as const;
-
-function NewsLine({ request, news }: { request: Request; news: News }) {
-  const [, store] = useStore();
-  if (news.kind === "started") return <p className={LINE}><span className="min-w-0">Started {names.format(news.agents.map(({ name }) => name))}</span></p>;
-  const { word, glyph } = ENDED[news.kind];
-  return (
-    <button type="button" title={news.words || undefined} onClick={() => rightPanel.openAgent(store, request.id, news.thread)}
-      className={`${LINE} -mx-1.5 w-[calc(100%+0.75rem)] rounded-row px-1.5 hover:bg-hover`}>
-      <StateGlyph kind={glyph} />
-      <span className="min-w-0 truncate"><strong className="font-semibold text-fg">{news.name}</strong> <span className={news.kind === "failed" ? "text-danger" : ""}>{word}</span>{news.words && `: ${news.words}`}</span>
-    </button>
-  );
 }

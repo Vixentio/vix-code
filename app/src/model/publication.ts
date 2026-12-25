@@ -84,10 +84,13 @@ export function writers(request: Request): Lane[] {
   return contenders(request).filter((lane) => lane.writes && (lane.thread?.task?.files ?? 0) > 0);
 }
 
+/** Cancelled before its agent began (its start, or Stop all): it made nothing. */
+export const neverBegan = ({ cancelled, thread }: Pick<Lane, "cancelled" | "thread">): boolean => !!cancelled && !thread?.task;
+
 export function reviewable(request: Request): boolean {
   return !request.cloud && request.phase === "active" && writers(request).length > 0 &&
-    // A lane cancelled before its agent began (its start, or Stop all) made nothing, so it doesn't hold the others back.
-    contenders(request).every(({ thread, cancelled, cloud, gone }) => (cancelled && !thread?.task) || (!cloud && !cancelled && !gone && thread?.task &&
+    // One that never began doesn't hold the others back.
+    contenders(request).every(({ thread, cancelled, cloud, gone }) => neverBegan({ cancelled, thread }) || (!cloud && !cancelled && !gone && thread?.task &&
       ["needsReview", "complete"].includes(thread.task.status) && !openQuestions(thread).length));
 }
 

@@ -7,9 +7,9 @@ import { commandSpecs, menuState, paletteItems } from "../src/ui/palette/items.t
 import { runCommand } from "../src/ui/palette/run.ts";
 import { covered, pagePlacer, shareOf, type PlacePorts } from "../src/ui/pagePlace.ts";
 
-const lane = (thread: string, url: string, title = "") => ({
+const lane = (thread: string, url: string, title = "", more: object = {}) => ({
   thread, keep: false, stopped: false, active: 1, agent: { using: false, action: null, at: null },
-  tabs: [{ id: 1, url, title, loading: false, canBack: false, canForward: false, width: null }],
+  tabs: [{ id: 1, url, title, loading: false, canBack: false, canForward: false, width: null, started: false, failed: false, window: false, ...more }],
 });
 
 /** The window over a Rust that opens every page, with the calls it got. */
@@ -113,6 +113,76 @@ test("a page in a window of its own leaves the strip, unless it couldn't get one
   other.store.browser.newPage();
   await other.store.browser.popOutPage("b1");
   assert.deepEqual([other.store.get().browser.pages, other.store.get().browser.ui.b1?.error], [["b1"], "Try again."]);
+});
+
+test("a newer app brings its open page up to date without coming to the front, and opens none that is closed", async () => {
+  const calls: unknown[][] = [];
+  const did = (word: string) => async (thread: string, tab: number) => { calls.push([word, thread, tab]); return null; };
+  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show") });
+  await store.browser.openApp("app", 41030, true, false);
+  assert.deepEqual([opened, store.get().browser.pages], [[], []]);
+  await store.browser.openApp("app", 41030, true);
+  store.show({ kind: "new" });
+  await store.browser.openApp("app", 41030, true, false);
+  assert.deepEqual([calls, store.get().view], [[["reload", "app", 1]], { kind: "new" }]);
+});
+
+test("Try it opens the finished app as a tab of the strip, and the next time goes to that tab", async () => {
+  const calls: unknown[][] = [];
+  const did = (word: string) => async (thread: string, tab: number) => { calls.push([word, thread, tab]); return null; };
+  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show") });
+  await store.browser.openApp("app", 41030, true);
+  assert.deepEqual([store.get().browser.pages, store.get().view], [["app"], web("app")]);
+  assert.deepEqual(opened, [["open", "app", "http://127.0.0.1:41030/"]]);
+  store.show({ kind: "new" });
+  await store.browser.openApp("app", 41030, false);
+  assert.deepEqual([store.get().browser.pages, store.get().view, opened.length, calls], [["app"], web("app"), 1, []], "there already");
+  await store.browser.openApp("app", 41030, true);
+  assert.deepEqual(calls, [["reload", "app", 1]], "the server is a new one");
+  await store.browser.openApp("app", 41050, true);
+  assert.deepEqual(opened.at(-1), ["navigate", "app", 1, "http://127.0.0.1:41050/"], "another port since");
+  await store.browser.closePage("app");
+  await store.browser.openApp("app", 41050, false);
+  assert.deepEqual([opened.at(-1), store.get().browser.pages], [["open", "app", "http://127.0.0.1:41050/"], ["app"]], "a closed one opens again");
+});
+
+test("a finished app whose page didn't open is tried again, and pressing twice opens one page", async () => {
+  const calls: unknown[][] = [];
+  let answer = (_: unknown) => {};
+  const { store } = await made({
+    state: async () => null,
+    pageOpen: (thread: string) => { calls.push(["open", thread]); return new Promise((resolve) => { answer = resolve; }); },
+    reload: async (thread: string, tab: number) => { calls.push(["reload", thread, tab]); return null; },
+  });
+  const first = store.browser.openApp("app", 41030, true);
+  await new Promise((resolve) => { setTimeout(resolve, 5); });
+  await store.browser.openApp("app", 41030, false);
+  answer(lane("app", "http://127.0.0.1:41030/", "", { failed: true }));
+  await first;
+  await store.browser.openApp("app", 41030, false);
+  assert.deepEqual(calls, [["open", "app"], ["reload", "app", 1]]);
+});
+
+test("a finished app the person gave a window comes forward there", async () => {
+  const calls: unknown[][] = [];
+  const there = lane("app", "http://127.0.0.1:41030/", "Shop", { window: true });
+  const did = (word: string) => async (...args: unknown[]) => { calls.push([word, ...args]); return there; };
+  const { store } = await made({ state: async () => there, show: did("show"), reload: did("reload") });
+  const before = store.get().view;
+  await store.browser.openApp("app", 41030, true);
+  assert.deepEqual([calls, store.get().browser.pages, store.get().view], [[["show", "app", 1], ["reload", "app", 1]], [], before]);
+});
+
+test("a lane's page is placed, pictured and given a window by its tab, a strip's by its id alone", async () => {
+  const calls: unknown[][] = [];
+  const did = (word: string) => async (...args: unknown[]) => { calls.push([word, ...args]); return null; };
+  const { store } = await made({ pagePlace: did("place"), pagePicture: did("picture"), pagePopOut: did("pop out") });
+  void store.browser.placePage("t1", here, 3);
+  await store.browser.placePage("t1", null, 3);
+  await store.browser.placePage("b1", here);
+  await store.browser.pagePicture("t1", 3);
+  await store.browser.popOut("t1", 3);
+  assert.deepEqual(calls, [["place", "t1", here, 3], ["place", "t1", null, 3], ["place", "b1", here, undefined], ["picture", "t1", 3], ["pop out", "t1", 3]]);
 });
 
 test("the palette and the menu offer a browser tab only where there's a browser, and never in an extra window", async () => {

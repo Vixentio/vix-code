@@ -1,5 +1,5 @@
 // Each lane's browser (src-tauri/src/browser.rs), folded into the one store (store.ts): Rust's view of its tabs, the
-// person's errors and notices, and the console lines read so far. The pages themselves are Rust's windows. And the browser
+// person's errors and notices, and the console lines read so far. The pages themselves are Rust's web views. And the browser
 // tabs of the window's strip (browser_tabs.rs), each with a lane of its own under the tab's id. Never saved.
 
 import type { Failure } from "./ipc.ts";
@@ -95,6 +95,14 @@ export function createBrowsers(
     await api?.pageClose(page).catch(() => undefined);
   };
 
+  /** Goes to an address in the tab: its first opens the page. */
+  const goPage = async (page: string, address: string) => {
+    const tab = shownTab(get().lanes[page]);
+    await run(page, () => (tab ? api!.navigate(page, tab.id, address) : api!.pageOpen(page, address)), true);
+    // Closed while its page was opening: the page goes too.
+    if (!get().pages.includes(page)) await closePage(page);
+  };
+
   return {
     /** A new browser tab of the strip, empty and in front. */
     newPage() {
@@ -104,13 +112,7 @@ export function createBrowsers(
       show(page);
     },
     closePage,
-    /** Goes to an address in the tab: its first opens the page. */
-    async goPage(page: string, address: string) {
-      const tab = shownTab(get().lanes[page]);
-      await run(page, () => (tab ? api!.navigate(page, tab.id, address) : api!.pageOpen(page, address)), true);
-      // Closed while its page was opening: the page goes too.
-      if (!get().pages.includes(page)) await closePage(page);
-    },
+    goPage,
     /** `browser://tab`: a page's own link opened a tab after its own, in front if that page still is. */
     pageOpened(answer: unknown) {
       const opened = parseOpened(answer);
@@ -132,12 +134,44 @@ export function createBrowsers(
       }
     },
 
-    /** Moves the pages in the order asked, each once the one before is done. */
-    placePage(page: string, area: PageArea | null): Promise<void> {
-      moves = moves.catch(() => undefined).then(() => api?.pagePlace(page, area));
+    /** Try it: the finished app's page as a tab of the strip, in front. The one it has is used again, also when the person
+     *  gave it a window of its own. `app`: the tab's id, which is the app's (never an agent's: its own browser goes by that).
+     *  `fresh`: the server just started, so a page that is open shows an older one. Without `front`, only that page is
+     *  brought up to date, where it is. */
+    async openApp(app: string, port: number, fresh: boolean, front = true) {
+      if (!api) return;
+      const inside = () => get().pages.includes(app);
+      if (!inside()) {
+        try {
+          take(await api.state(app));
+        } catch {
+          // Nothing open yet.
+        }
+      }
+      const lane = get().lanes[app];
+      const tab = shownTab(lane);
+      const address = `http://127.0.0.1:${port}/`;
+      if (!front && !tab) return;
+      if (tab && !inside()) {
+        if (front) await run(app, () => api.show(app, tab.id));
+      } else if (front) {
+        if (!inside()) set({ pages: [...get().pages, app] });
+        show(app);
+      }
+      if (!tab) {
+        if (!get().ui[app]?.busy) await goPage(app, address);
+      } else if (devServerTab(lane, port) !== tab.id) await run(app, () => api.navigate(app, tab.id, address));
+      else if (fresh || tab.failed) await run(app, () => api.reload(app, tab.id));
+    },
+
+    /** Moves the pages in the order asked, each once the one before is done. `tab`: a page of the lane `page`. */
+    placePage(page: string, area: PageArea | null, tab?: number): Promise<void> {
+      moves = moves.catch(() => undefined).then(() => api?.pagePlace(page, area, tab));
       return moves;
     },
-    pagePicture: async (page: string) => (await api?.pagePicture(page)) ?? null,
+    pagePicture: async (page: string, tab?: number) => (await api?.pagePicture(page, tab)) ?? null,
+    /** The lane's page in a window of its own. */
+    popOut: (thread: string, tab: number) => run(thread, () => api!.pagePopOut(thread, tab)),
 
     /** Reads what serves pages on this computer now; what was read before stays while it does, and when it can't. */
     async readServers() {

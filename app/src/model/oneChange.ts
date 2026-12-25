@@ -47,6 +47,12 @@ export function checksWord(proofs: readonly (Proof | null)[]): "passed" | "faile
 /** What an agent of the finished change said it did: its own last words, which it writes to whoever asked. */
 export interface Overview { lane: string; name: string; text: string }
 
+/** All of one agent's last message. */
+export function lastWords(request: Pick<Request, "lanes">, thread: string | undefined): string {
+  const text = request.lanes.find((lane) => lane.threadId === thread)?.thread?.items.findLast((item) => item.kind === "agent" && item.text.trim());
+  return text?.kind === "agent" ? text.text.trim() : "";
+}
+
 /** One per agent that changed something and said so, in the request's order. */
 export function overviews(request: Request): Overview[] {
   // Work that only answered changed no file: whoever wrote says what it found.

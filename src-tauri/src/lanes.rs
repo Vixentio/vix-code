@@ -16,7 +16,7 @@ use uuid::Uuid;
 
 use crate::commands::{bounded, mode_word, model_word, AppState};
 use crate::confirm::{self, Confirmations};
-use crate::engine::Session;
+use crate::engine::{Session, REQUEST_LANES};
 use crate::failure::Failure;
 use crate::features::{self, Feature};
 
@@ -65,7 +65,7 @@ const REVIEW_SCOPES: [&str; 4] = ["turn", "agent", "whole", "base"];
 /// The engine answers once it has the change and the agent can run (a whole request is integrated first).
 const REVIEW_DEADLINE: Option<Duration> = Some(Duration::from_secs(120));
 
-/// `thread.review`'s params, checked before the engine sees them: a known scope, a turn with `turn`, one to eight
+/// `thread.review`'s params, checked before the engine sees them: a known scope, a turn with `turn`, one to nine
 /// distinct writers with `whole` (the thread among them), short preferences. A base comparison is never the webview's:
 /// Rust adds it from the lane's copy (`base_diff::review_changes`).
 pub(crate) fn review_params(
@@ -86,7 +86,7 @@ pub(crate) fn review_params(
     if scope == "whole" {
         let writers = threads.unwrap_or_default();
         let distinct: std::collections::HashSet<_> = writers.iter().collect();
-        if !(1..=8).contains(&writers.len()) || distinct.len() != writers.len() || !writers.contains(&thread) {
+        if !(1..=REQUEST_LANES).contains(&writers.len()) || distinct.len() != writers.len() || !writers.contains(&thread) {
             return Err(Failure::invalid("Choose the writers of one request."));
         }
         params["threads"] = json!(writers);
@@ -522,6 +522,10 @@ pub(crate) mod tests {
             json!({ "thread": thread, "scope": "base" })
         );
         review_params(thread, "agent", None, None, Some(&"é".repeat(PREFERENCES_CHARS))).unwrap();
+        // Eight agents and the one that settles what they made; a tenth is nobody's request.
+        let mut writers: Vec<_> = (1..9).map(|_| Uuid::new_v4()).chain([thread]).collect();
+        review_params(thread, "whole", None, Some(&writers), None).unwrap();
+        writers.push(Uuid::new_v4());
         for refused in [
             review_params(thread, "everything", None, None, None),
             review_params(thread, "turn", None, None, None),
@@ -529,7 +533,7 @@ pub(crate) mod tests {
             review_params(thread, "whole", None, None, None),
             review_params(thread, "whole", None, Some(&[other]), None),
             review_params(thread, "whole", None, Some(&[thread, thread]), None),
-            review_params(thread, "whole", None, Some(&[thread; 9]), None),
+            review_params(thread, "whole", None, Some(&writers), None),
             review_params(thread, "agent", None, None, Some(&"x".repeat(PREFERENCES_CHARS + 1))),
             review_params(thread, "agent", None, None, Some("a\0b")),
         ] {

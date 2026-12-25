@@ -104,8 +104,11 @@ pub fn start_params(
         Some(model) => Some(model_word(model)?),
         None => None,
     };
-    if after.len() > 7 || after.contains(&thread) || after.iter().enumerate().any(|(i, id)| after[..i].contains(id)) {
-        return Err(Failure::invalid("Choose up to seven distinct earlier threads."));
+    if after.len() >= crate::engine::REQUEST_LANES
+        || after.contains(&thread)
+        || after.iter().enumerate().any(|(i, id)| after[..i].contains(id))
+    {
+        return Err(Failure::invalid("Choose up to eight distinct earlier threads."));
     }
     let mut params = json!({
         "thread": thread,
@@ -121,6 +124,25 @@ pub fn start_params(
         params["after"] = json!(after);
     }
     Ok(params)
+}
+
+/// `thread.start`'s `settle` (`settlesV1`): the lane starts from what the lanes in `after` made, put together also where
+/// they changed the same lines.
+fn settle_param(params: &mut Value, settle: bool, engine: crate::features::Availability) -> Result<(), Failure> {
+    if !settle {
+        return Ok(());
+    }
+    if engine != crate::features::Availability::Available {
+        return Err(Failure::new(
+            "protocolMismatch",
+            "Update the engine to settle what the agents made.",
+        ));
+    }
+    if params.get("after").is_none() {
+        return Err(Failure::invalid("Choose the agents whose work is settled."));
+    }
+    params["settle"] = json!(true);
+    Ok(())
 }
 
 /// A path inside the agent's change: relative, no parent steps, bounded.
@@ -768,6 +790,7 @@ pub async fn thread_start(
     mode: String,
     model: Option<String>,
     after: Option<Vec<Uuid>>,
+    settle: Option<bool>,
     agent_name: Option<String>,
     start_point: Option<crate::start_point::StartPoint>,
     trusted_sha256: Option<String>,
@@ -812,6 +835,7 @@ pub async fn thread_start(
         asked.map_err(confirm::bypass_declined)?;
     }
     let session = state.engine.session().await?;
+    settle_param(&mut params, settle == Some(true), session.features.settles)?;
     if let Some(team) = team {
         let reviews = session.features.mac_review == crate::features::Availability::Available;
         params["team"] = team_block(&state, &project, &team, reviews).await?;
@@ -1259,12 +1283,25 @@ mod tests {
     fn starts_preserve_plan_order_and_reject_invalid_upstreams() {
         let thread = Uuid::new_v4();
         let start = |after: &[Uuid]| start_params(&project(), thread, "Do it", "auto", None, after, None);
-        let ids: Vec<_> = (0..8).map(|_| Uuid::new_v4()).collect();
+        let ids: Vec<_> = (0..9).map(|_| Uuid::new_v4()).collect();
         assert!(start(&[]).unwrap().get("after").is_none());
-        assert_eq!(start(&ids[..7]).unwrap()["after"], json!(ids[..7]));
+        assert_eq!(start(&ids[..8]).unwrap()["after"], json!(ids[..8]));
         for invalid in [&ids[..], &[thread], &[ids[0], ids[0]]] {
             assert_eq!(start(invalid).unwrap_err().reason, "invalidInput");
         }
+    }
+
+    #[test]
+    fn a_start_settles_only_after_other_lanes_and_with_an_engine_that_does() {
+        use crate::features::Availability::{Available, Engine};
+        let after = json!({"after":[Uuid::new_v4()]});
+        let settled = |settle, mut params: Value, engine| settle_param(&mut params, settle, engine).map(|_| params);
+        assert_eq!(settled(true, after.clone(), Available).unwrap()["settle"], true);
+        for engine in [Available, Engine] {
+            assert_eq!(settled(false, after.clone(), engine).unwrap(), after);
+        }
+        assert_eq!(settled(true, after, Engine).unwrap_err().reason, "protocolMismatch");
+        assert_eq!(settled(true, json!({}), Available).unwrap_err().reason, "invalidInput");
     }
 
     #[test]

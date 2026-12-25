@@ -30,7 +30,9 @@ The scenarios are listed in the header comment of `app/src/preview/preview.ts`, 
   tabs of the strip (`terminal.ts`). `scripts/check-terminal-fit-webkit.swift` measures the terminals in real WebKit.
 - `&web=empty|page|linked|menu|refused` on any of them: a browser tab of the strip, with a drawing where the system would
   draw the page (`browserTabs.ts`). `xcrun swift scripts/check-browser-tab-webkit.swift` makes the moves the app makes with
-  a page's view in real AppKit and WebKit.
+  a page's view in real AppKit and WebKit, and `xcrun swift scripts/check-agent-page-webkit.swift` shows that a page nobody
+  sees goes on drawing, which an agent's needs. `&browser=agent|waiting|failed|window` on `environment` shows a lane's
+  Browser view (`browser.ts`).
 - `plan`, `lanes`, `agents`: a plan to approve, an approved plan's lanes and the agent picker. `&open=lane` opens an
   agent on the right, `&tab=terminal` a scripted terminal (`terminal.ts`), `&tab=raw` the raw view, `&turns=1` three turns with
   checkpoints (`turns.ts`: `&rewind=confirm|done`, `&diff=turn`), `&notify=1` the notifications the attention rule

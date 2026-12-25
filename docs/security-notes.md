@@ -1025,12 +1025,12 @@ preview in the browser, and the Environment row says so.
 Each lane has a browser of its own (macOS; `src-tauri/src/browser.rs`, rules in `browser_policy.rs`) for the person to
 see what they made and for the lane's Claude Code agent to drive. Its pages can be any web page, so they are untrusted,
 and they never go into the main window's page. A browser tab in the window's strip is the same browser, drawn in the main
-window (*A browser tab in the window* below).
+window (*A browser tab in the window* below), and so is a page an agent opened (*A page an agent opened*).
 
 - **No access to the app.** Each tab is a native window labelled `browser-<lane>-<tab>` (one exact form, `tab_of`) that
   no capability file names, so its page reaches no app command, plugin command or event, as with the preview window
-  (`tests/capabilities.rs` checks every capability file names only `main`). A lane's tabs (at most 8) are merged into
-  one native tabbed window. The controls are the main window's Browser view; each command takes the lane, a tab
+  (`tests/capabilities.rs` checks every capability file names only `main`). A lane's tabs (at most 8) that have a window
+  to see are merged into one native tabbed window. The controls are the main window's Browser view; each command takes the lane, a tab
   number, an address the person typed, a console position, a page width or the profile switch (pinned in `tests/capabilities.rs`).
 - **Where a tab may go.** Every navigation, in every frame, is decided by `navigation_allowed`: `http` and `https` (no
   user or password), `about:blank`/`about:srcdoc` and a page's own `blob:`; never `file:`, `data:`, `javascript:`,
@@ -1047,6 +1047,14 @@ window (*A browser tab in the window* below).
   confirm with Cancel, prompt with nothing, so nothing waits), the newest 300, in memory. It sends nothing anywhere.
   The page can read and change it, so what is read from it is the page's words: Rust refuses it past 512 KB, keeps
   listed levels and one line of at most 500 characters each, and the window shows it as text.
+- **A page an agent opened** has no window anyone sees (`shows_window`): it never comes forward and takes no key. WebKit
+  stops drawing a page whose window isn't on the screen's list, so while the agent uses it that window is on it, behind
+  every other, fully transparent and without clicks (`macos::unseen`; `scripts/check-agent-page-webkit.swift` shows both).
+  90 seconds after the agent's last call it goes off the list. The lane's Browser view draws the page as a browser tab's
+  is drawn (below), at the size it has and only smaller (`fitted`), so what the agent sees doesn't depend on whether
+  someone looks. Another view, or a hidden main window, gives it back to its own window. The person can click and type in
+  it there, as in any of the lane's tabs. Only their button gives it a window to see (`browser_page_pop_out`). Its page
+  can draw anything in its area; the address row over it is the window's own. Archiving the lane closes it.
 - **Agents.** The engine lists the `vixentio_web_*` tools only on Claude Code lanes in their execute phases and decides
   each call with the guard in the lane's permission mode (the engine's `LaneBrowser.swift`): Auto runs reads, actions
   and loopback addresses and asks once per other origin (Always allow is a project rule); Always Ask asks every
@@ -1083,6 +1091,14 @@ window (*A browser tab in the window* below).
   - Bookmarks and the pages visited lately (tabs, and a lane's pages while its agent isn't using them) are kept in the
     window's own storage on this computer (`model/browserPlaces.ts`). What follows # is dropped, and an address with a
     name, a password, a key-like parameter or a long key in its path isn't kept.
+- **A look at the finished app** (`browser_check_page`). Vix Code opens the page of a request's finished app once, unseen,
+  to say whether it opened, shows anything and had errors. The window names the app and its port, and Rust takes only the
+  port that app's server has. The page is one hidden tab for each app, in a lane with a random id that no agent's call and
+  no command of the window can name, with storage in memory; it closes when the app stops. Only that page has a second
+  script (`browser_check.js`): what the page asks its own address for and doesn't get joins its console's errors, and
+  the page itself is asked for once more, since WebKit doesn't say what it was answered with. The window gets two
+  yes-or-no words and at most five errors of 300 characters, cleaned as the console's lines are: the page's words, shown
+  as text.
 - **A cloud result's change, taken here** (`cloud_change.rs`). The window names the project, the request, its run and the
   digest of the kept copy; Rust asks the server (`changeTake`, a `RUST_SHARING_ACTIONS` action the page can't send), which
   checks the person's role, the request's audience and the feature switch on every call. The page gets an id and how many
@@ -1122,15 +1138,19 @@ window (*A browser tab in the window* below).
   carries one. The window reads pictures by the engine's ids (`thread_proof`, `thread_proof_picture`,
   `project_proof`, pinned in `tests/capabilities.rs`) and draws them only as images from `data:` addresses. The agent's
   line about a picture is shown as plain text. A picture shows what the app showed, private data included.
-- **An agent starting the lane's dev server.** `start_server`, and `open` without an address, take no command and no
+- **An agent starting the lane's dev server.** `start_server` and `open` without an address take no command and no
   argument: Rust runs the same Start as the person's button (`environments.rs` › `start_for_agent`), so only the dev
   command of the project's own file, as the person approved it by its digest. A file they haven't approved, or that
   changed since, is refused with words that send the agent to the person, and nothing runs. The digest doesn't cover the
   script behind `npm run dev`, which comes from the copy's `package.json`: the engine compares the copy's scripts with
   the project's own, and Auto asks when they differ, can't be told or setup will run, with the commands and scripts on
   the card. Always Ask always asks; Bypass doesn't. A server the person stopped stays stopped: an agent's start is
-  refused until the person starts it (remembered while the app runs). The call waits up to about two minutes; a server that fails answers with the last lines it
-  wrote, as the engine redacted them. The server stays the lane's: the person sees it and stops it as before.
+  refused until the person starts it (remembered while the app runs). Going to the lane's own address is another call: the
+  engine lets the agent go there without saying what a server would run, so that never counts as a yes to one
+  (`own_server`). A stopped server stays stopped and the answer says which call starts it, one that is starting is waited
+  for, and only in Bypass Permissions, where nothing is asked, does the address start it. The calls that start one wait up
+  to about two minutes (17 seconds for an address, which the engine waits less for); a server that fails answers with the
+  last lines it wrote, as the engine redacted them. The server stays the lane's: the person sees it and stops it as before.
 - **What an agent's actions run.** Vix Code's own fixed script (`browser_page.js`) through `callAsyncJavaScript` in a
   content world of its own (`VixCodeBrowser`), with plain string arguments only; the page can't see or call it. It
   reads an accessibility-like tree (at most 600 lines, refs kept in its own world; every word of the page is quoted, a
@@ -1138,7 +1158,10 @@ window (*A browser tab in the window* below).
   option of a drop-down list, drags one element onto another, presses one of 14 keys and scrolls with events dispatched in the page (untrusted events: a page that requires trusted input won't
   respond, and styles only CSS `:hover` shows don't appear). It never reads the value of, types into or chooses in a password, payment or one-time code field (type, autocomplete
   and names checked at the moment of typing), never clicks a file chooser, and never fetches, opens windows or reads
-  storage. Back and forward are WebKit's own; the picture is `takeSnapshotWithConfiguration` of what the tab shows, a
+  storage. A page's own button can open a chooser too, and the system's panel stops the whole app. So the page's question
+  for files stops at Vix Code (`browser_files.rs`, before Tauri's delegate): it reaches the panel only from a page the
+  person can see, and not within five seconds of what the agent did there, which is how long WebKit takes a page's step
+  for that click. Otherwise the page hears that nothing was chosen and the agent that files are the person's. Back and forward are WebKit's own; the picture is `takeSnapshotWithConfiguration` of what the tab shows, a
   JPEG of at most 600 KB. No `evaluate` tool exists: a model-written script would be code Vix Code runs for the model.
 - **The person sees it and can stop it.** While an agent is using the lane's browser, every tab's title says so, a ring
   marks each click and field (Vix Code's overlay, no pointer events, removed before any picture), and the Browser view
@@ -1857,6 +1880,11 @@ address, so two things are worked out on this computer:
 (Claude Code, Codex, OpenCode, Gemini CLI and others) that the person installed, so their new models show up. That runs
 installers on the person's computer, with their files, keys and network, so it is written down here what decides them.
 
+A computer can have several copies of one agent. The newest runs, is shown and is updated (`agent_install.rs`; the engine's
+`InstalledProgram` has the same rule): its version is read from its npm package or from the folder its installer named after
+it, and nothing is started for that. Only the folders of the login shell's PATH and the agents' usual ones are looked in, and for
+Claude Code also those of Node's version managers. A first copy that doesn't say its version stays.
+
 **What runs.** One of these, as a program and its words, never through a shell. Everything in it comes from the table in
 `agent_install.rs`, but for the paths of the package manager and of its own folder, which come from this computer:
 
@@ -2093,6 +2121,9 @@ with them.
 - On the person's own lanes with Claude Code, Auto asks before a deletion, a secret file, and a command that sends something or acts
   outside the project (publishing, other people's servers, `curl -X POST`). Reading files elsewhere on the computer, inline code, a
   command Vix Code can't follow and a plain download run. A command it can't follow still asks when it names anything dangerous.
+- A file the agent made itself in this task goes without a question (0.2.1): one that wasn't there when the task began, that the
+  person never changed, and that no file of the project was moved into. A command that also moves something asks, and so does
+  everything after Vix Code was restarted, as it can't tell anymore. Whole folders and wildcards are refused as before.
 - This rests on the sandbox, not on reading the command: the agent and everything it starts can't read keys, sign-ins or `.env`
   files, and can't write outside its copy. Where the sandbox isn't on, Auto asks as before. Requests from teammates on a hosted
   Mac ask as before.

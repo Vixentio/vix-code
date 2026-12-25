@@ -33,6 +33,8 @@ export const PLAN_LIMITS = {
   choicesMax: 4,
   choice: 80,
   instruction: 4_000,
+  tries: 5,
+  try: 160,
   contextTitle: 300,
   contextDescription: 1_000,
   contextText: 24_000,
@@ -58,7 +60,8 @@ export interface PlannedAgent {
 export type PlanProposal =
   | { status: "one_agent"; title: string; summary: string; readOnly: boolean }
   | { status: "unclear"; title: string; question: string; choices: PlanChoice[] }
-  | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[] };
+  /** `tries`: what should work across the tasks once their work is together, for a request whose parts depend on each other. */
+  | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[]; tries?: string[] };
 
 export class PlanValidationError extends Error {
   readonly reason = "validation_failed" as const;
@@ -175,7 +178,7 @@ export function briefWarning(brief: string): string | null {
   return null;
 }
 
-const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents"]);
+const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents", "tries"]);
 const ALLOWED_CHOICE_KEYS = new Set(["label", "recommended"]);
 const ALLOWED_AGENT_KEYS = new Set(["task", "name", "responsibility", "brief", "depends_on", "areas"]);
 
@@ -248,6 +251,17 @@ function parseChoices(value: unknown): PlanChoice[] {
   const recommendedCount = choices.filter((c) => c.recommended).length;
   if (recommendedCount !== 1) fail("A question must recommend exactly one choice.");
   return choices;
+}
+
+/** What to try once the tasks are one app. It's advice: a line that can't be used is left out, never the plan. */
+function parseTries(value: unknown): string[] {
+  return (Array.isArray(value) ? value : []).flatMap((each) => {
+    try {
+      return [checkedText(each, "try", PLAN_LIMITS.try)];
+    } catch {
+      return [];
+    }
+  }).slice(0, PLAN_LIMITS.tries);
 }
 
 /**
@@ -373,6 +387,7 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
     done.add(ready.name);
   }
 
+  const tries = parseTries(value.tries);
   // Read-only for a plan is determined strictly by roles, never by the model's boolean (`schemas.ts:1043`).
   return {
     status,
@@ -380,6 +395,7 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
     summary,
     readOnly: writers === 0,
     agents,
+    ...(writers > 1 && tries.length ? { tries } : {}),
   };
 }
 

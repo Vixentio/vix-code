@@ -3,8 +3,9 @@
 //! - **Send feedback** opens a new GitHub issue on `Vixentio/vix-code` in the system browser with only the
 //!   app version, engine version and macOS version filled in. The command takes nothing from the webview.
 //! - **Export diagnostics** builds a plain-text report from allowlisted fields only (versions, OS, engine state,
-//!   sanitized agent names and versions, and recent error codes with UTC timestamps) so the person can read it first
-//!   and save it through the native file dialog. Project names, paths, prompts, messages, code, emails, tokens and
+//!   sanitized agent names and versions, recent error codes with UTC timestamps, and the steps from agents that are done
+//!   to finished work: what was reached when, in counts) so the person can read it first and save it through the native
+//!   file dialog. Project names, paths, prompts, messages, code, emails, tokens and
 //!   addresses never enter the report.
 //! - **GitHub CLI recovery** (`github_recover`) re-checks `gh auth status` and launches the fixed Terminal recovery
 //!   command (`brew install gh` or `gh auth login --web`) for Getting started.
@@ -65,6 +66,97 @@ impl ErrorLog {
 fn error_log() -> &'static Mutex<ErrorLog> {
     static LOG: OnceLock<Mutex<ErrorLog>> = OnceLock::new();
     LOG.get_or_init(|| Mutex::new(ErrorLog::default()))
+}
+
+/// Keep at most this many steps of finishing requests in memory: a few requests' worth.
+const MAX_FINISH_STEPS: usize = 80;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum FinishPhase {
+    Joining,
+    Settling,
+    Checking,
+    Fixing,
+    Trying,
+    Ready,
+    NeedsYou,
+    Failed,
+    Stopped,
+}
+
+/// Where a request's work is on its way from agents that are done to finished work (app/src/model/finish.ts). Only a
+/// phase, numbers and yes or no: there is nowhere in it for words, a name or a path.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct FinishStep {
+    /// The run's own random id.
+    app: uuid::Uuid,
+    phase: FinishPhase,
+    /// How many times the final pass was sent to repair it.
+    rounds: u8,
+    /// Files several agents changed at the same place, and files where both changes were kept.
+    overlaps: u16,
+    kept: u16,
+    passed: u16,
+    failed: u16,
+    not_run: u16,
+    /// Its server's port, and whether it answered.
+    port: Option<u16>,
+    answered: Option<bool>,
+}
+
+fn finish_log() -> &'static Mutex<VecDeque<(u64, FinishStep)>> {
+    static LOG: OnceLock<Mutex<VecDeque<(u64, FinishStep)>>> = OnceLock::new();
+    LOG.get_or_init(|| Mutex::new(VecDeque::new()))
+}
+
+/// Notes a step for Diagnostics export; it is never sent anywhere.
+#[tauri::command]
+pub fn diagnostics_finish(step: FinishStep) {
+    if let Ok(mut log) = finish_log().lock() {
+        if log.len() >= MAX_FINISH_STEPS {
+            log.pop_front();
+        }
+        log.push_back((now_unix_secs(), step));
+    }
+}
+
+/// One line per step, each with how long the one before it took.
+fn finish_lines(steps: &[(u64, FinishStep)]) -> Vec<String> {
+    steps
+        .iter()
+        .enumerate()
+        .map(|(index, (at, step))| {
+            let mut line = format!("{}  {}  {:?}", format_utc(*at), &step.app.simple().to_string()[..8], step.phase);
+            if let Some((before, _)) = steps[..index].iter().rev().find(|(_, earlier)| earlier.app == step.app) {
+                line.push_str(&format!(", {} s after the step before", at.saturating_sub(*before)));
+            }
+            if step.rounds > 0 {
+                line.push_str(&format!(", repairs {}", step.rounds));
+            }
+            if step.overlaps + step.kept > 0 {
+                line.push_str(&format!(", files that overlap {}, kept both {}", step.overlaps, step.kept));
+            }
+            if step.passed + step.failed + step.not_run > 0 {
+                line.push_str(&format!(
+                    ", checks {} passed {} failed {} not run",
+                    step.passed, step.failed, step.not_run
+                ));
+            }
+            if let Some(port) = step.port {
+                line.push_str(&format!(
+                    ", port {port}{}",
+                    match step.answered {
+                        Some(true) => " answered",
+                        Some(false) => " didn't answer",
+                        None => "",
+                    }
+                ));
+            }
+            line
+        })
+        .collect()
 }
 
 fn now_unix_secs() -> u64 {
@@ -370,6 +462,7 @@ pub(crate) struct DiagnosticsSnapshot {
     pub engine_status: EngineStatus,
     pub agents: Option<Vec<AgentDiag>>,
     pub recent_errors: Vec<ErrorRecord>,
+    pub finish_steps: Vec<(u64, FinishStep)>,
 }
 
 /// Renders the diagnostics report as plain text. Every field is allowlisted or sanitized; never includes project names,
@@ -392,7 +485,7 @@ pub(crate) fn format_report(snapshot: &DiagnosticsSnapshot) -> String {
     let mut out = String::new();
     out.push_str("Vix Code diagnostics\n");
     out.push_str(&format!("Generated: {}\n", format_utc(snapshot.generated_at_secs)));
-    out.push_str("Includes versions, system info, engine state, agent names and versions, and recent error codes with times.\n");
+    out.push_str("Includes versions, system info, engine state, agent names and versions, recent error codes with times, and the steps of finishing a request in counts.\n");
     out.push_str("Never includes project names, paths, prompts, messages, code, emails, tokens or addresses.\n\n");
 
     out.push_str("Versions\n");
@@ -462,6 +555,14 @@ pub(crate) fn format_report(snapshot: &DiagnosticsSnapshot) -> String {
         }
     }
 
+    out.push_str("\nFinishing requests\n");
+    if snapshot.finish_steps.is_empty() {
+        out.push_str("None recorded.\n");
+    }
+    for line in finish_lines(&snapshot.finish_steps) {
+        out.push_str(&format!("{line}\n"));
+    }
+
     out
 }
 
@@ -487,6 +588,7 @@ async fn collect_report(state: &AppState) -> String {
         engine_status,
         agents,
         recent_errors,
+        finish_steps: finish_log().lock().map(|log| log.iter().copied().collect()).unwrap_or_default(),
     };
     format_report(&snapshot)
 }
@@ -642,6 +744,47 @@ mod tests {
     }
 
     #[test]
+    fn finishing_steps_say_what_was_reached_when_and_take_no_words() {
+        let step = |value: Value| serde_json::from_value::<FinishStep>(value);
+        let app = "1a2b3c4d-0000-4000-8000-000000000001";
+        let base = json!({"app": app, "phase": "joining", "rounds": 0, "overlaps": 0, "kept": 0, "passed": 0, "failed": 0, "notRun": 0});
+        let with = |change: Value| {
+            let mut value = base.clone();
+            value.as_object_mut().unwrap().extend(change.as_object().unwrap().clone());
+            value
+        };
+        let lines = finish_lines(&[
+            (1_797_883_100, step(base.clone()).unwrap()),
+            (
+                1_797_883_104,
+                step(with(json!({"phase": "settling", "rounds": 1, "overlaps": 1, "kept": 2}))).unwrap(),
+            ),
+            (
+                1_797_883_164,
+                step(with(
+                    json!({"phase": "needsYou", "rounds": 2, "passed": 3, "failed": 1, "port": 41090, "answered": true}),
+                ))
+                .unwrap(),
+            ),
+        ]);
+        assert_eq!(lines[0], "2026-12-21T19:58:20Z  1a2b3c4d  Joining");
+        assert_eq!(
+            lines[1],
+            "2026-12-21T19:58:24Z  1a2b3c4d  Settling, 4 s after the step before, repairs 1, files that overlap 1, kept both 2"
+        );
+        assert_eq!(lines[2], "2026-12-21T19:59:24Z  1a2b3c4d  NeedsYou, 60 s after the step before, repairs 2, checks 3 passed 1 failed 0 not run, port 41090 answered");
+        for refused in [
+            json!({"why": "src/payroll.ts"}),
+            json!({"phase": "Rewrite the payroll"}),
+            json!({"app": "/Users/ada/shop"}),
+            json!({"port": "ghp_1"}),
+            json!({"passed": -1}),
+        ] {
+            assert!(step(with(refused.clone())).is_err(), "should refuse {refused}");
+        }
+    }
+
+    #[test]
     fn diagnostics_report_never_leaks_projects_paths_prompts_messages_code_emails_tokens_or_addresses() {
         // A state full of sensitive canary strings across every possible input surface.
         let project_name = "ApolloSecretBilling";
@@ -738,6 +881,7 @@ mod tests {
             engine_status: dirty_status,
             agents: Some(parse_agents_for_diagnostics(&dirty_agents)),
             recent_errors: clean_log.snapshot(),
+            finish_steps: vec![],
         });
 
         // Expected safe content is present.
