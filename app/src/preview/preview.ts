@@ -33,6 +33,7 @@
 //                     &ai=done|running|failed|empty|secret|older and &prefs=1 for an AI review: preview/aiReview.ts;
 //                     &proof=pictures|stale|none|failed|unknown|unsupported|older for proof: preview/proof.ts;
 //                     &walk=… for a walkthrough of the change (also with ?preview=race): preview/walkthrough.ts)
+//                     &app=ready|starting|failed|conflict for the finished message, with the app the agents made together;
 //                     &tools=1 shows a review with two hunks. &tools=stale refuses the confirmation.
 //                     &revert=1|all|kept|old reverts files and hunks, and undoes it (preview/revert.ts).
 //                     &comments=1: the person's own comments from the round before, on their lines (preview/review.ts).
@@ -372,6 +373,12 @@ const refunds = {
       areas: ["Credit note email"], depends_on: ["Refund API"] },
   ],
 };
+
+// `&shared=1` (plan, lanes, review): two agents on one task, the others on their own.
+if (new URLSearchParams(globalThis.location?.search ?? "").get("shared") === "1") {
+  const tasks = ["Refund part of an EU order", "Refund part of an EU order", "Cover rounding with tests", "Check the credit note’s totals"];
+  refunds.agents.forEach((agent, index) => Object.assign(agent, { task: tasks[index] }));
+}
 
 // `&many=1` (plan, lanes): seven agents, the most a local plan with writers holds (PLAN_LIMITS), one named in 40
 // characters, the planner's longest: for the conversation's rows and the agent on the right.
@@ -1335,6 +1342,7 @@ export function installPreview(): string {
       revertFile: revertScene() === "old" ? "engine" : "available",
       contextUsage: "available",
       folderTry: "available",
+      finishedApp: "available",
       lineAuthors: "available",
       laneFolders: "available",
       teardown: "available",
@@ -1878,6 +1886,17 @@ export function installPreview(): string {
           clearTimeout(starting.get(String(a.thread)));
           environments.delete(String(a.thread));
           return null;
+        // `&app=ready|starting|failed|conflict` on ?preview=review: what the agents made together, as one app.
+        case "request_run_app": {
+          const app = String(a.app), scene = search.get("app");
+          if (scene === "conflict") throw { reason: "baseConflict", message: "The changes conflict.", files: ["src/lib/refunds.ts"] };
+          const lane = { copy: "/preview/finished", port: 41_090, preview: "http://127.0.0.1:41090" };
+          environments.set(app, lane);
+          play(app, [[0, "environment.state", { ...lane, state: "starting" }]]);
+          if (scene === "failed") play(app, [[50, "environment.state", { ...lane, state: "failed", lines: ["> vite --port 41090", "Error: Cannot find module './refunds'"] }]]);
+          else if (scene !== "starting") play(app, [[300, "environment.state", { ...lane, state: "running" }]]);
+          return null;
+        }
         case "environment_stop":
         case "environment_start": {
           const thread = String(a.thread);
@@ -2594,6 +2613,20 @@ async function seedScenario(store: Store, scenario: string) {
         });
       });
       store.follow(id, lanes[1]!.threadId);
+      if (search0.has("app")) {
+        const words = [
+          "Support can pick items or type an amount, and the refund goes to the card the order was paid with.",
+          "The refund dialog now has two choices:\n\n- **Items**, with a quantity for each\n- **Amount**, up to what is left to refund",
+          "VAT is worked out again for the refunded part only, for every EU rate we charge.",
+          "The customer gets a credit note by email with the refunded items and the new total.",
+        ];
+        lanes.forEach(({ threadId: thread }, index) => store.notification("thread.activity", { thread, kind: "narration", text: words[index % words.length] }));
+        const port = 41_010, thread = lanes[1]!.threadId;
+        store.environment.known(thread);
+        store.notification("environment.state", { thread, state: "running", port, preview: `http://127.0.0.1:${port}` });
+        await store.apps.settled(id);
+        return;
+      }
       if (search0.get("comments") === "1") seedComments(store, lanes[1]!.threadId);
       if (search0.get("diff") === "base") store.checkpoints.setScope(lanes[1]!.threadId, "base");
       if (revertScene()) await Promise.all(threads.map((thread) => store.checkpoints.load(thread)));

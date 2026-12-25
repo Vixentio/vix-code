@@ -1,7 +1,7 @@
 import { useWindow } from "@vixentio/ui/window";
 import { Button, OBJECT, PICKER_SM, Segmented, Select, StateGlyph, StatusDot, type Tone } from "@vixentio/ui";
 import { ArrowUpRight, ChevronDown, Cloud, Laptop } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 
 import {
   CAP_RANGE, CREDIT_NAME, formatVix, modelLabel, modelsForBackend, PLAN_BACKENDS, planAddsIntegration,
@@ -17,7 +17,7 @@ import { Composer } from "./Composer.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
 import { PlanThinking, Said } from "./PlanThinking.tsx";
-import { planReason } from "../model/plan.ts";
+import { byTask, planReason } from "../model/plan.ts";
 import { useAppeared } from "./motion.ts";
 import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
@@ -210,7 +210,7 @@ export function RequestPlan({ request }: { request: Request }) {
               // The proposal waiting for Approve is one object: its agents as rows, then where it runs and the buttons.
               <div className={`${OBJECT} mt-1 px-4 pb-3`}>
                 <ol className="divide-y divide-hairline">
-                  {proposal.agents.map((agent) => {
+                  {byTask(proposal.agents).flatMap(({ task, agents }) => agents.map((agent, index) => ({ agent, task, on: agents.length, index }))).map(({ agent, task, on, index }) => {
                     const setting = agentSettings[agent.slug] ?? {};
                     const backend: PlanBackend = setting.backend ?? "claude-code";
                     const availableModels = modelsForBackend(backend, accessForSelected);
@@ -219,7 +219,12 @@ export function RequestPlan({ request }: { request: Request }) {
                     const local = laneAgentChoice(request, agent.slug);
                     const localState = agentState(local.agent, state.agents, request.mode);
                     return (
-                      <li key={agent.slug} className="flex items-start gap-2 py-3">
+                      <Fragment key={agent.slug}>
+                      {on > 1 && index === 0 && <li className="flex items-baseline gap-2 border-b-0 pt-3">
+                        <strong className="min-w-0 flex-1 font-semibold">{task}</strong>
+                        <span className="shrink-0 text-xs text-fg-secondary">{on} agents</span>
+                      </li>}
+                      <li className={`flex items-start gap-2 py-3 ${on > 1 ? `pl-5 ${index < on - 1 ? "border-b-0 pb-1" : ""}` : ""}`}>
                         <span className="pt-[3px]"><StateGlyph kind="waiting" /></span>
                         <div className="selectable min-w-0 flex-1">
                           <div className="flex gap-2">
@@ -276,6 +281,7 @@ export function RequestPlan({ request }: { request: Request }) {
                           )}
                         </div>
                       </li>
+                      </Fragment>
                     );
                   })}
                   {addsIntegration && (

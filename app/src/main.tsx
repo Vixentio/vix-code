@@ -10,7 +10,7 @@ import { StrictMode } from "react";
 import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 
-import { agentUpdates as agentVersions, acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, scheduled, profile, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamFolders, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
+import { agentUpdates as agentVersions, finishedApp, acrossPlan, aiReview, coordinator, diagnostics, github, goals, herePlan, newProject, night, scheduled, profile, publishing, account, agents, assigned, attachments, backend, bots, checkpoints, cloudChange, connectedAccounts, issues, linearReply, onConnectionCompleted, onLinearConnected, engine, environments, extraWindows, folderTry, guidancePictures, host, lanes, links, plan, presence, previewWindows, browser, projectGroups, projects, requests, runWithoutAsking, running, sessions, sessionShare, teamChanges, teamFolders, teamLive, teamPage, threads, tray, slack, web, workspaces, rollout, workWaiting, messaging, stopBackground, summarise } from "./ipc.ts";
 import { encodePicture } from "./ui/pictureEncode.ts";
 import { ErrorBoundary } from "./ui/ErrorBoundary.tsx";
 import { linkAttention } from "./attentionLink.ts";
@@ -48,6 +48,7 @@ const store = createStore({
   changes: { diff: threads.diff, fileDiff: threads.fileDiff },
   checkpoints,
   folderTry,
+  finishedApp,
   messaging,
   summarise,
   stopBackground,

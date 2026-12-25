@@ -16,8 +16,9 @@ export interface Said { id: string; at: number; node: ReactNode }
 
 /** The middle of a request several agents work on, in the order it happened: the person's messages, Vix Code's words
  *  (`said`), and when agents started and finished, a line each. An agent's line opens it on the right.
- *  `continued`: Vix Code speaks already, so its first lines go under the name above. */
-export function RequestTalk({ request, said = [], continued = false }: { request: Request; said?: Said[]; continued?: boolean }) {
+ *  `continued`: Vix Code speaks already, so its first lines go under the name above. `brief`: what each agent did is told
+ *  under them (ChangeLine), so its line only says that it finished. */
+export function RequestTalk({ request, said = [], continued = false, brief = false }: { request: Request; said?: Said[]; continued?: boolean; brief?: boolean }) {
   const arrived = useArrivals();
   const all = [...said.map((each) => ({ ...each, kind: "said" as const })), ...requestTalk(request)].sort((a, b) => a.at - b.at);
   // One name over everything Vix Code says between two messages of the person's.
@@ -42,7 +43,7 @@ export function RequestTalk({ request, said = [], continued = false }: { request
         <div className="flex flex-col gap-1">
           {entries.map((entry) => (
             <div key={entry.id} className={arrived(entry.id) ? "animate-vx-enter" : undefined}>
-              {entry.kind === "said" ? entry.node : entry.kind !== "you" && <NewsLine request={request} news={entry} />}
+              {entry.kind === "said" ? entry.node : entry.kind !== "you" && <NewsLine request={request} news={brief && entry.kind === "finished" ? { ...entry, words: "" } : entry} />}
             </div>
           ))}
         </div>

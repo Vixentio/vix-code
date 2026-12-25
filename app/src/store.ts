@@ -55,6 +55,8 @@ import { recentAfter, type RecentEntry } from "./model/recent.ts";
 import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/terminalTabs.ts";
 import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
+import { devServerTab } from "./model/browser.ts";
+import { createFinishedApps, type FinishedApp } from "./finishedAppStore.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
 import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
@@ -100,7 +102,7 @@ import { followUpAsk, followUpOffer } from "./model/cloudRounds.ts";
 import { cloudWords } from "./model/cloudWords.ts";
 import { ASKS_KEY, parseAsks, withAsk, type ButtonAsk, type ButtonAsks } from "./model/buttonAsks.ts";
 import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across.ts";
-import { buildPlanContext, PLAN_WORDS, parsePlanProposal, type PlanProposal } from "./model/plan.ts";
+import { buildPlanContext, PLAN_WORDS, parsePlanProposal, plainProposal, type PlanProposal } from "./model/plan.ts";
 import { planMemoryLines } from "./model/teamMemory.ts";
 import {
   approvePlan, chooseLaneAgent, coordinatorTeam, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
@@ -261,6 +263,8 @@ export interface State {
   bases: Record<string, BaseState>;
   /** Requests tried in the person's own folders, by project id (folderTryStore.ts). The engine keeps the record. */
   tries: Tries;
+  /** What a request's agents made together, running as one app, by request id (finishedAppStore.ts). Never saved. */
+  apps: Record<string, FinishedApp>;
   /** Comments on the issues requests came from, by request (issueReplyStore.ts). Never saved. */
   issueReplies: IssueReplies;
   /** The same for Linear issues, through a connection of its own (linearReplyStore.ts). Never saved. */
@@ -435,6 +439,8 @@ export interface Ports {
   /** Run actions, cancelling a start, shared dependencies and the archive (src-tauri/src/workspaces.rs). */
   workspaces?: typeof import("./ipc.ts").workspaces;
   checkpoints?: typeof import("./ipc.ts").checkpoints;
+  /** What a request's agents made together, as one running app (`finishedAppV1`). */
+  finishedApp?: typeof import("./ipc.ts").finishedApp;
   /** A request in the person's own folder (`folderTryV1`). */
   folderTry?: typeof import("./ipc.ts").folderTry;
   messaging?: typeof import("./ipc.ts").messaging;
@@ -612,6 +618,7 @@ export function createStore(ports: Ports) {
     ships: {},
     bases: {},
     tries: {},
+    apps: {},
     issueReplies: {},
     linearReplies: noLinearReplies,
     laneConflicts: {},
@@ -1482,7 +1489,7 @@ export function createStore(ports: Ports) {
       // Whatever became of the request meanwhile, the run cost what it cost.
       const current = state.requests[request.id];
       if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
-      const proposal = answer.succeeded ? parsePlanProposal(answer.proposal) : null;
+      const proposal = answer.succeeded ? parsePlanProposal(plainProposal(answer.proposal)) : null;
       if (proposal) {
         herePlanSaid(id, { text: replies.end(id) });
         const planned = planningNow(request.id);
@@ -1860,6 +1867,17 @@ export function createStore(ports: Ports) {
     },
     publishCloud: (thread) => store.publishCloud(thread),
   });
+  const apps = createFinishedApps(ports, () => state, (next) => set({ apps: next }), {
+    adopt: (app) => environment.adopt(app),
+    archive: (app) => environment.archive(app),
+    openPage: async (app, port, fresh) => {
+      if (state.browser.support?.available !== true) return environment.open(app);
+      const old = devServerTab(state.browser.lanes[app], port);
+      await browsers.openDevServer(app, port);
+      if (fresh && old !== null) await browsers.reload(app, old);
+    },
+    closePage: (thread, tab) => browsers.close(thread, tab),
+  }, failureOf);
   const tries = createTries(ports, () => state, (next) => set({ tries: next }), failureOf);
   const issueReplies = createIssueReplies(ports, () => state, (next) => set({ issueReplies: next }), failureOf);
   const linearReplies = createLinearReplies(ports, () => state, (next) => set({ linearReplies: next }), failureOf);
@@ -2355,6 +2373,7 @@ export function createStore(ports: Ports) {
       }
       planWatches.get(request.id)?.dispose();
       planWatches.delete(request.id);
+      void apps.forget(request.id);
       environment.cancel(request.id);
       // Its goal keeps the task's words; a team request stays in the goal, read from the team's list.
       goals.forget(request, request.cloud || request.localTeam?.status === "shared" ? null : goalState(requestColumn(request), request.phase === "cancelled"), spent);
@@ -2532,6 +2551,7 @@ export function createStore(ports: Ports) {
     /** The newest base before Publish: getting it, sending its conflicts to the agent, undoing it. */
     bases,
     tries,
+    apps,
     issueReplies,
     linearReplies,
 
@@ -2618,7 +2638,7 @@ export function createStore(ports: Ports) {
         updatePublication(id, { ...made, status: "published", followUp: undefined, merge: undefined, joins: undefined });
         // Keep it moving reads the pull request again now: its new commit ends the wait for the round.
         if (publication.followUp && made.pullRequest) ships.published(id, made.pullRequest.url, made.pullRequest.head);
-        await Promise.all(request.lanes.map(lane => environment.archive(lane.threadId)));
+        await Promise.all([apps.forget(id), ...request.lanes.map(lane => environment.archive(lane.threadId))]);
       } catch (error) {
         publishError(id, error);
         if (parsePublishHoldup(failureOf(error).reason)) await checkPublish(id);
@@ -2818,7 +2838,10 @@ export function createStore(ports: Ports) {
       if (back) void tries.load();
       // The engine came back (it restarted while the app ran): its lanes are reconciled with the window's.
       if (back && restored) void store.restore();
-      if (engine.state === "restarting" || engine.state === "stopped") environment.reset();
+      if (engine.state === "restarting" || engine.state === "stopped") {
+        environment.reset();
+        set({ apps: {} });
+      }
       void hosting.refresh();
     },
 
@@ -4110,7 +4133,14 @@ export function createStore(ports: Ports) {
         return;
       }
       if (method === "environment.state") {
-        if (owners.has(id)) environment.notification(id, params);
+        if (apps.owns(id)) {
+          environment.notification(id, params);
+          void apps.moved(id);
+        } else if (owners.has(id)) {
+          environment.notification(id, params);
+          const ran = params.state === "running" && state.requests[owners.get(id)!];
+          if (ran && !ran.app) save({ ...ran, app: true });
+        }
         return;
       }
       if (method === "thread.summary") {
@@ -4168,7 +4198,10 @@ export function createStore(ports: Ports) {
       if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
       const owner = owners.get(id);
       if (owner && !sent) void bases.settled(owner);
-      if (owner && method === "thread.task") void tries.settled(owner);
+      if (owner && method === "thread.task") {
+        void tries.settled(owner);
+        void apps.settled(owner);
+      }
       const request = owner && state.requests[owner];
       if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
         (method === "thread.task" && previousStatus !== params.status &&

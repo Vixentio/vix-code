@@ -59,6 +59,8 @@ export interface Lane {
   name: string;
   responsibility: LaneResponsibility;
   writes: boolean;
+  /** The task it works on, when its plan says: lanes with the same one work on it together (model/requestTasks.ts). */
+  task?: string;
   /** Self-contained task brief sent as this lane's instruction. */
   brief: string;
   /** Names of lanes this lane waits on. */
@@ -314,6 +316,8 @@ export interface Request {
   talks?: boolean;
   /** When the person last looked at it; lanes with news after it are unread. Absent: since it was made. */
   seenAt?: number;
+  /** An agent ran the project's app while it worked, so there is one to try. */
+  app?: boolean;
   /** Archived on this computer: out of the sidebar, in Settings › Workspaces until restored. */
   archived?: import("./workspaces.ts").Archived;
 }
@@ -629,6 +633,7 @@ export function lanesFromPlan(
       name: agent.name,
       responsibility: agent.responsibility,
       writes: agent.writes,
+      ...(agent.task ? { task: agent.task } : {}),
       brief: agent.brief,
       dependsOn: [...agent.dependsOn],
       dependsOnLaneIds: agent.dependsOn.map((dep) => slugByName.get(dep.toLowerCase()) ?? dep),
@@ -693,6 +698,7 @@ export function lanesFromCloudPlan(
       name: agent.name,
       responsibility: agent.responsibility,
       writes: agent.writes,
+      ...(proposed?.task ? { task: proposed.task } : {}),
       brief,
       dependsOn,
       dependsOnLaneIds,
@@ -798,6 +804,10 @@ function laneWords(request: Request, lane: Lane, room: number): string {
   if (proposal.summary) lines.push("Plan: " + proposal.summary);
   if (proposal.status === "planned") {
     lines.push(`Your lane: ${lane.name}. ${lane.brief}`);
+    // The other half has to fit this one: who else is on the task, and with what.
+    const partners = lane.task ? request.lanes.filter((other) => other.id !== lane.id && other.task === lane.task) : [];
+    if (partners.length) lines.push(`Your task, shared with ${partners.length === 1 ? "another agent" : "other agents"}: ${lane.task}. ` +
+      partners.map((other) => `${other.name}: ${other.brief}`).join(" · ") + " Do your part only, and make it fit theirs.");
     if (lane.areas.length) lines.push("Your areas: " + lane.areas.join(", "));
     const parallel = request.lanes.filter((other) => other.id !== lane.id &&
       other.started && !isSatisfied(other) && !isFailedOrStopped(other));

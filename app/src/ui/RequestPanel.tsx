@@ -5,7 +5,7 @@ import { useRef, useSyncExternalStore, type ReactNode } from "react";
 
 import { agentName } from "../model/agents.ts";
 import { laneAgent, type Lane, type Request } from "../model/request.ts";
-import { changesByAgent, taskGroups, taskTitle } from "../model/requestTasks.ts";
+import { changesByAgent, groupOf, requestTasks, taskGroups, tasksByGroup, type RequestTask, type TaskGroupID } from "../model/requestTasks.ts";
 import { THIS_HOST } from "../model/words.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { agentRow } from "./agentRow.ts";
@@ -34,21 +34,30 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
   // A plan just made: its tasks go into the list one after another, so it's clear what it became.
   const { shown: count, animated } = useOneByOne(request.lanes.length, rightPanel.isNew(request.id), () => rightPanel.shown(request.id));
   const there = new Set(request.lanes.slice(0, count));
+  const has = (task: RequestTask) => task.lanes.some((lane) => there.has(lane));
   return (
     <section className="@container flex h-full min-h-0 flex-col" aria-label="The request’s tasks and agents">
       {/* A very narrow panel (large text): the names stay whole and their counts go. */}
       <PaneTabs<PanelList> label="Tasks and agents" value={shown} onChange={(list) => rightPanel.show(request.id, list)} drag leading={leading} className="[&>div:has([role=tablist])]:pl-2.5 @max-[17rem]:[&_[data-count]]:hidden @max-[17rem]:[&_[role=tab]]:px-1.5"
-        tabs={[{ value: "tasks", label: "Tasks", count }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
+        tabs={[{ value: "tasks", label: "Tasks", count: requestTasks(request).filter(has).length }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
         trailing={<Tooltip><button type="button" data-panel-hide="" className={ICON_TRIGGER} aria-label="Hide tasks and agents" onClick={onHide}><PanelRightClose size={15} aria-hidden /></button></Tooltip>} />
       <div role="tabpanel" aria-label={shown === "tasks" ? "Tasks" : shown === "agents" ? "Agents" : "Changes"} className="min-h-0 flex-1 overflow-y-auto pb-4">
-        {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : groups.map((group) => ({ ...group, lanes: group.lanes.filter((lane) => there.has(lane)) })).filter(({ lanes }) => lanes.length).map(({ id, label, lanes }) => (
+        {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : shown === "tasks" ? (
+          tasksByGroup(request).map((group) => ({ ...group, tasks: group.tasks.filter(has) })).filter(({ tasks }) => tasks.length).map(({ id, label, tasks }) => (
+            <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
+              <GroupHead id={`${request.id}-${id}`} label={label} count={tasks.length} />
+              <ol>
+                {tasks.map((task) => task.lanes.length > 1
+                  ? <SharedTask key={task.id} enters={animated} request={request} task={task} group={id} />
+                  : <Row key={task.id} enters={animated} request={request} lane={task.lanes[0]!} task={task.title} aside={null} />)}
+              </ol>
+            </section>
+          ))
+        ) : groups.map((group) => ({ ...group, lanes: group.lanes.filter((lane) => there.has(lane)) })).filter(({ lanes }) => lanes.length).map(({ id, label, lanes }) => (
           <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
             <GroupHead id={`${request.id}-${id}`} label={label} count={lanes.length} />
             <ol>
-              {lanes.map((lane) => (
-                <Row key={lane.id} enters={animated} request={request} lane={lane} task={shown === "tasks" ? taskTitle(request, lane) : null}
-                  aside={shown === "agents" ? `${agentName(laneAgent(lane), known)}, ${place(request, lane)}` : null} />
-              ))}
+              {lanes.map((lane) => <Row key={lane.id} enters={animated} request={request} lane={lane} task={null} aside={`${agentName(laneAgent(lane), known)}, ${place(request, lane)}`} />)}
             </ol>
           </section>
         ))}
@@ -73,6 +82,24 @@ function Lines({ added, removed }: { added: number; removed: number }) {
       {added > 0 && <span className="text-success"><span className="sr-only">Lines added </span>+{added}</span>}
       {removed > 0 && <span className="text-danger"><span className="sr-only">Lines removed </span>−{removed}</span>}
     </span>
+  );
+}
+
+/** A task several agents work on: what it is, then each of them with what it does now. */
+function SharedTask({ request, task, group, enters }: { request: Request; task: RequestTask; group: TaskGroupID; enters: boolean }) {
+  // It stands where the agent that put it in this group does.
+  const at = task.lanes.find((lane) => groupOf(request, lane) === group) ?? task.lanes[0]!;
+  return (
+    <li className={enters ? "animate-vx-enter" : undefined}>
+      <div className="grid grid-cols-[14px_minmax(0,1fr)_auto] gap-x-2.5 px-2 pt-2 pb-0.5">
+        <StateGlyph kind={agentRow(request, at).state.tone} className="mt-[3px]" />
+        <strong className="line-clamp-2 min-w-0 font-semibold">{task.title}</strong>
+        <span className="text-xs leading-5 text-fg-tertiary">{task.lanes.length} agents</span>
+      </div>
+      <ol className="ml-6" aria-label={`Agents on ${task.title}`}>
+        {task.lanes.map((lane) => <Row key={lane.id} enters={false} request={request} lane={lane} task={null} aside={null} />)}
+      </ol>
+    </li>
   );
 }
 
@@ -145,7 +172,7 @@ export function TasksToggle({ request, onShow }: { request: Request; onShow: () 
   return (
     <button type="button" aria-expanded={false} data-panel-show="" onClick={onShow} title="Show tasks and agents"
       className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] text-fg-secondary hover:bg-hover hover:text-fg">
-      <PanelRightOpen size={15} aria-hidden />Tasks <span className="text-fg-tertiary tabular-nums">{request.lanes.length}</span>
+      <PanelRightOpen size={15} aria-hidden />Tasks <span className="text-fg-tertiary tabular-nums">{requestTasks(request).length}</span>
     </button>
   );
 }

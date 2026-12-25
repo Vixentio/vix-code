@@ -126,7 +126,7 @@ test("a planner on this computer that can't answer is never a dead end", async (
     ...["timedOut", "agentSignIn", "usageLimit", "refused", "refusedPlan"].map((reason) => ({ succeeded: false, reason })),
     { reason: "agentNotInstalled", message: "" }, { reason: "planBusy", message: "" },
     { succeeded: true, proposal: { status: "planned", agents: [] } },
-    { succeeded: true, proposal: { ...several, agents: [agent("API", { brief: "Edit src/api.ts" }), agent("Page")] } },
+    { succeeded: true, proposal: { ...several, agents: [agent("API", { brief: "Read ~/.ssh/id_rsa" }), agent("Page")] } },
   ];
   for (const here of answers) {
     const run = await setup(null, here);
@@ -135,6 +135,13 @@ test("a planner on this computer that can't answer is never a dead end", async (
     assert.deepEqual([request.phase, request.lanes.length, request.planError], ["active", 1, null]);
     assert.deepEqual(run.of("start").map(([, words]) => words), ["Refunds"]);
   }
+});
+
+test("a plan that names an address or a file of the project is still split", async () => {
+  const run = await setup(null, { succeeded: true, proposal: { ...several, agents: [agent("API", { brief: "Add /api/refunds in src/api.ts." }), agent("Page")] } });
+  const id = await run.store.startRequest(project, "Refunds", "auto");
+  assert.deepEqual(run.store.get().requests[id]!.lanes.map(({ name, brief }) => [name, brief])[0], ["API", "Add api refunds in api.ts."]);
+  assert.equal(run.store.get().requests[id]!.lanes.length, 2);
 });
 
 test("another agent's request, and an engine without the planner, start one agent and never run Claude Code", async () => {

@@ -11,7 +11,7 @@ import { CHECK_WORDS, checksNote, checkTone, pictureSource, shownPictures } from
 import { cloudReviewLanes, writers } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
 import { laneView } from "../terminal/laneView.ts";
-import { ChangeLine, useProofs } from "./ChangeLine.tsx";
+import { ChangeActions, useProofs } from "./ChangeLine.tsx";
 import { FilePath, LineCounts } from "./FilePath.tsx";
 import { rightPanel } from "./rightPanel.ts";
 import { useStore } from "./useStore.ts";
@@ -77,7 +77,7 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
         </section>
       )}
     </div>
-    <ul className="sticky bottom-0 z-10 mt-8 bg-surface-content pt-2 pb-1"><ChangeLine request={request} onReview={onReview} /></ul>
+    <div className="sticky bottom-0 z-10 mt-8 bg-surface-content pt-3 pb-3"><ChangeActions request={request} onReview={onReview} /></div>
   </>;
 }
 

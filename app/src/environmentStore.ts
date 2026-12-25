@@ -192,6 +192,16 @@ export function createEnvironments(
   }
 
   return {
+    /** A server that isn't one agent's (finishedAppStore.ts): its states are shown under its own id. */
+    adopt(id: string) {
+      configured.set(id, true);
+    },
+    /** The app ran in this lane before a relaunch, so Start is offered though the project's file names no command. */
+    known(thread: string) {
+      found.add(thread);
+      configured.set(thread, true);
+      update(thread, { configured: true });
+    },
     notification, prepare, decide, configure, restored, forget, archive, start, activity,
     stop: (thread: string) => command(thread, "stop"),
     open: (thread: string) => command(thread, "open"),
@@ -214,6 +224,7 @@ export function createEnvironments(
     },
     reset() {
       configured.clear();
+      found.clear();
       lastActive.clear();
       // A pending lane has no sidecar state yet. Keep its prompt actionable across restarts.
       set({ lanes: {}, prompts: get().prompts.filter(p => !p.thread) });

@@ -31,6 +31,7 @@ import { PickedElements } from "./PickedElement.tsx";
 import { pickedMessage, picksMessageLimit } from "../model/pickedElement.ts";
 import { EarlierItems } from "./EarlierItems.tsx";
 import { Asks } from "./Asks.tsx";
+import { wrapUp } from "../model/wrapUp.ts";
 import { ChangeLine } from "./ChangeLine.tsx";
 import { Events, Stream } from "./Events.tsx";
 import { RequestComposer } from "./RequestComposer.tsx";
@@ -145,7 +146,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
           {/* Several agents: what was said and what happened, whoever it concerns. A coordinator's own words have it among them. */}
           {!single && !request.coordinator && request.lanes.length > 0 && <>
             {request.race && !request.race.winner && <li className="message"><Voice at={request.createdAt} /><p>{request.lanes.length} agents do the same work, each in its own copy. Compare them when they finish, and keep one.</p></li>}
-            <RequestTalk request={request} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
+            <RequestTalk request={request} brief={!closed && !!review && !!wrapUp(request)} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
           </>}
           {request.handoffs.map(({ from, to, summary }) => (
             <li key={from + ":" + to} className="mt-2 text-xs text-fg-secondary">

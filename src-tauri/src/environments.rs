@@ -18,6 +18,8 @@ use crate::preview::Preview;
 use crate::projects::{Project, Projects};
 
 const BLOCK: u16 = 10;
+/// The agents' work put together in a copy of its own, packages included.
+const TOGETHER: Option<Duration> = Some(Duration::from_secs(180));
 const QUICK: Option<Duration> = Some(Duration::from_secs(20));
 
 fn free(port: u16) -> bool {
@@ -603,6 +605,90 @@ impl Session {
         }
     }
 
+    /// A request several agents worked on, run as one app: the engine puts their work together in a copy and starts one
+    /// server on it. `app` stands where a lane's id does from then on (its state, its page, its stop). Asked again, the
+    /// one that runs stops first: the agents may have gone on.
+    pub(crate) async fn run_app(
+        &self,
+        registry: &Projects,
+        app: Uuid,
+        project: Uuid,
+        threads: &[Uuid],
+        all: &[Uuid],
+        given: Given,
+    ) -> Result<(), Failure> {
+        let env = &self.environments;
+        if env.port(app).is_none() {
+            env.reserve(app, project, Default::default())?;
+        }
+        let gate = env.lanes.lock().unwrap().get(&app).ok_or_else(missing)?.gate.clone();
+        let _changing = gate.lock().await;
+        let (port, server) = env
+            .lanes
+            .lock()
+            .unwrap()
+            .get(&app)
+            .map(|lane| (lane.port, lane.server))
+            .ok_or_else(missing)?;
+        let read = self.inspect(registry, &registered(registry, project).await?).await?;
+        let found = names_no_server(&read);
+        if !found && read["trusted"] != true {
+            return Err(Failure::new(
+                "projectFileChanged",
+                "Review this project's file first: start the dev server of one of the agents, then try again.",
+            ));
+        }
+        if server != Server::Stopped {
+            env.disable(app);
+            self.request("environment.stop", json!({"thread":app}), QUICK).await?;
+        }
+        if !free_settled(port).await {
+            return Err(Failure::new("portBusy", "The app's port is in use."));
+        }
+        {
+            let mut lanes = env.lanes.lock().unwrap();
+            let lane = lanes.get_mut(&app).ok_or_else(missing)?;
+            lane.server = Server::Starting;
+            lane.output.clear();
+            lane.stopped_by_person = false;
+        }
+        let digest = if found { None } else { registry.approved_file(project) };
+        let mut params = json!({"app":app,"threads":threads,"portBase":port,"trustedSha256":digest});
+        if !found {
+            if let Some(team) = given.team {
+                params["teamEnvironment"] = Value::Object(team);
+            }
+            if !given.looked_up.is_empty() {
+                params["lookedUp"] = Value::Object(given.looked_up);
+            }
+        }
+        if let Err(error) = self.request("request.runApp", params, TOGETHER).await {
+            env.disable(app);
+            if error.reason == "engineTimeout" {
+                let _ = self.request("environment.stop", json!({"thread":app}), QUICK).await;
+            }
+            return Err(error);
+        }
+        for &thread in all {
+            self.stand_down(thread).await;
+        }
+        Ok(())
+    }
+
+    /// An agent's own server makes way for the finished app's. Not the person's Stop: the agent may start it again when
+    /// it goes on.
+    async fn stand_down(&self, thread: Uuid) {
+        let env = &self.environments;
+        let Some(gate) = env.lanes.lock().unwrap().get(&thread).map(|lane| lane.gate.clone()) else {
+            return;
+        };
+        let _changing = gate.lock().await;
+        if env.server(thread).is_some_and(|(_, word)| word != "stopped") {
+            env.disable(thread);
+            let _ = self.request("environment.stop", json!({"thread":thread}), QUICK).await;
+        }
+    }
+
     pub(crate) async fn remove_environments(&self, registry: &Projects, project: Uuid) -> Result<(), Failure> {
         let ids: Vec<_> = self
             .environments
@@ -919,6 +1005,31 @@ pub(crate) async fn environment_start(
     let session = state.engine.session().await?;
     let given = given(&state, &variables, &session, thread).await?;
     session.start_server(&state.projects, &confirmations, thread, given).await
+}
+
+/// Runs what a request's agents made together as one app, and stops the servers of `all` its agents (`Session::run_app`).
+#[tauri::command]
+pub(crate) async fn request_run_app(
+    state: State<'_, AppState>,
+    variables: State<'_, Arc<PersonalEnv>>,
+    app: Uuid,
+    project_id: Uuid,
+    threads: Vec<Uuid>,
+    all: Vec<Uuid>,
+) -> Result<(), Failure> {
+    let session = state.engine.session().await?;
+    if session.features.finished_app != crate::features::Availability::Available {
+        return Err(Failure::new(
+            "appUnavailable",
+            "This engine can't run the agents' work together. Update Vix Code.",
+        ));
+    }
+    // The variables go by a lane of the request: they're its project's.
+    let given = match threads.first() {
+        Some(&thread) if state.projects.approved_file(project_id).is_some() => given(&state, &variables, &session, thread).await?,
+        _ => Given::default(),
+    };
+    session.run_app(&state.projects, app, project_id, &threads, &all, given).await
 }
 
 /// What a start gives the dev server: the team's variables, and the person's that are looked up now. Those only for a
@@ -1617,6 +1728,50 @@ mod tests {
         assert!(s.control(r, b, Action::Start(Given::default())).await.is_err());
         s.remove_environments(r, id).await.unwrap();
         assert!(s.environments.lanes.lock().unwrap().is_empty());
+    }
+
+    /// Several agents' work runs as one app under an id of its own, on a block of its own; asked again it stops first.
+    #[tokio::test]
+    async fn a_request_runs_as_one_app_and_again_from_the_start() {
+        let f = Fixture::new(true).await;
+        let (s, r, id) = (&f.session, &f.registry, f.project.id);
+        let (app, threads) = (Uuid::new_v4(), [Uuid::new_v4(), Uuid::new_v4()]);
+        let sent = || {
+            let all = f.requests.lock().unwrap();
+            all.iter()
+                .filter(|sent| sent["method"] != "environment.inspect")
+                .map(|sent| (sent["method"].as_str().unwrap().to_owned(), sent["params"].clone()))
+                .collect::<Vec<_>>()
+        };
+        s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap();
+        let port = s.environments.port(app).unwrap();
+        let run = (
+            "request.runApp".to_owned(),
+            json!({"app":app,"threads":threads,"portBase":port,"trustedSha256":null}),
+        );
+        assert_eq!(sent(), std::slice::from_ref(&run));
+        s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap();
+        assert_eq!(sent(), [run.clone(), ("environment.stop".to_owned(), json!({"thread":app})), run]);
+        s.control(r, app, Action::Stop).await.unwrap();
+        // An agent's own server stops without that being the person's Stop.
+        let lane = threads[0];
+        s.environments.reserve(lane, id, Default::default()).unwrap();
+        s.environments.lanes.lock().unwrap().get_mut(&lane).unwrap().server = Server::Running;
+        s.run_app(r, app, id, &threads, &threads, Given::default()).await.unwrap();
+        assert_eq!(sent().last().unwrap(), &("environment.stop".to_owned(), json!({"thread":lane})));
+        assert!(!s.environments.stopped_by_person(lane));
+        assert_eq!(s.environments.server(lane).unwrap().1, "stopped");
+        s.control(r, app, Action::Stop).await.unwrap();
+        // A file that names a command nobody approved: nothing starts, and it can be asked for again.
+        *f.file.lock().unwrap() = json!({"file":{"sha256":"e".repeat(64),"devCommand":"npm run dev"}});
+        let before = sent().len();
+        assert_eq!(
+            s.run_app(r, app, id, &threads, &[], Given::default()).await.unwrap_err().reason,
+            "projectFileChanged"
+        );
+        assert_eq!(sent().len(), before);
+        s.control(r, app, Action::Archive).await.unwrap();
+        assert!(s.environments.port(app).is_none());
     }
 
     /// The project's file names no dev command: the copy's own runs, for the agent and the person's button, without a

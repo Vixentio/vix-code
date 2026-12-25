@@ -312,6 +312,7 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "environments::environment_trust",
         "environments::environment_start",
         "environments::environment_stop",
+        "environments::request_run_app",
         "environments::environment_archive",
         "environments::environment_open",
         "workspaces::environment_run",

@@ -44,6 +44,8 @@ export interface PlanChoice {
 }
 
 export interface PlannedAgent {
+  /** The task it works on, the same words for every agent on it. Absent from a planner that doesn't say: its own. */
+  task?: string;
   name: string;
   slug: string;
   responsibility: PlanResponsibility;
@@ -114,6 +116,34 @@ export function isUnsafeText(text: string): boolean {
   return UNSAFE_PATTERNS.some((pattern) => pattern.test(text));
 }
 
+/** First folders of a computer, not of a project's own addresses. */
+const SYSTEM_FOLDERS = /^(?:etc|var|usr|bin|sbin|tmp|root|home|users|system|library|private|proc|dev|opt|volumes|applications|windows)$/i;
+
+/** What the planner on this computer repeats from a request, as plain words: a page's or an endpoint's address
+ *  ("/api/cart" is "api cart"), a file of the project (its name) and a link ("the linked page"). The agents get the
+ *  person's own request with them in it. A folder of the computer, a hidden file and anything else unsafe stays as it is,
+ *  so the check below refuses it. */
+export function plainAddresses(text: string): string {
+  return text.replaceAll("`", "")
+    .replace(/\bhttps?:\/\/[^\s"')]+/gi, (link) => "the linked page" + (/[.,;:!?]+$/.exec(link)?.[0] ?? ""))
+    .replace(/(^|[\s"'(=:])(\.?\/)?([\w@:[\]{}-][\w@:.[\]{}-]*(?:\/[\w@:.[\]{}-]+)*)/g, (whole, before: string, lead: string | undefined, path: string) => {
+      const end = /[.:]+$/.exec(path)?.[0] ?? "";
+      const parts = path.slice(0, path.length - end.length).split("/");
+      const last = parts.at(-1)!, isFile = parts.length > 1 && /\.[a-z0-9]{1,8}$/i.test(last);
+      if (!lead && !isFile) return whole;
+      if (parts.some((part) => part.startsWith(".")) || (lead === "/" && parts.length > 1 && SYSTEM_FOLDERS.test(parts[0]!))) return whole;
+      return before + (isFile ? last : parts.map((part) => part.replace(/[:[\]{}]/g, "")).filter(Boolean).join(" ")) + end;
+    });
+}
+
+/** A plan made on this computer with its texts in plain words (`plainAddresses`); anything that isn't a plan is untouched. */
+export function plainProposal(raw: unknown): unknown {
+  if (typeof raw === "string") return plainAddresses(raw);
+  if (Array.isArray(raw)) return raw.map(plainProposal);
+  if (raw && typeof raw === "object") return Object.fromEntries(Object.entries(raw).map(([key, value]) => [key, plainProposal(value)]));
+  return raw;
+}
+
 const LINK_WARNING = /\bhttps?:\/\/|\bwww\.[a-z0-9-]+\.[a-z]/i;
 const COMMAND_WARNING = new RegExp(
   [
@@ -147,7 +177,7 @@ export function briefWarning(brief: string): string | null {
 
 const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents"]);
 const ALLOWED_CHOICE_KEYS = new Set(["label", "recommended"]);
-const ALLOWED_AGENT_KEYS = new Set(["name", "responsibility", "brief", "depends_on", "areas"]);
+const ALLOWED_AGENT_KEYS = new Set(["task", "name", "responsibility", "brief", "depends_on", "areas"]);
 
 function fail(message: string): never {
   throw new PlanValidationError(message);
@@ -293,7 +323,10 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
       (area, areaIndex) => parsedAreas.findIndex((other) => areaKey(other) === areaKey(area)) === areaIndex,
     );
 
+    const task = agent.task === undefined ? "" : checkedText(agent.task, `${where} task`, PLAN_LIMITS.title, { allowEmpty: true });
+
     return {
+      ...(task ? { task } : {}),
       name,
       slug,
       responsibility,
@@ -303,6 +336,12 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
       areas,
     };
   });
+
+  // The same task however it's capitalized: its first spelling.
+  for (const agent of agents) {
+    const first = agent.task && agents.find((other) => other.task && areaKey(other.task) === areaKey(agent.task!));
+    if (first) agent.task = first.task;
+  }
 
   // Resolve and check dependencies: existing agents only, no self-wait, no duplicates.
   for (const [index, agent] of agents.entries()) {
@@ -464,6 +503,17 @@ export function buildPlanContext(
 /** How much of what a planner said while it thought is kept with its request. */
 export const PLAN_WORDS = 4_000;
 
+/** The agents of a plan by the task they work on, in the plan's order; one with no task named is its own. */
+export function byTask<T extends { name: string; task?: string }>(agents: readonly T[]): { task: string | null; agents: T[] }[] {
+  const tasks: { task: string | null; agents: T[] }[] = [];
+  for (const agent of agents) {
+    const there = agent.task && tasks.find(({ task }) => task === agent.task);
+    if (there) there.agents.push(agent);
+    else tasks.push({ task: agent.task ?? null, agents: [agent] });
+  }
+  return tasks;
+}
+
 const together = new Intl.ListFormat("en", { type: "conjunction" });
 
 /** Why the plan is that many agents, read from the plan itself, for one whose planner said nothing: who starts now, and who
@@ -476,5 +526,9 @@ export function planReason(proposal: PlanProposal): string {
   const start = first.length === proposal.agents.length ? "Nothing in it waits for anything else, so all of them start together"
     : `${together.format(first)} ${first.length === 1 ? "goes" : "go"} first`;
   const waits = later.slice(0, 3).map((agent) => `${agent.name} waits for ${together.format(agent.dependsOn)}`);
-  return `${proposal.agents.length} pieces of work, an agent for each. ${[start, ...waits].join("; ")}.`;
+  const tasks = byTask(proposal.agents), shared = tasks.filter(({ agents }) => agents.length > 1);
+  const count = !shared.length ? `${tasks.length} pieces of work, an agent for each`
+    : tasks.length === 1 ? `One piece of work for ${proposal.agents.length} agents`
+    : `${tasks.length} pieces of work for ${proposal.agents.length} agents, with ${together.format(shared.map(({ agents }) => together.format(agents.map(({ name }) => name))))} on the same one`;
+  return `${count}. ${[start, ...waits].join("; ")}.`;
 }

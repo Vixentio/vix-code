@@ -2,6 +2,7 @@
 // plain groups it stands in. Every word comes from the request; nothing is guessed. Pure.
 
 import { plainLine } from "./markdown.ts";
+import { byTask } from "./plan.ts";
 import { firstLine } from "./queue.ts";
 import { laneStage, type Lane, type Request } from "./request.ts";
 
@@ -16,13 +17,34 @@ const GROUP_OF: Record<ReturnType<typeof laneStage>, TaskGroupID> = {
   stopped: "stopped", review: "done", done: "done",
 };
 
+export const groupOf = (request: Pick<Request, "lanes">, lane: Lane): TaskGroupID => GROUP_OF[laneStage(lane, request.lanes)];
+
 export interface TaskGroup { id: TaskGroupID; label: string; lanes: Lane[] }
 
 /** The groups that hold something, in order; inside one, the pinned first and then the request's own order. */
 export function taskGroups(request: Pick<Request, "lanes">): TaskGroup[] {
   const lanes = [...request.lanes].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
-  return GROUPS.map((group) => ({ ...group, lanes: lanes.filter((lane) => GROUP_OF[laneStage(lane, request.lanes)] === group.id) }))
+  return GROUPS.map((group) => ({ ...group, lanes: lanes.filter((lane) => groupOf(request, lane) === group.id) }))
     .filter((group) => group.lanes.length > 0);
+}
+
+/** A piece of the request, and who works on it: one agent mostly, several when the planner gave it more. */
+export interface RequestTask { id: string; title: string; lanes: Lane[] }
+
+export function requestTasks(request: Pick<Request, "lanes">): RequestTask[] {
+  return byTask(request.lanes).map(({ task, agents }) => ({
+    id: agents[0]!.id, lanes: agents, title: task ?? taskTitle(request, agents[0]!),
+  }));
+}
+
+/** Where a task with several agents stands: with the person if one of them is, else at work while any is, else what's left. */
+export function tasksByGroup(request: Pick<Request, "lanes">): { id: TaskGroupID; label: string; tasks: RequestTask[] }[] {
+  const at = (task: RequestTask): TaskGroupID => {
+    const groups = new Set(task.lanes.map((lane) => groupOf(request, lane)));
+    return GROUPS.find(({ id }) => groups.has(id))!.id;
+  };
+  const tasks = requestTasks(request).sort((a, b) => Number(b.lanes.some((lane) => lane.pinned)) - Number(a.lanes.some((lane) => lane.pinned)));
+  return GROUPS.map((group) => ({ ...group, tasks: tasks.filter((task) => at(task) === group.id) })).filter((group) => group.tasks.length > 0);
 }
 
 /** Where a sentence turns from the task to how it's done: a list's own commas aren't that. */

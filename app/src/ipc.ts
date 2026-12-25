@@ -136,6 +136,8 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "contextUsage"
   /** A request's changes in the person's own folder, and out again (`folderTryV1`). */
   | "folderTry"
+  /** What a request's agents made together, as one running app (`finishedAppV1`). */
+  | "finishedApp"
   /** Who wrote each line of a lane's file (`lineAuthorsV1`). */
   | "lineAuthors"
   /** A lane's copy holds only the project's folders agents get (`laneFoldersV1`). */
@@ -833,6 +835,12 @@ export const summarise = (thread: string) => call<void>("thread_summarise", { th
 export const stopBackground = (thread: string, id: string) => call<void>("thread_stop_background", { thread, id });
 
 /** A lane's turns and Rewind to here (engine protocol 1.6). The engine finds the copy; only ids and numbers go there. */
+/** `finishedAppV1` (environments.rs, `request_run_app`): puts the work of `threads` together in a copy, starts its server and
+ *  stops those of `all` the request's agents. */
+export const finishedApp = {
+  run: (app: string, projectId: string, threads: string[], all: string[]) => call<void>("request_run_app", { app, projectId, threads, all }),
+};
+
 /** `folderTryV1` (folder_try.rs): puts a request's changes into its project's folder or brings them up to date there, takes
  *  them out, and says what is in one now. Never git. */
 export const folderTry = {

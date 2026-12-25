@@ -65,6 +65,7 @@ export function TrustCard({ prompt, request }: { prompt: TrustPrompt; request: R
  *  else in the person's. A server that didn't start says why where its state is. */
 export async function openDevServer(store: ReturnType<typeof useStore>[1], thread: string): Promise<void> {
   const env = () => store.get().environments.lanes[thread];
+  if (env() && !env()!.configured) store.environment.known(thread);
   if (env() && !serverControls(env()!).open) await store.environment.start(thread);
   if (store.get().browser.support?.available !== true) {
     if (env()?.state === "running") await store.environment.open(thread);
