@@ -221,6 +221,8 @@ pub(crate) struct Session {
     pub(crate) personal_variables_v1: bool,
     /// One start of the dev server takes variables looked up for it (`environment.start`'s `lookedUp`, references.rs).
     pub(crate) looked_up_v1: bool,
+    /// A project whose file names no dev command starts the lane copy's own (`environment.start` without a digest).
+    pub(crate) found_server_v1: bool,
     /// Per-turn checkpoints and rewind (protocol 1.6).
     pub(crate) checkpoints_v1: bool,
     /// The engine keeps its lanes across restarts (protocol 1.8, restore.rs).
@@ -254,6 +256,7 @@ impl Session {
             team_environment_v1: has_capability(hello, "teamEnvironmentV1"),
             personal_variables_v1: has_capability(hello, "personalVariablesV1"),
             looked_up_v1: has_capability(hello, "lookedUpVariablesV1"),
+            found_server_v1: has_capability(hello, "foundServerV1"),
             checkpoints_v1: has_capability(hello, "checkpointsV1"),
             restore_v1: has_capability(hello, "restoreV1"),
             coordinator_environments_v1: has_capability(hello, "coordinatorEnvironmentsV1"),

@@ -2087,3 +2087,17 @@ with them.
   with a call to Auth that counts against its rate limit for this address. Neither signs anyone in. On Windows,
   another process that binds the same port with `SO_REUSEADDR` could take the callback; the code is useless to it
   without the verifier. Signing in again starts a new flow.
+
+## What Auto asks about (0.1.13)
+
+- On the person's own lanes with Claude Code, Auto asks before a deletion, a secret file, and a command that sends something or acts
+  outside the project (publishing, other people's servers, `curl -X POST`). Reading files elsewhere on the computer, inline code, a
+  command Vix Code can't follow and a plain download run. A command it can't follow still asks when it names anything dangerous.
+- This rests on the sandbox, not on reading the command: the agent and everything it starts can't read keys, sign-ins or `.env`
+  files, and can't write outside its copy. Where the sandbox isn't on, Auto asks as before. Requests from teammates on a hosted
+  Mac ask as before.
+- A project whose file names no dev command starts the `dev` script of the lane's own `package.json`, for the agent and the person.
+  It runs in the same sandbox, on the lane's own port, and gets none of the team's or the person's variables. A file that names a
+  command still needs the person's approval of exactly that file.
+- Run on a shell block of an agent's message types it into the lane's terminal, outside the sandbox, as if the person had pasted it.
+  The click is the approval. A block with a hidden character has no Run.

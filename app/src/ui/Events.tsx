@@ -17,6 +17,7 @@ import { askedAbout, rowChanges, turnFilesWords, type RowChange } from "../model
 import { findTurn, type TurnFile } from "../model/turns.ts";
 import { LiveReply, useReply } from "./LiveReply.tsx";
 import { Markdown, OwnWords } from "./Markdown.tsx";
+import { runAction } from "./RunInTerminal.tsx";
 import { Voice } from "./Voice.tsx";
 import { turnModel, workGroups, workLine, type WorkGroup } from "../model/turnWork.ts";
 import { clockTime, elapsed, type Tool } from "./selectors.ts";
@@ -210,7 +211,7 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
         // `data-quote`: its thread (the item's id begins with it, model/thread.ts `itemID`), for Quote in message.
         <li data-key={key} data-quote={item.id.slice(0, 36)} className={"message group/said relative" + enter} title={item.at === undefined ? undefined : clockTime(item.at, Date.now())}>
           {item.at !== undefined && <span className="sr-only" data-find-skip=""><MessageTime at={item.at} />: </span>}
-          <Markdown className="selectable md-talk" text={item.text} />
+          <Markdown className="selectable md-talk" text={item.text} action={runAction(item.id.slice(0, 36))} />
           <KeepInNotes thread={item.id.slice(0, 36)} item={item.id} text={item.text} />
         </li>
       );

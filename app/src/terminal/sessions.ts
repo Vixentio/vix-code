@@ -321,6 +321,9 @@ export function createTerminalSessions(port: TerminalPort) {
     }
   }
 
+  /** The tab each lane's commands from its messages run in. */
+  const ranIn = new Map<string, string>();
+
   const sessions = {
     /** Listens for the core's events; once. */
     start(): Promise<void> {
@@ -493,6 +496,24 @@ export function createTerminalSessions(port: TerminalPort) {
       } catch (error) {
         if (tab(id)) setTab(id, { message: failureOf(error, "That address couldn't be opened.").message });
       }
+    },
+    /** Runs a command from a message in the lane's own copy: in the tab the last one ran in while nothing runs there, so a
+     *  `cd` or an export still counts, else in a new one. */
+    async runCommand(laneId: string, cols: number, rows: number, command: string) {
+      await load(laneId);
+      const last = ranIn.get(laneId);
+      let id = last && tab(last)?.state === "open" && !(await port.running(last).catch(() => "unknown")) ? last : null;
+      const typed = command.split("\n").join("\r") + "\r";
+      if (id) {
+        sessions.activate(laneId, id);
+        return sessions.write(id, typed);
+      }
+      const before = new Set(lane(laneId).tabs.map((item) => item.id));
+      await sessions.create(laneId, cols, rows, { kind: "shell" });
+      id = lane(laneId).tabs.find((item) => !before.has(item.id))?.id ?? null;
+      if (!id) return;
+      ranIn.set(laneId, id);
+      await sessions.typeAtPrompt(id, typed);
     },
     /** Closes a tab: its program ends and its scrollback goes. */
     async close(id: string) {

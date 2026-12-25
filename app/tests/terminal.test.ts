@@ -842,3 +842,21 @@ test("a Claude Code sign-in the person added is signed out by its own command, n
   const cloud = (signedIn: boolean) => [{ agent: "claudeCode", profiles: [{ id: work, name: "Acme", signedIn, provider }] }];
   assert.deepEqual([...signInPresets(cloud(false), agents), ...signOutPresets(cloud(true), agents)], []);
 });
+
+test("Run types a message's command into the lane's own terminal, and goes on in the same tab while nothing runs there", async () => {
+  const fake = fakePort();
+  const sessions = createTerminalSessions(fake.port);
+  const runs = () => fake.calls.filter((call) => /^(create|write)/.test(call));
+  fake.answerWith(async () => { const id = `r${runs().length}`; fake.emit(id, "prompt$ "); return { id, title: "Shell" }; });
+  await sessions.runCommand("lane", 80, 24, "npm install\nnpm run dev");
+  await settle();
+  assert.deepEqual(runs(), ['create lane 80x24 {"kind":"shell"}', 'write r1 "npm install\\rnpm run dev\\r"']);
+  await sessions.runCommand("lane", 80, 24, "ls");
+  await settle();
+  assert.equal(runs().at(-1), 'write r1 "ls\\r"', "the same shell, so a cd still counts");
+  fake.busy.set("r1", "node");
+  await sessions.runCommand("lane", 80, 24, "npm test");
+  await settle();
+  assert.deepEqual(runs().slice(-2), ['create lane 80x24 {"kind":"shell"}', 'write r4 "npm test\\r"'], "never typed into a running program");
+  assert.equal(sessions.lane("lane").active, "r4");
+});

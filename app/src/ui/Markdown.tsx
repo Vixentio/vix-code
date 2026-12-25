@@ -94,9 +94,12 @@ function renderInline(nodes: Inline[], key: string, compact = false, known?: Rea
   });
 }
 
+/** What a closed code block offers beside Copy (ui/RunInTerminal.tsx). */
+export type CodeAction = (lang: string | null, value: string) => ReactNode;
+
 const HEADINGS = { 1: "h3", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;
 
-function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number; diagrams: number }, known?: ReadonlySet<string>): ReactNode[] {
+function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number; diagrams: number; action?: CodeAction }, known?: ReadonlySet<string>): ReactNode[] {
   return blocks.map((block, index) => {
     const at = `${key}.${index}`;
     switch (block.kind) {
@@ -113,7 +116,8 @@ function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number;
         if (block.lang === "mermaid" && block.closed && codeBlocks.diagrams++ < DRAWN_DIAGRAMS) {
           return <Diagram key={at} source={block.value} code={(props) => <CodeBlock lang="mermaid" value={block.value} highlight={false} {...props} />} />;
         }
-        return <CodeBlock key={at} lang={block.lang} value={block.value} highlight={codeBlocks.count++ < HIGHLIGHTED_BLOCKS} />;
+        return <CodeBlock key={at} lang={block.lang} value={block.value} highlight={codeBlocks.count++ < HIGHLIGHTED_BLOCKS}
+          action={block.closed && codeBlocks.action?.(block.lang, block.value)} />;
       case "quote":
         return <blockquote key={at}>{renderBlocks(block.children, at, codeBlocks, known)}</blockquote>;
       case "hr":
@@ -170,9 +174,11 @@ export function OwnWords({ text }: { text: string }) {
  * An agent's or the planner's words, rendered from Markdown. `streaming`: the message is still arriving, so a span
  * opened at its end shows as if closed instead of as raw marks. `known`: addresses to show short (`shortAddress`).
  */
-export function Markdown({ text, streaming = false, known, className = "" }: { text: string; streaming?: boolean; known?: readonly string[]; className?: string }) {
+export function Markdown({ text, streaming = false, known, action, className = "" }: {
+  text: string; streaming?: boolean; known?: readonly string[]; action?: CodeAction; className?: string;
+}) {
   const blocks = useMemo(() => parseMarkdown(text, { streaming }), [text, streaming]);
-  return <div className={`md ${className}`}>{renderBlocks(blocks, "b", { count: 0, diagrams: 0 }, known && new Set(known))}</div>;
+  return <div className={`md ${className}`}>{renderBlocks(blocks, "b", { count: 0, diagrams: 0, action }, known && new Set(known))}</div>;
 }
 
 /**

@@ -1315,6 +1315,24 @@ test("approval is scoped to exact bytes and asked again on a change during confi
   assert.deepEqual(calls, ["trust p1", "trust p1", "start lane " + "b".repeat(64), "start lane " + "b".repeat(64)]);
 });
 
+test("a server found in the copy itself gets the Dev server row, and starts again without a question", async () => {
+  const { store, calls, fake, notify } = environmentFake();
+  fake.environments!.inspect = async () => ({ trusted: false });
+  const id = await store.startThread(project, "Work", "auto");
+  notify(id, "stopped");
+  assert.equal(store.get().environments.lanes[id]?.configured, false);
+  await store.environment.start(id);
+  assert.ok(!calls.includes("start dev " + id), "none is known yet");
+  notify(id, "starting");
+  notify(id, "running");
+  assert.equal(store.get().environments.lanes[id]?.configured, true);
+  notify(id, "stopped");
+  await store.environment.start(id);
+  assert.deepEqual(calls.filter((call) => call.startsWith("start dev")), ["start dev " + id]);
+  assert.deepEqual(store.get().environments.prompts, []);
+  assert.equal(store.get().environments.lanes[id]?.configured, true);
+});
+
 test("Never ask raises no trust card: the agent starts without the project's setup file, its lane says so, and the dev server still asks", async () => {
   const { store, calls, notify, decide } = environmentFake();
   const id = await store.startThread(project, "Work", "bypassPermissions");

@@ -29,6 +29,8 @@ export function createEnvironments(
   const api = ports.environments;
   const inspecting = new Set<string>();
   const configured = new Map<string, boolean>();
+  /** Lanes whose server ran without the project's file naming one: the engine found the copy's own dev script. */
+  const found = new Set<string>();
   const lastActive = new Map<string, number>();
   const get = () => read().environments;
 
@@ -44,6 +46,11 @@ export function createEnvironments(
     if (hasDev === undefined) return;
     const next = environmentEvent(lanes[thread], params, hasDev);
     if (!next) return;
+    if (!hasDev && next.state !== "stopped") {
+      found.add(thread);
+      configured.set(thread, true);
+      next.configured = true;
+    }
     if (next.state === "running" && lanes[thread]?.state !== "running") lastActive.set(thread, ports.now());
     set({ lanes: { ...lanes, [thread]: next } });
   }
@@ -77,8 +84,8 @@ export function createEnvironments(
     if (thread) {
       if (!get().lanes[thread]) return;
       configure(thread, inspection);
-      update(thread, { busy: false, configured: !!file?.devCommand });
-      if (!file?.devCommand) return;
+      update(thread, { busy: false, configured: configured.get(thread) });
+      if (!file?.devCommand) return found.has(thread) ? command(thread, "start") : undefined;
     } else if (!read().requests[request]?.lanes.some(lane => !lane.cancelled && !lane.started)) return;
     // Never ask means no question at the start either: the agent starts without the file's own setup, and its lane says so.
     // Starting the dev server is the person's own click, so that still asks.
@@ -118,7 +125,7 @@ export function createEnvironments(
   }
 
   function configure(thread: string, inspection: Inspection) {
-    configured.set(thread, !!inspection.file?.devCommand);
+    configured.set(thread, !!inspection.file?.devCommand || found.has(thread));
   }
 
   /** A lane the engine put back after a relaunch, its block routed again by Rust: shown stopped, configured from the
@@ -133,6 +140,7 @@ export function createEnvironments(
 
   function forget(thread: string) {
     configured.delete(thread);
+    found.delete(thread);
     lastActive.delete(thread);
     const { lanes, prompts } = get();
     if (!lanes[thread]) return;

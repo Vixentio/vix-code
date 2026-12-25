@@ -448,6 +448,11 @@ impl Session {
         thread: Uuid,
         given: Given,
     ) -> Result<(), Failure> {
+        let project = self.environments.project(thread).filter(|_| self.found_server_v1);
+        let given = match project {
+            Some(project) if names_no_server(&self.inspect(registry, &registered(registry, project).await?).await?) => Given::found(),
+            _ => given,
+        };
         let mut action = Action::Start(given.clone());
         loop {
             let refused = match self.control(registry, thread, action).await {
@@ -486,7 +491,12 @@ impl Session {
                     return Err(stopped_by_person());
                 }
                 registered(registry, project).await?;
-                let digest = registry.approved_file(project).ok_or_else(changed)?;
+                // Without a digest the engine refuses a file that names a dev command: it still needs the person's approval.
+                let digest = if given.found {
+                    None
+                } else {
+                    Some(registry.approved_file(project).ok_or_else(changed)?)
+                };
                 if server != Server::Stopped {
                     return Ok(());
                 }
@@ -538,7 +548,8 @@ impl Session {
     }
 
     /// A lane's agent starts its dev server and waits until it answers, fails or `patience` passes: the same Start as the
-    /// person's button, so only the dev command of the project's file as the person approved it, by its digest. A file
+    /// person's button: the dev command of the project's file as the person approved it, by its digest, or the copy's own
+    /// when the file names none. A file
     /// they haven't approved, or that changed since, is refused in words that say what they have to do, and so is a
     /// server the person stopped, until they start it. Answers the
     /// lane's port, the server's state and, when it didn't start, its last lines.
@@ -554,7 +565,7 @@ impl Session {
             Failure::new(
                 "browserNoServer",
                 "This lane has no dev server Vix Code can start: the project's file (.vixentio/project.json) names no dev command. \
-                 Ask the person to set one up, or open an address.",
+                 Open an address instead.",
             )
         };
         let project = env.project(thread).ok_or_else(no_server)?;
@@ -564,16 +575,18 @@ impl Session {
         if env.server(thread).is_some_and(|(_, word)| word == "stopped") {
             let project = registered(registry, project).await?;
             let read = self.inspect(registry, &project).await?;
-            if read["file"]["devCommand"].as_str().is_none_or(str::is_empty) {
+            let found = self.found_server_v1 && names_no_server(&read);
+            if !found && names_no_server(&read) {
                 return Err(no_server());
             }
-            if read["trusted"] != true {
+            if !found && read["trusted"] != true {
                 return Err(Failure::new(
                     "browserServerNotApproved",
                     "The person hasn't approved this project's file (.vixentio/project.json), or it changed since they did, so its dev \
                      command doesn't run. Ask them to press Start server on the lane's Dev server row and review it, then try again.",
                 ));
             }
+            let given = if found { Given::found() } else { given };
             self.control(registry, thread, Action::AgentStart(given)).await?;
         }
         let until = tokio::time::Instant::now() + patience;
@@ -611,13 +624,29 @@ impl Session {
     }
 }
 
+/// The project's file names no dev command, or there's no file.
+fn names_no_server(inspected: &Value) -> bool {
+    inspected["file"]["devCommand"].as_str().is_none_or(str::is_empty)
+}
+
 /// What a dev server is given at its start beside the project's own.
 #[derive(Clone, Default)]
 pub(crate) struct Given {
+    /// The copy's own dev command runs, which nobody approved: it gets nothing else.
+    found: bool,
     /// The team project's variables, when the lane's project is a team's.
     team: Option<Map<String, Value>>,
     /// The person's variables that were looked up for this start (references.rs).
     looked_up: Map<String, Value>,
+}
+
+impl Given {
+    fn found() -> Self {
+        Self {
+            found: true,
+            ..Self::default()
+        }
+    }
 }
 
 enum Action {
@@ -912,6 +941,7 @@ async fn given(state: &AppState, variables: &PersonalEnv, session: &Session, thr
         ));
     }
     Ok(Given {
+        found: false,
         team,
         looked_up: crate::references::look_up(references).await?,
     })
@@ -1509,6 +1539,7 @@ mod tests {
                 r,
                 thread,
                 Action::Start(Given {
+                    found: false,
                     team: Some(team.clone()),
                     looked_up: Map::new(),
                 }),
@@ -1523,7 +1554,16 @@ mod tests {
             // What was looked up goes with that one start only.
             s.control(r, thread, Action::Stop).await.unwrap();
             let looked_up: Map<String, Value> = [("DB".to_owned(), json!("test value"))].into_iter().collect();
-            s.control(r, thread, Action::Start(Given { team: None, looked_up })).await.unwrap();
+            s.control(
+                r,
+                thread,
+                Action::Start(Given {
+                    looked_up,
+                    ..Given::default()
+                }),
+            )
+            .await
+            .unwrap();
             let request = f.requests.lock().unwrap().last().unwrap().clone();
             assert_eq!(request["params"]["lookedUp"], json!({ "DB": "test value" }));
             // No team block for a project that isn't a team's: the field isn't there at all.
@@ -1577,6 +1617,40 @@ mod tests {
         assert!(s.control(r, b, Action::Start(Given::default())).await.is_err());
         s.remove_environments(r, id).await.unwrap();
         assert!(s.environments.lanes.lock().unwrap().is_empty());
+    }
+
+    /// The project's file names no dev command: the copy's own runs, for the agent and the person's button, without a
+    /// digest or anybody's variables. A file that names one still needs its approval.
+    #[tokio::test]
+    async fn a_project_without_a_dev_command_starts_the_copys_own() {
+        let mut f = Fixture::new(true).await;
+        f.session.found_server_v1 = true;
+        let (s, r, id) = (&f.session, &f.registry, f.project.id);
+        let (thread, quick) = (Uuid::new_v4(), Duration::from_millis(50));
+        let given = || Given {
+            found: false,
+            team: json!({"A": "1"}).as_object().cloned(),
+            looked_up: json!({"B": "2"}).as_object().unwrap().clone(),
+        };
+        s.start_lane(r, thread, id, json!({}), None).await.unwrap();
+        let sent = || f.requests.lock().unwrap().last().unwrap().clone();
+        for file in [json!({}), json!({"file":{"sha256":"e".repeat(64),"setup":"npm ci"}})] {
+            *f.file.lock().unwrap() = file;
+            assert_eq!(s.start_for_agent(r, thread, given(), quick).await.unwrap().1, "starting");
+            assert_eq!(sent()["method"], "environment.start");
+            assert_eq!(sent()["params"], json!({"thread":thread,"trustedSha256":null}));
+            s.control(r, thread, Action::Stop).await.unwrap();
+            let (yes, _) = crate::confirm::testing::fake(true);
+            s.start_server(r, &crate::confirm::Confirmations::new(yes), thread, given())
+                .await
+                .unwrap();
+            assert_eq!(sent()["params"], json!({"thread":thread,"trustedSha256":null}));
+            s.control(r, thread, Action::Stop).await.unwrap();
+            s.environments.lanes.lock().unwrap().get_mut(&thread).unwrap().stopped_by_person = false;
+        }
+        *f.file.lock().unwrap() = json!({"file":{"sha256":"e".repeat(64),"devCommand":"npm run dev"}});
+        let refused = s.start_for_agent(r, thread, given(), quick).await.unwrap_err();
+        assert_eq!(refused.reason, "browserServerNotApproved");
     }
 
     #[tokio::test]
