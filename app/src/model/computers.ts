@@ -3,6 +3,7 @@
 // waiting for its person's answer to its run. Rust narrows both answers (`src-tauri/src/backend.rs` › `team_computers`,
 // `run_request`). The server decides every rule again when a request is sent; these words only say it early. Pure.
 
+import { agentKindOf, type AgentKind } from "./agents.ts";
 import type { RunOnOption, Sharing, TeamProject } from "./cloud.ts";
 import { cloudWords } from "./cloudWords.ts";
 import { THIS_HOST, type ModeID, type StateWord } from "./words.ts";
@@ -20,6 +21,20 @@ const time = (value: unknown) => typeof value === "string" && Number.isFinite(Da
 export const ASKED_MODES = ["alwaysAsk", "auto"] as const satisfies readonly ModeID[];
 export type AskedMode = (typeof ASKED_MODES)[number];
 
+/** An agent a computer's owner offers for a request, and the models of it to pick from (none: its own default). */
+export interface OfferedAgent {
+  /** The server's word for it, as a request names it. */
+  backend: string;
+  agent: AgentKind;
+  models: { id: string; label: string }[];
+}
+
+/** The agent a request asks for among those: its backend word, and a model or "" for the agent's own. */
+export interface AgentPick {
+  backend: string;
+  model: string;
+}
+
 /** One computer that shared with the team, as one of its projects can use it. */
 export interface HostComputer {
   /** `<person>:<device>`: how the menu and the request name it. */
@@ -32,6 +47,8 @@ export interface HostComputer {
   person: string;
   own: boolean;
   modes: AskedMode[];
+  /** The agents to pick from there. Empty: it says none, so its owner's choice runs. */
+  agents: OfferedAgent[];
   /** It can be asked now. Else `detail` says why not. */
   can: boolean;
   status: StateWord;
@@ -47,6 +64,28 @@ function computerName(item: Row, person: string, own: boolean): string {
   return words(item.deviceName) || (own ? `Your other ${kind}` : person ? `${person}’s ${kind}` : `A teammate’s ${kind}`);
 }
 
+function offeredAgents(value: unknown): OfferedAgent[] {
+  if (!Array.isArray(value)) return [];
+  return value.slice(0, 8).flatMap((each): OfferedAgent[] => {
+    const item = row(each), backend = words(item.agent, 40), agent = agentKindOf(backend);
+    if (!agent) return [];
+    const models = Array.isArray(item.models) ? item.models.slice(0, 100).flatMap((model) => {
+      const id = words(row(model).id);
+      return id ? [{ id, label: words(row(model).name, 80) || id }] : [];
+    }) : [];
+    return [{ backend, agent, models }];
+  });
+}
+
+/** What a request to `computer` asks for: the person's pick while the computer offers it, else its first agent with its own
+ *  model (the one model, where the owner chose it). Null where it offers none. */
+export function agentPick(computer: Pick<HostComputer, "agents">, pick: Partial<AgentPick> | null): AgentPick | null {
+  const offered = computer.agents.find((each) => each.backend === pick?.backend) ?? computer.agents[0];
+  if (!offered) return null;
+  const only = offered.models.length === 1 ? offered.models[0]!.id : "";
+  return { backend: offered.backend, model: offered.backend === pick?.backend && offered.models.some((model) => model.id === pick.model) ? pick.model! : only };
+}
+
 /** The computers that can run `project`: those that can be asked first, and of those the ones online, the person's own
  *  before teammates'. The one Vix Code runs on (`here`) is left out: it's "This Mac". */
 export function hostComputers(answer: unknown, project: string, me: string | null, here: string | null): HostComputer[] {
@@ -59,7 +98,7 @@ export function hostComputers(answer: unknown, project: string, me: string | nul
     const own = user === me;
     const person = own ? "" : first(words(item.name));
     const modes = ASKED_MODES.filter((mode) => Array.isArray(item.modes) && item.modes.includes(mode));
-    return [{ key: `${user}:${device}`, user, device, label: computerName(item, person, own), person, own, modes, ...standing(item, own, modes) }];
+    return [{ key: `${user}:${device}`, user, device, label: computerName(item, person, own), person, own, modes, agents: offeredAgents(item.agents), ...standing(item, own, modes) }];
   }).sort((a, b) => Number(b.can) - Number(a.can) || online(b) - online(a) || Number(b.own) - Number(a.own) || a.label.localeCompare(b.label));
 }
 
@@ -123,6 +162,8 @@ export interface ComputerRequest {
   approved: boolean;
   /** The mode it was asked in, to ask another computer the same way. */
   mode: AskedMode | null;
+  /** The agent it was asked for (null: the owner's choice). */
+  pick: AgentPick | null;
   createdAt: number | null;
   expiresAt: number | null;
 }
@@ -139,6 +180,7 @@ export function computerRequest(value: unknown): ComputerRequest | null {
     id, work, host, own, person, label: computerName(item, person, own), live: item.hostLive === true, asleep: item.hostAsleep === true,
     status, reason: word(item.reason), run: uuid(item.run), approved: time(item.approvedAt) !== null,
     mode: ASKED_MODES.find((mode) => mode === item.mode) ?? null,
+    pick: words(item.backend, 40) ? { backend: words(item.backend, 40), model: words(item.model) } : null,
     createdAt: time(item.createdAt), expiresAt: time(item.expiresAt),
   };
 }
@@ -209,6 +251,8 @@ export function askWords(error: unknown): string {
     case "host_not_shared": return "Its person doesn’t share their computers with you. They choose who may ask in Settings, Hosting.";
     case "host_not_accepting": return "That computer takes no requests right now. Choose another.";
     case "mode_not_allowed": return "That computer doesn’t take requests in this permission mode.";
+    case "host_agent_unavailable": return "That computer doesn’t offer this agent or model any more. Choose again.";
+    case "agent_not_allowed": return "The team doesn’t allow this agent on its computers. Choose another.";
     case "host_busy": return "That computer is running as many agents as it takes. Ask again when one ends.";
     case "device_not_found": case "device_removed": case "device_stopped": return "That computer’s sharing was turned off. Turn it on there first.";
     case "member_mac_task_limit": return "You’ve reached today’s limit of requests to teammates’ computers. Ask the team owner to raise it.";
@@ -225,8 +269,10 @@ export function askWords(error: unknown): string {
 
 /** Asks `computer` to run the shared request. `request` is kept by the caller until the server answered, so a retry is
  *  the same request. */
-export async function askComputer(call: Sharing, work: string, request: string, computer: Pick<HostComputer, "user" | "device">, mode: AskedMode): Promise<ComputerRequest> {
-  const answer = row(await call("runRequestCreate", { request, work, host: computer.user, device: computer.device, mode }));
+export async function askComputer(call: Sharing, work: string, request: string, computer: Pick<HostComputer, "user" | "device">, mode: AskedMode,
+  pick: AgentPick | null = null): Promise<ComputerRequest> {
+  const answer = row(await call("runRequestCreate", { request, work, host: computer.user, device: computer.device, mode,
+    ...(pick ? { backend: pick.backend, ...(pick.model ? { model: pick.model } : {}) } : {}) }));
   const asked = computerRequest(answer.request);
   if (!asked || asked.id !== request.toLowerCase() || asked.work !== work.toLowerCase()) throw { reason: "invalid_answer" };
   return asked;

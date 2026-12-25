@@ -3,6 +3,8 @@ import { Button, CardState, DIALOG, FIELD, Menu, MenuItem, OBJECT, StateGlyph, S
 import { ChevronUp, Eye, FileDiff, Laptop, RefreshCw, Settings, Square, Terminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
+import { agentName } from "../model/agents.ts";
+import { modelLabel } from "../model/cloud.ts";
 import { hostedAgentName, hostedFinished, hostedCounts, hostedCountWords, hostingIdleReason, publishHoldupInfo, type GitHubRecoveryAction, type HostedRun, type PublishPreflight, type HostRequest, type PublishHoldup } from "../model/host.ts";
 import { GUIDANCE_WORDS, guidanceOutcome, guidanceWaiting, hostedGuidance } from "../model/hostGuidance.ts";
 import { resultActions, finalMessageLabel, type Decision, type HostedReview } from "../model/hostReview.ts";
@@ -23,9 +25,10 @@ function useTeamName(share: string, fallback: string): string {
   return teamProjects.find((p) => p.share === share)?.teamTitle ?? "";
 }
 
-function Details({ item }: { item: Pick<HostRequest, "share" | "team" | "project" | "mode" | "reviewers"> }) {
+function Details({ item }: { item: Pick<HostRequest, "share" | "team" | "project" | "mode" | "reviewers" | "backend" | "model"> }) {
   const team = useTeamName(item.share, item.team);
   const parts = [team && <span key="team">{team}</span>, item.project && <code key="project" className="font-mono text-[11px]">{item.project}</code>,
+    item.backend && <span key="agent">{[agentName(item.backend), item.model && modelLabel(item.model)].filter(Boolean).join(" ")}</span>,
     item.mode && <span key="mode">{item.mode}</span>].filter(Boolean);
   return (
     <>
@@ -403,7 +406,7 @@ function HostedDetail({ run }: { run: HostedRun }) {
         )}
         <SlackOriginLine work={run.work} className="mt-1" />
         <h1 className="mt-3 title-pane"><InlineMarkdown text={run.title || "Hosted run"} /></h1>
-        <Details item={{ share: run.share, team: run.team, project: run.project, mode: run.mode, reviewers: null }} />
+        <Details item={{ share: run.share, team: run.team, project: run.project, mode: run.mode, reviewers: null, backend: null, model: "" }} />
         {run.unavailable && (
           <div className={`${OBJECT} mt-5 p-4`} role="status" aria-label="Working copy unavailable">
             <CardState tone="waiting" word="Read only" context={THIS_HOST.name} />

@@ -14,6 +14,7 @@ import { LEVELS, agentLevel, agentLists, agentName, agentState, modelRows, type 
 import { modelLabel } from "../model/cloud.ts";
 import { THIS_HOST, type ModeID } from "../model/words.ts";
 import { ProductMark } from "./AgentMarks.tsx";
+import { agentPick, type AgentPick, type HostComputer } from "../model/computers.ts";
 import { COMPOSER_CONTROL } from "./Composer.tsx";
 import { useStore } from "./useStore.ts";
 
@@ -203,5 +204,28 @@ export function ModelPicker({ options, value, choose, agent, thread, compact = f
         trigger={<><span className="max-w-48 min-w-0 truncate">{shown}</span><ChevronDown size={compact ? 11 : 12} className="shrink-0 text-fg-tertiary" /></>}
         {...modelSelect(options, value)} />
     )
+  );
+}
+
+/** The agent and model a request to another computer asks for, among those its owner offers. Nothing where it offers none:
+ *  its owner's choice runs. One the owner decided reads as plain words. */
+export function ComputerAgent({ computer, pick, choose }: { computer: HostComputer; pick: AgentPick; choose: (pick: AgentPick) => void }) {
+  const offered = computer.agents.find((each) => each.backend === pick.backend)!;
+  const plain = COMPOSER_CONTROL.replace("hover:bg-hover", "");
+  const face = <><span className="flex scale-90"><ProductMark kind={offered.agent} /></span>{agentName(offered.agent)}</>;
+  const models = offered.models.length > 1 ? [{ value: "", label: offered.agent === "claudeCode" ? "Auto model" : "Default" }, ...offered.models.map(({ id, label }) => ({ value: id, label }))] : [];
+  return (
+    <>
+      {computer.agents.length > 1 ? (
+        <Select label={`Agent on ${computer.label}`} value={pick.backend} onChange={(backend) => choose(agentPick(computer, { backend })!)}
+          options={computer.agents.map((each) => ({ value: each.backend, label: agentName(each.agent) }))} width="w-52"
+          triggerClassName={`${COMPOSER_CONTROL} font-medium text-fg`} trigger={<>{face}<ChevronDown size={12} aria-hidden className="shrink-0 text-fg-secondary" /></>} />
+      ) : <span className={`${plain} font-medium text-fg`} title={`${computer.person || "You"} chose this agent for requests to ${computer.label}`}>{face}</span>}
+      {models.length > 0 ? (
+        <Select label={`Model for ${agentName(offered.agent)}`} value={pick.model} onChange={(model) => choose({ ...pick, model })} options={models} width="w-52"
+          {...(models.length > 8 ? { find: "Find a model" } : {})} triggerClassName={`${COMPOSER_CONTROL} text-fg-secondary`}
+          trigger={<><span className="max-w-48 min-w-0 truncate">{models.find((model) => model.value === pick.model)?.label}</span><ChevronDown size={12} aria-hidden className="shrink-0 text-fg-tertiary" /></>} />
+      ) : offered.models[0] && <span className={`${plain} text-fg-secondary`}>{offered.models[0].label}</span>}
+    </>
   );
 }

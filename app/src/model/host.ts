@@ -49,7 +49,7 @@ export interface HostPolicy {
   modes: ModeID[];
   hours: HostHours | null;
   agentLimit: number | null;
-  /** What teammates' requests run with here: one of `HOSTED_AGENTS` (null: Claude Code) and its model ("": its own). */
+  /** What teammates' requests run with here: one of `HOSTED_AGENTS` (null: the teammate picks) and its model ("": the teammate picks). */
   agent: AgentKind | null;
   model: string;
 }
@@ -375,6 +375,9 @@ export interface HostRequest {
   isOwn: boolean;
   agentId: string;
   agent: string;
+  /** The coding agent and model it runs with here, when its asker picked them. */
+  backend: AgentKind | null;
+  model: string;
   reviewers: boolean | null;
   expiresAt: string;
 }
@@ -479,6 +482,8 @@ function parseIncomingItem(entry: unknown): HostRequest | null {
     isOwn: data.isOwn === true,
     agentId: id(data.agent),
     agent: text(data.agentName ?? row(data.agent).name, 200),
+    backend: agentKindOf(data.backend),
+    model: text(data.model, 100),
     reviewers: flag(data.changesVisible ?? data.changesVisibleToReviewers),
     expiresAt: text(data.expiresAt, 64),
   };

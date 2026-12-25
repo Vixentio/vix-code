@@ -17,7 +17,7 @@ import {
   type CloudAccess, type TeamProject,
 } from "../model/cloud.ts";
 import { HERE, toldComputers } from "../model/computerNotes.ts";
-import { askedMode, computersOption } from "../model/computers.ts";
+import { agentPick, askedMode, computersOption, type AgentPick } from "../model/computers.ts";
 import { projectKey } from "../computerStore.ts";
 import { agentLimitLine, agentName, agentState, DEFAULT_AGENT, listedAgents, modelsForAgent, modelSupport, startModel, usableChoice, type AgentKind } from "../model/agents.ts";
 import { raceCount } from "../model/race.ts";
@@ -45,7 +45,7 @@ import { remoteStore } from "../remote/live.ts";
 import { CAN_REACH_MACHINES } from "../terminal/actions.ts";
 import { machineStore } from "../terminal/live.ts";
 import { ProductMark } from "./AgentMarks.tsx";
-import { AgentPicker, ModelPicker, useAgents } from "./AgentPicker.tsx";
+import { AgentPicker, ComputerAgent, ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { AgentUpdatesCard } from "./AgentUpdates.tsx";
 import { StartOptionsPicker } from "./LaneOptions.tsx";
 import { DEFAULT_CHOICE, fitChoice, optionsParam, type LaneChoice } from "../model/laneOptions.ts";
@@ -117,6 +117,7 @@ export function NewRequest() {
   const overSsh = CAN_REACH_MACHINES ? machineStore.list().map(({ id, address }) => ({ id, host: address.host })) : [];
   const [hostChoice, setHostChoice] = useState<RunHost | null>(null);
   const [computerKey, setComputerKey] = useState<string | null>(null);
+  const [computerAgent, setComputerAgent] = useState<AgentPick | null>(null);
   // A bot's suggestion fills the project and the words; the person reads, edits and sends them like any request. Else it
   // opens in the project whose folder was clicked last, on whichever page that was.
   const [projectID, setProjectID] = useState<string | null>(composerStart(state));
@@ -358,6 +359,7 @@ export function NewRequest() {
   }
   // Another computer runs a request in the modes its person takes from others; what was picked holds while it's one.
   const asked = computer ? askedMode(computer, modePick) : null;
+  const askedAgent = computer ? agentPick(computer, computerAgent) : null;
   const computerProblem = host !== "computer" ? null : !computer ? "That computer isn’t shared with this project any more. Choose another."
     : computer.can ? null : `${computer.label}: ${[computer.status.word, computer.detail].filter(Boolean).join(". ")}.`;
   const selected = localProject && source?.project === localProject.id ? source : undefined;
@@ -433,7 +435,7 @@ export function NewRequest() {
         ? `Reads the repository in Vixentio’s cloud (${cloudRegion}) and proposes a plan before starting. Costs what it uses, up to the run’s cap.`
         : `Runs in Vixentio’s cloud (${cloudRegion}). Costs what it uses, up to the run’s cap.`)
     : host === "computer"
-      ? (!computer ? "" : `Runs on ${computer.own ? computer.label.replace(/^Your /, "your ") : `${computer.label} once ${computer.person || "its person"} accepts`}, with the agent and sign-in set up there. You follow it and guide it from here.`)
+      ? (!computer ? "" : `Runs on ${computer.own ? computer.label.replace(/^Your /, "your ") : `${computer.label} once ${computer.person || "its person"} accepts`}, with the ${askedAgent ? "" : "agent and "}sign-in set up there. You follow it and guide it from here.`)
     : planning && localProject
       ? "On Send, Claude Code reads these projects, changes nothing, and proposes one plan with a part for each project that needs one. You read, edit and approve it before any agent starts."
     : coordinating && localProject
@@ -604,7 +606,7 @@ export function NewRequest() {
                 <ModelPicker options={modelOptions} value={model} agent={agent} choose={(next) => { setLocalModel(next); setActivePresetId(null); setPendingPresetBypass(null); }} />
                 <StartOptionsPicker kind={agent} choice={{ ...localOptions, model: model || null }} agents={agents} change={(next) => { setLocalOptions(next); setActivePresetId(null); }} />
               </>
-            )) : host === "cloud" ? (
+            )) : host === "computer" ? computer && askedAgent && <ComputerAgent computer={computer} pick={askedAgent} choose={setComputerAgent} /> : host === "cloud" ? (
               <>
                 <span className="flex h-8 items-center gap-1.5 px-2 text-fg-secondary" title={`${AGENT} · Cloud (${cloudRegion})`}>
                   <ProductMark kind="claudeCode" size={14} />{AGENT}
@@ -721,7 +723,7 @@ export function NewRequest() {
                   return false;
                 }
                 setRefusal(null);
-                const error = await store.computers.start(teamProject, forGoal.sent(text), computer, asked, forGoal.start);
+                const error = await store.computers.start(teamProject, forGoal.sent(text), computer, asked, forGoal.start, askedAgent);
                 if (error) setRefusal(error);
                 else if (todo) store.todo.remove(todo);
                 return !error;

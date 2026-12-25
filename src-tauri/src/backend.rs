@@ -493,6 +493,9 @@ const VALIDATED_SHARING_ACTIONS: &[(&str, Shape)] = &[
             must("host", Check::Id),
             must("device", Check::Id),
             must("mode", Check::Word(&["alwaysAsk", "auto"])),
+            // One of the agents that computer offers, and a model of it; left out, its owner's choice runs.
+            may("backend", Check::Word(&HOSTED_BACKENDS)),
+            may("model", Check::Line(MAX_MODEL)),
         ]),
     ),
     ("runRequestList", ids(&[must("share", Check::Id), must("work", Check::Id)])),
@@ -1857,10 +1860,38 @@ fn team_computers(answer: &Value) -> Value {
             "online": flag("online"), "asleep": flag("asleep"),
             "runningAgents": count("runningAgents"), "maxAgents": count("maxAgents"),
             "platform": platform_word(host), "sharing": flag("sharing"), "accepts": flag("acceptsRequests"),
-            "modes": modes, "projects": project.into_iter().collect::<Vec<_>>(),
+            "modes": modes, "projects": project.into_iter().collect::<Vec<_>>(), "agents": offered_agents(host.get("agents")),
         }));
     }
     json!({ "computers": computers })
+}
+
+/// The agents a teammate's request may name (the server's words), and a model's id and name at most.
+const HOSTED_BACKENDS: [&str; 3] = ["claude-code", "codex", "gemini"];
+const MAX_MODEL: usize = 100;
+const MAX_OFFERED_MODELS: usize = 100;
+
+/// What a computer's owner offers for a request: the agents this app can ask for, each once, with the models of it one may
+/// pick. Null when the computer says nothing (an older Vix Code): its owner's choice runs.
+fn offered_agents(value: Option<&Value>) -> Value {
+    let Some(rows) = value.and_then(Value::as_array) else {
+        return Value::Null;
+    };
+    let agents = HOSTED_BACKENDS.iter().filter_map(|word| {
+        let row = rows.iter().find(|row| row.get("agent").and_then(Value::as_str) == Some(word))?;
+        let models = row.get("models").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+        let models: Vec<Value> = models
+            .iter()
+            .filter_map(|model| {
+                let id =
+                    bounded_line(model.get("id"), MAX_MODEL).filter(|id| Some(id.as_str()) == model.get("id").and_then(Value::as_str))?;
+                Some(json!({ "name": bounded_line(model.get("name"), 80).unwrap_or_else(|| id.clone()), "id": id }))
+            })
+            .take(MAX_OFFERED_MODELS)
+            .collect();
+        Some(json!({ "agent": word, "models": models }))
+    });
+    Value::from(agents.collect::<Vec<_>>())
 }
 
 /// The projects one computer lists, and the requests one `runRequestList` answers, at most (the server's own bounds).
@@ -1896,6 +1927,8 @@ fn run_request(row: &Value) -> Option<Value> {
         "status": state_word(row.get("status"))?,
         "reason": or_null(state_word(row.get("reason"))),
         "mode": row.get("mode").filter(|mode| matches!(mode.as_str(), Some("alwaysAsk" | "auto"))).cloned().unwrap_or(Value::Null),
+        "backend": row.get("backend").filter(|word| word.as_str().is_some_and(|word| HOSTED_BACKENDS.contains(&word))).cloned().unwrap_or(Value::Null),
+        "model": or_null(bounded_line(row.get("model"), MAX_MODEL)),
         "run": or_null(uuid_text(row.get("run"))),
         "approvedAt": time("approvedAt"), "createdAt": time("createdAt"), "expiresAt": time("expiresAt"),
     }))
@@ -4207,7 +4240,7 @@ mod tests {
             narrowed("sharing", "teamProjectStatus", answer.clone()),
             json!({ "computers": [{ "user": jun, "name": "Jun Okafor", "device": device, "deviceName": "Jun's Mac",
                 "online": true, "asleep": false, "runningAgents": 2, "maxAgents": 2, "platform": "macOS", "sharing": true,
-                "accepts": true, "modes": ["auto"], "projects": [PROJECT] }] })
+                "accepts": true, "modes": ["auto"], "projects": [PROJECT], "agents": null }] })
         );
         assert_eq!(
             narrowed("sharing", "teamProjectStatus", json!({ "projects": "x" })),
@@ -4245,6 +4278,17 @@ mod tests {
     }
 
     #[test]
+    fn a_computers_agents_are_the_ones_this_app_can_ask_for() {
+        let offered = json!([{ "agent": "gemini", "models": [] }, { "agent": "cursor", "models": [] }, { "agent": "codex", "secret": 1,
+            "models": [{ "id": "gpt-6.3-astra", "name": "GPT-6.3-Astra", "path": "/x" }, { "id": "a\nb", "name": "B" }, { "name": "C" }] }, "codex"]);
+        assert_eq!(
+            offered_agents(Some(&offered)),
+            json!([{ "agent": "codex", "models": [{ "id": "gpt-6.3-astra", "name": "GPT-6.3-Astra" }] }, { "agent": "gemini", "models": [] }])
+        );
+        assert_eq!(offered_agents(None), Value::Null);
+    }
+
+    #[test]
     fn a_request_to_a_computer_passes_only_in_its_checked_form() {
         let host = "2b3c4d5e-6f70-4a1b-8c2d-3e4f5a6b7c8d";
         let device = "3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f";
@@ -4254,6 +4298,11 @@ mod tests {
             prepare("sharing", ask.clone()).unwrap(),
             json!({ "action": "runRequestCreate", "request": RUN, "work": WORK, "host": host, "device": device, "mode": "auto", "protocol": 1 })
         );
+        let mut picked = ask.clone();
+        picked["backend"] = json!("codex");
+        picked["model"] = json!("gpt-6.3-astra");
+        let sent = prepare("sharing", picked).unwrap();
+        assert_eq!((&sent["backend"], &sent["model"]), (&json!("codex"), &json!("gpt-6.3-astra")));
         assert_eq!(
             prepare("sharing", json!({ "action": "runRequestList", "share": SHARE, "work": WORK })).unwrap(),
             json!({ "action": "runRequestList", "share": SHARE, "work": WORK, "protocol": 1 })
@@ -4267,6 +4316,8 @@ mod tests {
             ("mode", json!("bypassPermissions")),
             ("mode", json!("root")),
             ("note", json!("Please")),
+            ("backend", json!("cursor")),
+            ("model", json!("a\nb")),
             ("device", Value::Null),
             ("host", json!("jun")),
         ] {
@@ -4306,7 +4357,7 @@ mod tests {
             "approvedAt": null, "ownerDecision": "accept", "createdAt": "2026-12-21T09:00:00Z", "expiresAt": "2026-12-21T09:10:00Z" });
         let kept = json!({ "id": RUN, "work": WORK, "host": host, "hostName": "Jun Okafor", "device": null, "deviceName": null,
             "platform": "macOS", "own": false, "hostLive": true, "hostAsleep": false, "status": "declined", "reason": "busy", "run": null,
-            "mode": "auto", "approvedAt": null, "createdAt": "2026-12-21T09:00:00Z", "expiresAt": "2026-12-21T09:10:00Z" });
+            "mode": "auto", "backend": null, "model": null, "approvedAt": null, "createdAt": "2026-12-21T09:00:00Z", "expiresAt": "2026-12-21T09:10:00Z" });
         for action in ["runRequestCreate", "runRequestCancel"] {
             assert_eq!(
                 narrowed("sharing", action, json!({ "request": row, "x": 1 })),

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { createComputers, emptyComputers, projectKey, type ComputersState } from "../src/computerStore.ts";
 import {
-  askComputer, askedMode, askWords, canWithdraw, computerRequest, computerRequests, computersOption, hostComputers, requestOpen, requestStanding,
+  agentPick, askComputer, askedMode, askWords, canWithdraw, computerRequest, computerRequests, computersOption, hostComputers, requestOpen, requestStanding,
   type ComputerRequest,
 } from "../src/model/computers.ts";
 import type { WorkItem } from "../src/model/work.ts";
@@ -93,12 +93,35 @@ test("a request says who it waits for, and why it came to nothing", () => {
 });
 
 test("a refusal reads as what to do next, never as the server's code", () => {
-  for (const reason of ["host_unavailable", "host_not_shared", "host_not_accepting", "mode_not_allowed", "host_busy", "device_stopped", "member_mac_task_limit",
+  for (const reason of ["host_unavailable", "host_not_shared", "host_not_accepting", "mode_not_allowed", "host_agent_unavailable", "agent_not_allowed", "host_busy", "device_stopped", "member_mac_task_limit",
     "too_many_run_requests", "run_request_closed", "run_request_not_found", "run_request_id_unavailable", "sessionEnded", "updateRequired", "unknown_action"]) {
     const words = askWords({ reason });
     assert.doesNotMatch(words, /_|cloud|couldn’t confirm/i, reason);
   }
   assert.equal(askWords({ reason: "offline" }), "Check your connection and the request’s status before trying again.");
+});
+
+const offer = [
+  { agent: "claude-code", models: [{ id: "claude-opus-5-6", name: "Opus 5.6" }, { id: "claude-sonnet-5-6", name: "Sonnet 5.6" }] },
+  { agent: "codex", models: [{ id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }] }, { agent: "gemini", models: [] },
+];
+
+test("a request asks for an agent and a model that computer offers, or for nothing where it offers none", async () => {
+  const [computer] = computers(row(20, { agents: offer }));
+  assert.deepEqual(computer!.agents.map((each) => [each.agent, each.models.length]), [["claudeCode", 2], ["codex", 1], ["gemini", 0]]);
+  assert.deepEqual(agentPick(computer!, null), { backend: "claude-code", model: "" }, "the first, with its own model");
+  assert.deepEqual(agentPick(computer!, { backend: "claude-code", model: "claude-opus-5-6" }), { backend: "claude-code", model: "claude-opus-5-6" });
+  assert.deepEqual(agentPick(computer!, { backend: "claude-code", model: "gone" }), { backend: "claude-code", model: "" });
+  assert.deepEqual(agentPick(computer!, { backend: "codex" }), { backend: "codex", model: "gpt-6.3-astra" }, "the one model its owner lets it run");
+  assert.deepEqual(agentPick(computer!, { backend: "opencode", model: "x" }), { backend: "claude-code", model: "" }, "never one it doesn't offer");
+  const [older] = computers(row(20));
+  assert.deepEqual([older!.agents, agentPick(older!, { backend: "codex" })], [[], null]);
+  const sent: Record<string, unknown>[] = [];
+  const call = async (_: string, body: Record<string, unknown>) => { sent.push(body); return { request: request({ backend: body.backend ?? null, model: body.model ?? null }) }; };
+  const asked = await askComputer(call as never, id(31), id(30), computer!, "auto", { backend: "gemini", model: "" });
+  assert.deepEqual([sent[0]!.backend, "model" in sent[0]!, asked.pick], ["gemini", false, { backend: "gemini", model: "" }]);
+  await askComputer(call as never, id(31), id(30), older!, "auto", agentPick(older!, null));
+  assert.ok(!("backend" in sent[1]!), "an older Vix Code there runs its owner's choice");
 });
 
 test("an answer about another request is refused", async () => {

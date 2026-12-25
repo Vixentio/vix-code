@@ -32,6 +32,8 @@ export function seedNotes(store: Store) {
   store.computerNotes.write(device(5), "Always on, good for long test runs");
 }
 
+const codex = { agent: "codex", models: [{ id: "gpt-6.3-astra", name: "GPT-6.3-Astra" }, { id: "gpt-6.2-sol", name: "GPT-6.2-Sol" }] };
+
 /** `creditBalanceRead` and `teamProjectStatus`, narrowed; undefined for any other action. */
 export function previewGlance(action: string, body: Record<string, unknown>): unknown {
   const params = new URLSearchParams(location.search);
@@ -49,7 +51,7 @@ export function previewGlance(action: string, body: Record<string, unknown>): un
     return { computers: [
       { user: ada, name: "Ada Park", device: params.get("preview") === "computers" ? THIS_DEVICE : device(1), deviceName: "Ada’s MacBook Pro", online: true, asleep: false, runningAgents: 1, maxAgents: 2, ...offers },
       ...(params.get("preview") === "computers" ? [
-        { user: jun, name: "Jun Ortiz", device: device(2), deviceName: null, online: true, asleep: false, runningAgents: 0, maxAgents: 2, ...offers },
+        { user: jun, name: "Jun Ortiz", device: device(2), deviceName: null, online: true, asleep: false, runningAgents: 0, maxAgents: 2, ...offers, agents: params.get("offers") === "one" ? [codex] : [{ agent: "claude-code", models: [{ id: "claude-opus-5-6", name: "Opus 5.6" }, { id: "claude-sonnet-5-6", name: "Sonnet 5.6" }] }, codex, { agent: "gemini", models: [] }] },
         { user: maya, name: "Maya Singh", device: device(4), deviceName: null, online: true, asleep: false, runningAgents: 2, maxAgents: 2, ...offers },
         { user: ada, name: "Ada Park", device: device(5), deviceName: "Ada’s Mac mini", online: false, asleep: false, runningAgents: 0, maxAgents: 2, ...offers, sharing: false, accepts: false },
       ] : [{ user: jun, name: "Jun Ortiz", device: device(2), deviceName: null, online: true, asleep: false, runningAgents: 2, maxAgents: 2, ...offers }]),

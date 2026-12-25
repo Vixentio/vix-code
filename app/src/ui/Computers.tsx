@@ -3,7 +3,7 @@ import { Check, ChevronDown, Monitor } from "lucide-react";
 import { useEffect } from "react";
 
 import { projectKey } from "../computerStore.ts";
-import { askedMode, canWithdraw, computersOption, requestOpen, requestStanding, type HostComputer } from "../model/computers.ts";
+import { agentPick, askedMode, canWithdraw, computersOption, requestOpen, requestStanding, type HostComputer } from "../model/computers.ts";
 import type { WorkItem } from "../model/work.ts";
 import { useStore } from "./useStore.ts";
 
@@ -57,7 +57,7 @@ export function ComputerRequestRow({ item, shown }: { item: WorkItem; shown: Non
             triggerClassName={`${PICKER_SM} text-fg-secondary`} trigger={<>Ask another computer<ChevronDown size={12} aria-hidden /></>}>
             {option.reason ? <p className="px-2 py-1.5 text-xs leading-4 text-fg-tertiary">{option.reason}</p>
               : hosts!.list!.map((computer) => <ComputerItem key={computer.key} computer={computer}
-                choose={() => { if (!busy) void store.computers.again(item, computer, askedMode(computer, request.mode)); }} />)}
+                choose={() => { if (!busy) void store.computers.again(item, computer, askedMode(computer, request.mode), agentPick(computer, request.pick)); }} />)}
           </Menu>
         )}
       </div>

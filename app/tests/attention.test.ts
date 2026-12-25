@@ -74,7 +74,7 @@ test("a publish or rewind blocker needs you", () => {
 
 const ask = (n: number): HostRequest => ({
   id: uuid(n), share: uuid(9), work: uuid(8), title: "Fix login", projectId: uuid(7), project: "Shop", askerId: uuid(6),
-  asker: "Ada", team: "Team", mode: "Auto", modeId: "auto", note: "", isOwn: false, agentId: "", agent: "", reviewers: null,
+  asker: "Ada", team: "Team", mode: "Auto", modeId: "auto", note: "", isOwn: false, agentId: "", agent: "", backend: null, model: "", reviewers: null,
   expiresAt: "",
 });
 const hosted = (n: number, more: Partial<HostedRun> = {}): HostedRun => ({

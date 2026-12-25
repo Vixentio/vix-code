@@ -8,7 +8,7 @@ import type { AccountSummary } from "./ipc.ts";
 import { createWork, type Sharing, type TeamProject } from "./model/cloud.ts";
 import type { WatchTimers } from "./model/cloudWatch.ts";
 import {
-  askComputer, askWords, canWithdraw, computerRequest, computerRequests, hostComputers, requestOpen,
+  askComputer, askWords, canWithdraw, computerRequest, computerRequests, hostComputers, requestOpen, type AgentPick,
   type AskedMode, type ComputerRequest, type HostComputer,
 } from "./model/computers.ts";
 import type { WorkItem } from "./model/work.ts";
@@ -166,7 +166,7 @@ export function createComputers(ports: ComputerPorts, get: () => Context, patch:
     load,
     sync,
     /** A new request for `computer`: saved for the team, then asked. Answers why it wasn't, or null once it was. */
-    async start(link: TeamProject, text: string, computer: HostComputer, mode: AskedMode, goal?: GoalStart): Promise<string | null> {
+    async start(link: TeamProject, text: string, computer: HostComputer, mode: AskedMode, goal?: GoalStart, pick: AgentPick | null = null): Promise<string | null> {
       const { account, view } = get(), sharing = call();
       if (get().computers.starting) return "Wait for the current start to finish.";
       if (!sharing) return "Sign in to ask another computer.";
@@ -183,10 +183,10 @@ export function createComputers(ports: ComputerPorts, get: () => Context, patch:
           hooks.saved(goal, teamRequest(current.work, link.share, instruction));
           hooks.refreshWork();
         }
-        const key = `${computer.key}:${mode}`, retried = current.asked !== null;
+        const key = [computer.key, mode, pick?.backend, pick?.model].join(":"), retried = current.asked !== null;
         if (current.asked?.key !== key) current.asked = { key, id: ports.newID() };
         const asked = (retried && await already(sharing, link.share, current.work, (request) => requestOpen(request) || request.status === "started"))
-          || await askComputer(sharing, current.work, current.asked.id, computer, mode);
+          || await askComputer(sharing, current.work, current.asked.id, computer, mode, pick);
         if (get().account !== account) return null;
         attempt = null;
         keep(asked);
@@ -207,12 +207,12 @@ export function createComputers(ports: ComputerPorts, get: () => Context, patch:
       }
     },
     /** The same shared request, asked of another computer after one said no, failed or never answered. */
-    async again(item: Pick<WorkItem, "id" | "share">, computer: HostComputer, mode: AskedMode) {
+    async again(item: Pick<WorkItem, "id" | "share">, computer: HostComputer, mode: AskedMode, pick: AgentPick | null = null) {
       const sharing = call(), { account } = get();
       if (!sharing || requestsOf(item.id).busy) return;
       put(item.id, { busy: true, problem: null });
       try {
-        const asked = await already(sharing, item.share, item.id, requestOpen) || await askComputer(sharing, item.id, ports.newID(), computer, mode);
+        const asked = await already(sharing, item.share, item.id, requestOpen) || await askComputer(sharing, item.id, ports.newID(), computer, mode, pick);
         if (get().account === account) keep(asked);
       } catch (error) {
         if (get().account === account) put(item.id, { problem: askWords(error) });

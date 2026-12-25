@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from "react";
 
 import type { HostAccess } from "../hostStore.ts";
 import { HOSTING_ON_WINDOWS, withheldHere } from "../model/engineFeatures.ts";
-import { agentName, agentState, DEFAULT_AGENT, modelsForAgent, startModel } from "../model/agents.ts";
+import { agentName, agentState, modelsForAgent, startModel } from "../model/agents.ts";
 import { HERE, NOTE_LIMIT } from "../model/computerNotes.ts";
 import { DEFAULT_HOST_POLICY, formatMinutes, HOSTED_AGENTS, hostingIdleReason, policyProblem, teammateReach, type HostPolicy, type PolicyPerson } from "../model/host.ts";
 import { pickHostingTeam, rememberedHostingTeam, rememberHostingTeam } from "../model/onboarding.ts";
@@ -170,9 +170,11 @@ function TeamSettings({ team, teamName, picker }: { team: string; teamName: stri
   const problem = policyProblem(policy);
   const editors = result?.editors ?? [];
   const agents = useAgents();
-  const agent = policy.agent ?? DEFAULT_AGENT;
-  const here = agentState(agent, agents);
-  const problemWith = agents && !here.usable ? here.note : null;
+  const agent = policy.agent;
+  const here = agent ? agentState(agent, agents) : null;
+  const problemWith = agents && here && !here.usable ? here.note : null;
+  const offered = HOSTED_AGENTS.filter((kind) => agentState(kind, agents).usable).map((kind) => agentName(kind, agents));
+  const offeredWords = new Intl.ListFormat("en", { type: "conjunction" }).format(offered);
   const busy = !!host.pending;
   const reach = teammateReach({
     enabled: host.enabled,
@@ -313,10 +315,12 @@ function TeamSettings({ team, teamName, picker }: { team: string; teamName: stri
             </div>
           )}
         </Setting>
-        <Setting label="Agent" detail={problemWith ? <span className="text-warning">{problemWith}</span> : "Teammates’ requests run with this one, on your plan."}>
-          <Select<string> label="Agent" value={agent} onChange={(kind) => edit({ agent: kind, model: "" })}
-            options={HOSTED_AGENTS.filter((kind) => kind === agent || agentState(kind, agents).usable).map((kind) => ({ value: kind, label: agentName(kind, agents) }))} />
-          <ModelPicker options={modelsForAgent(agent, agents)} value={startModel(agent, policy.model, agents) ?? ""} agent={agent} choose={(model) => edit({ agent, model })} />
+        <Setting label="Agent" detail={problemWith ? <span className="text-warning">{problemWith}</span> : agent
+          ? `Teammates can use only this one, on your plan.${policy.model ? "" : " They pick its model."}`
+          : `Teammates pick${offered.length ? ` from ${offeredWords}` : " from the agents here"}, on your plan.`}>
+          <Select<string> label="Agent" value={agent ?? ""} onChange={(kind) => edit({ agent: kind || null, model: "" })} width="w-52"
+            options={[{ value: "", label: "Teammate picks" }, ...HOSTED_AGENTS.filter((kind) => kind === agent || agentState(kind, agents).usable).map((kind) => ({ value: kind, label: agentName(kind, agents) }))]} />
+          {agent && <ModelPicker options={modelsForAgent(agent, agents)} value={startModel(agent, policy.model, agents) ?? ""} agent={agent} choose={(model) => edit({ agent, model })} />}
         </Setting>
         <Setting label="Allowed modes" detail={policy.modes.includes("bypassPermissions")
           ? <span className="text-warning">In Never ask, agents work without asking you. What is never allowed is still refused.</span> : undefined}>

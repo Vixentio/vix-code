@@ -188,7 +188,8 @@ something hasn't been tried against the real service yet, this page says so.
   possible password isn't shared. Teammates read it in Vix Code or on the web, without its scripts, and their comments can
   go to an agent ([team pages](team-pages.md)).
 - **Goals a team shares.** Share a goal with its tasks and chosen notes, once your team's server has the feature.
-- **Hosting.** Teammates send requests to your Mac under per-team access ("Who may ask") and local rules, with native
+- **Hosting.** Teammates send requests to your Mac under per-team access ("Who may ask") and local rules, with the agent and
+  model you assign or, left open, the one they pick among those installed there (Claude Code, Codex, Gemini CLI), with native
   confirmation on every widening. You review hosted results in the app: Accept, Ask for changes, Share for review,
   Continue with guidance or Discard. An agent works on a project's files, so your Mac needs a clone of the team's
   repository: Settings › Hosting lists the team projects that have none here, with **Clone…** (your own GitHub sign-in,

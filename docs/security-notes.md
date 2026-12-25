@@ -674,8 +674,11 @@ link in its place or a running Vix Code is refused, and a failure leaves Applica
 - **Tokens.** Sign-out ends the session on the server even with no access token cached (one refresh gets one), and
   forgets it here either way. A 401 forgets the access token only if it's still the one refused, so calls refused
   together refresh once.
-- **The owner's agent.** Settings › Hosting sets the agent and model teammates' requests run with. The rule is kept on the
-  computer and applied by the engine: a request that names another agent fails instead of running with one of them.
+- **The agent of a teammate's request.** Settings › Hosting names one agent (and model), or lets teammates pick. While
+  hosting, the computer tells the team which of Claude Code, Codex and Gemini CLI it offers and their models: those installed
+  and signed in, or only the owner's one. Nothing else about its agents or accounts is said. The server refuses a request for
+  anything not offered, and the engine applies the owner's rule again before it starts. Sandboxed agents (Cursor and the
+  like) are never offered: they work unasked and can read their own sign-in, so a teammate's words could take it.
 
 ## The sleep helper (keep awake with the lid closed)
 
