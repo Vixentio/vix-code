@@ -276,8 +276,9 @@ export interface Request {
   proposalAt?: number;
   /** Failure from the planner call itself, if it couldn't produce a proposal. */
   planError: { reason: string; message: string } | null;
-  /** Its planning run on this computer (engine `planHereV1`), when Vixentio's planner wasn't there. */
-  herePlan?: { id: string };
+  /** Its planning run on this computer (engine `planHereV1`): what it said while it thought, how long it took, and that it
+   *  has read the project. */
+  herePlan?: { id: string; words?: string; seconds?: number; reads?: true };
   /** What its planning runs on this computer cost, as Claude Code reported it (one across projects or for this one):
    *  one entry a run, newest last. */
   planCosts?: { at: number; costUSD: number }[];

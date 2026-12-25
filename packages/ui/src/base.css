@@ -193,6 +193,20 @@
   animation: vx-fade 150ms var(--ease-out-quart) both;
   @media (prefers-reduced-motion: reduce) { animation: none; }
 }
+/* A pane that opens beside another takes its room from it, and its content follows (ui/Split.tsx). Rare, so it may be seen. */
+@keyframes vx-open {
+  from { flex-grow: 0; }
+}
+@utility animate-vx-open {
+  animation: vx-open 420ms cubic-bezier(0.32, 0.72, 0, 1) 120ms both;
+  & > * { animation: vx-fade 260ms var(--ease-out-quart) 260ms both; }
+  @media (prefers-reduced-motion: reduce) { animation: none; & > * { animation: none; } }
+}
+/* Words said one after another (ui/PlanThinking.tsx); each has its own delay. */
+@utility animate-vx-word {
+  animation: vx-fade 220ms var(--ease-out-quart) both;
+  @media (prefers-reduced-motion: reduce) { animation: none; }
+}
 /* `vx-leave` takes out what is going (an open card's panel), the reverse of `vx-enter`, before it is removed. */
 @keyframes vx-leave {
   to { opacity: 0; transform: translateY(-4px); }

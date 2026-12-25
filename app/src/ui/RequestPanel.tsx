@@ -10,6 +10,7 @@ import { THIS_HOST } from "../model/words.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { agentRow } from "./agentRow.ts";
 import { EmptyState } from "./EmptyState.tsx";
+import { useOneByOne } from "./motion.ts";
 import { rightPanel, type PanelList } from "./rightPanel.ts";
 import { HOST, laneHost } from "./selectors.ts";
 import { LaneFaces } from "./Team.tsx";
@@ -30,7 +31,9 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
   const shown = rightPanel.list(request.id);
   const groups = taskGroups(request);
   const changes = changesByAgent(request);
-  const count = request.lanes.length;
+  // A plan just made: its tasks go into the list one after another, so it's clear what it became.
+  const { shown: count, animated } = useOneByOne(request.lanes.length, rightPanel.isNew(request.id), () => rightPanel.shown(request.id));
+  const there = new Set(request.lanes.slice(0, count));
   return (
     <section className="@container flex h-full min-h-0 flex-col" aria-label="The request’s tasks and agents">
       {/* A very narrow panel (large text): the names stay whole and their counts go. */}
@@ -38,12 +41,12 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
         tabs={[{ value: "tasks", label: "Tasks", count }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
         trailing={<Tooltip><button type="button" data-panel-hide="" className={ICON_TRIGGER} aria-label="Hide tasks and agents" onClick={onHide}><PanelRightClose size={15} aria-hidden /></button></Tooltip>} />
       <div role="tabpanel" aria-label={shown === "tasks" ? "Tasks" : shown === "agents" ? "Agents" : "Changes"} className="min-h-0 flex-1 overflow-y-auto pb-4">
-        {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : groups.map(({ id, label, lanes }) => (
+        {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : groups.map((group) => ({ ...group, lanes: group.lanes.filter((lane) => there.has(lane)) })).filter(({ lanes }) => lanes.length).map(({ id, label, lanes }) => (
           <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
             <GroupHead id={`${request.id}-${id}`} label={label} count={lanes.length} />
             <ol>
               {lanes.map((lane) => (
-                <Row key={lane.id} request={request} lane={lane} task={shown === "tasks" ? taskTitle(request, lane) : null}
+                <Row key={lane.id} enters={animated} request={request} lane={lane} task={shown === "tasks" ? taskTitle(request, lane) : null}
                   aside={shown === "agents" ? `${agentName(laneAgent(lane), known)}, ${place(request, lane)}` : null} />
               ))}
             </ol>
@@ -75,7 +78,7 @@ function Lines({ added, removed }: { added: number; removed: number }) {
 
 /** One agent, as its task (what it was asked, then who does it) or as itself (its program and where it runs). Under
  *  either, what it does now. */
-function Row({ request, lane, task, aside }: { request: Request; lane: Lane; task: string | null; aside: string | null }) {
+function Row({ request, lane, task, aside, enters }: { request: Request; lane: Lane; enters: boolean; task: string | null; aside: string | null }) {
   const [state, store] = useStore();
   const paused = state.laneControls[lane.threadId]?.pause === "held";
   const { name, state: status, doing, code, added, removed } = agentRow(request, lane, paused);
@@ -83,7 +86,7 @@ function Row({ request, lane, task, aside }: { request: Request; lane: Lane; tas
   const first = useRef(status.word);
   const changed = first.current !== status.word;
   return (
-    <li>
+    <li className={enters ? "animate-vx-enter" : undefined}>
       <button type="button" data-agent-row={lane.threadId} title={task && lane.brief !== task ? lane.brief : undefined} onClick={() => rightPanel.openAgent(store, request.id, lane.threadId)}
         className="grid w-full grid-cols-[14px_minmax(0,1fr)_auto] gap-x-2.5 rounded-row p-2 text-left hover:bg-hover focus-visible:shadow-[inset_0_0_0_2px_var(--vx-focus)] focus-visible:outline-none">
         <StateGlyph kind={paused ? "paused" : status.tone} className="mt-[3px]" />

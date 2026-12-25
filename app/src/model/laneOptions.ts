@@ -216,6 +216,10 @@ export function signInMissing(failure: { code: string; message: string } | null 
   return failure?.code === "modelUnavailable" && failure.message.includes("Settings › AI accounts") ? "model" : null;
 }
 
+/** Its agent's sign-in couldn't be renewed just then: the person's sign-in is fine, and another try is all it takes. */
+export const renewalFailed = (task: { status: string; failure?: { code: string } | null } | null | undefined): boolean =>
+  task?.status === "failed" && task.failure?.code === "signInNotSaved";
+
 /** When a lane stopped on its agent's usage limit: the reset the agent gave (ms), or null when it gave none. Undefined
  *  when the lane didn't stop on a usage limit. */
 export function usageLimitReset(task: { status: string; failure: { code: string; resetsAt?: number } | null } | null | undefined): number | null | undefined {

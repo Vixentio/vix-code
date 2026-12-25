@@ -59,6 +59,14 @@ class Edits extends Map<string, { original: TextFile; draft: string }> {
 }
 export const edits = new Edits();
 
+/** A request left this computer: nothing shows its lanes' files any more, so their edits can't be saved or closed. */
+export function forgetFiles(lanes: readonly string[]) {
+  for (const lane of lanes) {
+    openFiles.delete(lane);
+    for (const key of [...edits.keys()]) if (key.startsWith(`${lane}:`)) edits.delete(key);
+  }
+}
+
 /** A file's text as the editor has it, and an edited text with the file's own line ends. */
 export const editorText = (text: string) => text.replace(/\r\n?/g, "\n");
 export const diskText = (original: string, draft: string) => (original.includes("\r\n") ? draft.replace(/\n/g, "\r\n") : draft);

@@ -203,6 +203,8 @@ export function Workbench() {
   useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
   const panelOpen = !!request && rightPanel.isOpen(request.lanes);
   const followed = request?.followed;
+  const planning = request?.phase === "planning" ? request.id : null;
+  useEffect(() => { if (planning) rightPanel.planning(planning); }, [planning]);
   useEffect(() => { if (panelOpen && followed) rightPanel.open(followed); }, [panelOpen, followed]);
   const bigLane = useSyncExternalStore(laneView.subscribe, laneView.bigLane);
 

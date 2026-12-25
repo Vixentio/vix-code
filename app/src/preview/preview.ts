@@ -40,7 +40,8 @@
 //                     &start=pull: the lanes started from the person's own pull request #412, so Publish offers its head
 //                     branch (stacked) or its base; &start=branch: from origin's release/2026-12, the one branch offered;
 //                     &bases=old with either: an engine without publishBaseRefV1 (no choice, no line).
-//   ?preview=refused  without Vixentio's planner: Claude Code on this Mac plans for four seconds, then its plan
+//   ?preview=refused  without Vixentio's planner: Claude Code on this Mac thinks out loud, then its plan (&mode=auto starts it:
+//                     its tasks go into the panel one by one; &one=1 one agent is enough; &renew=1 the first can't renew its sign-in)
 //   ?preview=team       three viewers and a pending suggestion (&offer=1 to take the wheel)
 //   &long=1             a 40-character team name (work, cloud, cloudplan) and a 40-character bot name (localbots)
 //   ?preview=work       the team's work, each team's month of Vix in its header (&work=none for none yet;
@@ -138,6 +139,7 @@
 //   &platform=windows   on any of them, a Windows engine: hosting, Publish and Move to cloud withheld (src-tauri's
 //                       features.rs), with Rust's refusals; e.g. ?preview=lanes, review or settings&section=hosting
 
+import { plainSteps } from "./steps.ts";
 import { addPreviewAgent, fleet, removePreviewAgent } from "./fleet.ts";
 import { emit } from "@tauri-apps/api/event";
 import { mockIPC, mockWindows } from "@tauri-apps/api/mocks";
@@ -464,6 +466,28 @@ const CLOUD_PLAN_PROPOSAL = {
     },
   ],
 };
+
+/** Claude Code on this Mac working out a plan: it says what it thinks as it writes it (`plan.hereActivity`), then answers. */
+async function thinkAloud(plan: string, planned: unknown) {
+  const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+  const say = (params: Record<string, unknown>) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan, at: Date.now(), ...params } });
+  const write = async (text: string) => {
+    const words = text.split(" ");
+    for (let index = 1; index <= words.length; index += 2) { say({ kind: "writing", text: words.slice(0, index).join(" ") }); await wait(45); }
+    say({ kind: "message", text });
+  };
+  await wait(1_400);
+  if (!planned) {
+    await write("This is one connected change: the amount, its VAT and the email all come from the same function. Splitting it would have agents waiting on each other, so one agent does all of it.");
+    return { succeeded: true, proposal: { status: "one_agent", summary: "One agent can handle this request.", agents: [] }, costUSD: 0.01 };
+  }
+  await write("I see four parts in this: the refund itself, the dialog support uses, the VAT sums and the email. Let me check where refunds are made today, so nobody ends up changing the same place.");
+  say({ kind: "progress", reads: 2 });
+  await wait(900);
+  await write("Full refunds go through one server function, and both the dialog and the VAT sums call it. So the server part goes first and the other two build on it. The email only needs the final amounts, so it comes last. That’s four agents.");
+  await wait(500);
+  return { succeeded: true, proposal: planned, costUSD: 0.01 };
+}
 
 /** Team threads: Rust matched acme-web's folder to the team's acme-web (set by `installPreview`). */
 let matchLocalFolder = false;
@@ -1721,12 +1745,12 @@ export function installPreview(): string {
         case "updater_check":
         case "updater_restart": {
           const update = search.get("update");
-          if (update === "unset") return { installed: "0.1.0", phase: "notConfigured", available: null, restartWhenIdle: false };
-          if (update === "failed") return { installed: "0.1.0", phase: "failed", available: null, restartWhenIdle: false };
+          if (update === "unset") return { installed: "0.1.0", phase: "notConfigured", available: null, restartWhenIdle: false, waitingFor: null };
+          if (update === "failed") return { installed: "0.1.0", phase: "failed", available: null, restartWhenIdle: false, waitingFor: null };
           if (update === "ready") {
-            return { installed: "0.1.0", phase: "ready", available: "0.2.0", restartWhenIdle: command === "updater_restart" };
+            return { installed: "0.1.0", phase: "ready", available: "0.2.0", restartWhenIdle: command === "updater_restart" || search.has("waits"), waitingFor: search.get("waits") };
           }
-          return { installed: "0.1.0", phase: "upToDate", available: null, restartWhenIdle: false };
+          return { installed: "0.1.0", phase: "upToDate", available: null, restartWhenIdle: false, waitingFor: null };
         }
         case "open_feedback":
           return null;
@@ -1840,7 +1864,7 @@ export function installPreview(): string {
         }
         // `?preview=refused`: without Vixentio's planner, Claude Code on this Mac splits the request.
         case "here_plan_make":
-          return new Promise((resolve) => setTimeout(() => resolve({ succeeded: true, proposal: refunds, costUSD: 0.03 }), 4_000));
+          return scenario === "refused" ? thinkAloud(String(a.plan), search.has("one") ? null : refunds) : { succeeded: false, reason: "failed" };
         case "here_plan_stop":
           return {};
         case "environment_inspect":
@@ -1975,6 +1999,13 @@ export function installPreview(): string {
           }
           if (reviewing && reviewChanges[index]) {
             reviewFiles.set(String(a.thread), reviewChanges[index]);
+            return { thread: a.thread, task: a.thread };
+          }
+          if (scenario === "refused" && index === 0) {
+            play(String(a.thread), search.has("renew") ? [[0, "thread.task", task("applying")],
+              [20, "thread.activity", { kind: "narration", text: "I’ll start with how a full refund works today, so partial ones can share it." }],
+              [40, "thread.task", task("failed", { state: "failed", failure: { code: "signInNotSaved", message: "Claude Code couldn't renew its sign-in on this Mac, and trying again for it didn't help. The work so far is kept. Try again in a minute; if it keeps happening, run `claude auth login` in your own Terminal first." } })],
+            ] : plainSteps(task));
             return { thread: a.thread, task: a.thread };
           }
           const run = runs[index];
@@ -2533,7 +2564,7 @@ async function seedScenario(store: Store, scenario: string) {
     const startWord = scenario === "review" ? search0.get("start") : null;
     const start: StartPoint | undefined = startWord === "pull" ? { kind: "pull", number: 412, oid: "4f2a9c1e".repeat(5) }
       : startWord === "branch" ? { kind: "branch", reference: "refs/remotes/origin/release/2026-12" } : undefined;
-    const starting = store.startRequest(web, "Let support refund part of an EU order. Pick items or an amount, recompute VAT and email a credit note. Keep full refunds working as they do today.", "alwaysAsk",
+    const starting = store.startRequest(web, "Let support refund part of an EU order. Pick items or an amount, recompute VAT and email a credit note. Keep full refunds working as they do today.", search0.get("mode") === "auto" ? "auto" : "alwaysAsk",
       true, undefined, undefined, start);
     // Shown while it plans, too.
     if (scenario === "refused") return;

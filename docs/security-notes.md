@@ -1817,7 +1817,8 @@ and the same users as the website, so a Vixentio account is a Vix Code account a
   they make (not on Windows, where the installer would reopen the app). Never by itself: a restart takes what is on
   screen with it. A chosen restart waits in Rust until no agent works here or on a machine reached from here, no edited
   file is unsaved (the window reports that as a yes or no, never which), Quit's question isn't on screen and hosting isn't
-  answering or running a request. The install goes through Quit's own path (the drain, terminals closed).
+  answering or running a request (a teammate's result that only waits for an answer doesn't count: it comes back with the
+  app). Settings and the sidebar say which of these it waits for. The install goes through Quit's own path (the drain, terminals closed).
 - **When it asks.** Within a minute of launch, then about every four hours by the clock, so a Mac that slept asks when it
   wakes. A failed check is tried again after five minutes, then twice as long each time, up to an hour. While an update
   waits, a newer one replaces it once it's verified; one that isn't leaves the good one.

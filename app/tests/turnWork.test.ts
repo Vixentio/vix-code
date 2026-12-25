@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { laneRows } from "../src/model/findInLane.ts";
 import type { ChatItem } from "../src/model/thread.ts";
-import { groupFolding, turnModel, workGroups, workLine } from "../src/model/turnWork.ts";
+import { turnModel, workGroups, workLine } from "../src/model/turnWork.ts";
 
 const you = (id: string): ChatItem => ({ kind: "you", id, text: "do it" });
 const agent = (id: string, at?: number): ChatItem => ({ kind: "agent", id, text: "ok", ...(at === undefined ? {} : { at }) });
@@ -12,16 +12,16 @@ const tool = (id: string, summary: string, at?: number, durationMs?: number): Ch
 const turn = (n: number, at?: number): ChatItem => ({ kind: "turn", id: `t:turn:${n}`, thread: "t", number: n, ...(at === undefined ? {} : { at }) });
 const clock = ({ started, ended }: { started: number; ended: number | null }, now: number) => `${Math.round(((ended ?? now) - started) / 1000)}s`;
 
-test("each turn's work gets one line at its start, folding its tool rows", () => {
+test("each turn's work gets one line at its start", () => {
   const rows = laneRows([
     you("0"), agent("a1", 1000), tool("r1", "Read a.ts", 2000, 100), tool("r2", "Read b.ts", 2100, 100), tool("e1", "Edit a.ts", 3000, 500),
     agent("a2", 4000), turn(1, 9000),
     you("y2"), agent("a3", 20000), turn(2, 26000),
   ], true);
   const groups = workGroups(rows, false);
-  assert.deepEqual(groups.map((g) => [g.key, g.at, g.folds, g.steps, g.turn, g.running]), [
-    ["workagenta1", 0, ["readsr1", "toole1"], 3, 1, false],
-    ["workagenta3", 6, [], 0, 2, false],
+  assert.deepEqual(groups.map((g) => [g.key, g.at, g.steps, g.turn, g.running]), [
+    ["workagenta1", 0, 3, 1, false],
+    ["workagenta3", 5, 0, 2, false],
   ]);
   // The end is the checkpoint's time; the start the first time an item carries.
   assert.equal(groups[0]!.started, 1000);
@@ -30,7 +30,7 @@ test("each turn's work gets one line at its start, folding its tool rows", () =>
   assert.equal(workLine(groups[0]!, 0, () => "0s"), "Worked for a moment");
 });
 
-test("the last turn of a working thread runs: it doesn't fold and its clock is live", () => {
+test("the last turn of a working thread runs: its clock is live", () => {
   const rows = laneRows([you("0"), agent("a1", 1000), tool("t1", "Run npm test", 2000)], true);
   const [group] = workGroups(rows, true);
   assert.equal(group!.running, true);
@@ -56,9 +56,7 @@ test("without times the line counts steps instead of inventing a duration", () =
 test("a turn of words only, without a recorded end, has no line; a person's message closes a turn", () => {
   const rows = laneRows([you("0"), agent("a1", 1), you("y1"), tool("t1", "Run a", 5), you("y2"), agent("a2", 9)], true);
   const groups = workGroups(rows, false);
-  assert.deepEqual(groups.map((g) => g.key), ["worktoolt1"]);
-  assert.equal(groupFolding(groups, "toolt1")?.key, "worktoolt1");
-  assert.equal(groupFolding(groups, "agenta2"), undefined);
+  assert.deepEqual(groups.map((g) => g.key), ["workstepst1"]);
 });
 
 test("a turn whose last tool never came back says no time", () => {

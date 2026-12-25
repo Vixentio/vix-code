@@ -19,7 +19,7 @@ test("an agent's row says what it does now in a few words, from what it reported
   const working: Step = ["thread.task", { status: "applying" }];
   const tool = (text: string): Step => ["thread.activity", { kind: "tool", id: "t", text }];
   assert.equal(row(lane("a", "Refund API", [working, tool("Edit src/server/refunds/routes.ts")])), "Editing routes.ts", "a file by its name");
-  assert.equal(row(lane("a", "Refund API", [working, tool("Run pnpm typecheck")])), "Running `pnpm typecheck`", "a command as code");
+  assert.equal(row(lane("a", "Refund API", [working, tool("Run pnpm typecheck")])), "Checking the types", "a command by what it does");
   assert.equal(row(lane("a", "VAT tests", [working, ["thread.question", { question: "q", summary: "Run it?" }]])), "Waiting for your answer");
   assert.equal(row(lane("b", "Credit note", null, { dependsOn: ["Refund API"], dependsOnLaneIds: ["a"] }), lane("a", "Refund API", [working])), "Starts after Refund API");
 });

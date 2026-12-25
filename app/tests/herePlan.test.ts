@@ -1,3 +1,5 @@
+import { parsePlanProposal, planReason } from "../src/model/plan.ts";
+import { replies } from "../src/model/replies.ts";
 import assert from "node:assert/strict";
 import test from "node:test";
 
@@ -17,6 +19,7 @@ const one = { status: "one_agent", title: "Fix a typo", summary: "One change.", 
 const question = { status: "unclear", title: "Fix the page", summary: "", read_only: false, agents: [], question: "Which page?",
   choices: [{ label: "Orders", recommended: true }, { label: "Invoices", recommended: false }] };
 
+const cannot = { succeeded: false, reason: "failed" };
 /** A window whose two planners answer as given; `server` null is a person signed out. */
 async function setup(server: unknown, here: unknown = { succeeded: true, proposal: several, costUSD: 0.03 }, overrides: Record<string, unknown> = {}, planHere = "available") {
   let ids = 0;
@@ -53,7 +56,7 @@ const deferred = () => {
 };
 
 test("Auto starts a plan of several agents by itself and never says it needs the person", async () => {
-  const run = await setup(gateway(several));
+  const run = await setup(gateway(several), cannot);
   const signals: string[] = [];
   run.store.subscribe(() => { for (const request of Object.values(run.store.get().requests)) if (requestSignal(request).event) signals.push(requestSignal(request).event!); });
   const id = await run.store.startRequest(project, "Refunds", "auto");
@@ -62,7 +65,7 @@ test("Auto starts a plan of several agents by itself and never says it needs the
     ["active", [["API", "Do the API part."], ["Page", "Do the Page part."], ["Tests", "Do the Tests part."]]]);
   // Tests waits for the API; the other two started, with no native question (that is Never ask's alone).
   assert.equal(run.of("start").length, 2);
-  assert.deepEqual([run.of("here"), run.of("confirm"), needsYouItems(request), signals], [[], [], [], []]);
+  assert.deepEqual([run.of("server").length, run.of("confirm"), needsYouItems(request), signals], [1, [], [], []]);
   await run.store.stop(request.lanes[0]!.threadId).catch(() => undefined);
 });
 
@@ -92,13 +95,13 @@ test("a question waits in Always Ask and Auto; Never ask gives the words to one 
   assert.deepEqual(run.calls.map(([kind]) => kind), ["here", "confirm", "start"]);
 });
 
-test("without Vixentio's planner the one on this computer splits the request into the same lanes", async () => {
+test("the planner on this computer is asked first, and Vixentio's isn't when it answers", async () => {
   const refusals = ["pro_required", "plannerUnreachable", "offline", "rate_limited", "context_too_large", "refused"].map((reason) => ({ reason, message: "" }));
   for (const server of [null, ...refusals, gateway({ status: "planned", agents: [] })]) {
     const run = await setup(server);
     const id = await run.store.startRequest(project, "Refunds", "auto");
     const request = run.store.get().requests[id]!;
-    assert.equal(run.of("server").length, server === null ? 0 : 1);
+    assert.equal(run.of("server").length, 0);
     assert.deepEqual(run.of("here").map((args) => args.slice(1)), [["p1", "Refunds", null]]);
     assert.deepEqual([request.phase, request.planError, request.lanes.map(({ name }) => name), request.planCosts],
       ["active", null, ["API", "Page", "Tests"], [{ at: 100, costUSD: 0.03 }]]);
@@ -167,15 +170,54 @@ test("Cancel while it plans ends the run, and its late answer starts nothing", a
   assert.deepEqual([run.store.get().requests[id!]!.phase, run.of("start"), run.store.get().requests[id!]!.planCosts], ["cancelled", [], [{ at: 100, costUSD: 0.01 }]]);
 });
 
-test("Cancel while Vixentio plans asks nobody else afterwards", async () => {
+test("Cancel while Vixentio plans starts nothing afterwards", async () => {
   const late = deferred();
-  const run = await setup(() => late.promise);
+  const run = await setup(() => late.promise, cannot);
   const sending = run.store.startRequest(project, "Refunds", "auto");
   await flush();
   run.store.cancelRequest(run.store.get().order[0]!);
   late.settle({ reason: "pro_required", message: "" });
   await sending;
-  assert.deepEqual([run.of("here"), run.of("start")], [[], []]);
+  assert.deepEqual([run.of("here").length, run.of("start")], [1, []]);
+});
+
+test("what the planner says while it thinks is written as it comes and kept with the request", async () => {
+  const late = deferred();
+  const run = await setup(null, () => late.promise);
+  const sending = run.store.startRequest(project, "Refunds", "auto");
+  await flush();
+  const id = run.store.get().order[0]!;
+  const plan = run.store.get().requests[id]!.herePlan!.id;
+  const say = (params: Record<string, unknown>) => run.store.notification("plan.hereActivity", { plan, ...params });
+  say({ kind: "writing", text: "Three parts: the" });
+  assert.equal(replies.of(plan), "Three parts: the");
+  say({ kind: "message", text: "Three parts: the API, the page and tests." });
+  assert.equal(replies.of(plan), "");
+  say({ kind: "progress", reads: 1 });
+  assert.equal(run.store.get().requests[id]!.herePlan!.reads, true);
+  say({ kind: "message", text: "Tests need the API, so they wait." });
+  run.store.notification("plan.hereActivity", { plan: "someone-else", kind: "message", text: "Not this one." });
+  late.settle({ succeeded: true, proposal: several });
+  await sending;
+  const words = "Three parts: the API, the page and tests.\n\nTests need the API, so they wait.";
+  assert.deepEqual([run.store.get().requests[id]!.herePlan!.words, run.store.get().requests[id]!.herePlan!.seconds], [words, 1]);
+  say({ kind: "message", text: "Too late." });
+  assert.equal(run.store.get().requests[id]!.herePlan!.words, words);
+});
+
+test("a planner that thought and then had no plan leaves none of its words over another's plan", async () => {
+  const run = await setup(gateway(several), async () => {
+    const [request] = Object.values(run.store.get().requests);
+    run.store.notification("plan.hereActivity", { plan: request!.herePlan!.id, kind: "message", text: "One agent is enough." });
+    return { succeeded: false, reason: "timedOut" };
+  });
+  const id = await run.store.startRequest(project, "Refunds", "auto");
+  assert.deepEqual([run.store.get().requests[id]!.herePlan!.words, run.store.get().requests[id]!.lanes.length], [undefined, 3]);
+});
+
+test("a plan nobody explained says itself why it is that many agents", () => {
+  assert.equal(planReason(parsePlanProposal(several)), "3 pieces of work, an agent for each. API and Page go first; Tests waits for API.");
+  assert.equal(planReason(parsePlanProposal(one)), "It’s one piece of work, so one agent does it.");
 });
 
 test("Start one agent now stops the planning and starts exactly one", async () => {

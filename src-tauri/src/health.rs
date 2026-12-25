@@ -171,6 +171,7 @@ const HOSTED_ENDED: &[&str] = &[
     "needsReview",
     "accepted",
     "undone",
+    "undoConflict",
     "interrupted",
     "cancelled",
     "failed",
@@ -183,6 +184,13 @@ const HOSTED_ENDED: &[&str] = &[
 /// An idle host (online or not) has nothing to drain; its lease expires as before.
 pub(crate) fn hosting_busy(state: &Value) -> bool {
     state["holdsWork"] == true || state["isAnswering"] == true || hosted_runs(state)
+}
+
+/// Whether hosting does something here that a restart would stop: a teammate's run at work, or a request being answered.
+/// Narrower than `hosting_busy`: a result that waits for the team's answer (`holdsWork` for a day after each run) comes
+/// back with the app.
+pub(crate) fn hosting_at_work(state: &Value) -> bool {
+    state["isAnswering"] == true || hosted_runs(state)
 }
 
 /// Whether hosting's last `host.state` lists a run that hasn't ended.
@@ -218,6 +226,18 @@ mod tests {
             [Reaper::None, Reaper::Running, Reaper::Unavailable, Reaper::Lost].map(Reaper::word),
             ["none", "running", "unavailable", "lost"]
         );
+    }
+
+    #[test]
+    fn a_result_that_waits_for_an_answer_is_no_work_a_restart_would_stop() {
+        for state in ["readyForReview", "accepted", "interrupted", "undoConflict", "failed"] {
+            let waiting = json!({"holdsWork":true,"isAnswering":false,"tasks":[{"state":state}]});
+            assert!(!hosting_at_work(&waiting) && hosting_busy(&waiting), "{state}");
+        }
+        for state in ["executing", "awaitingPermission", "publishing", "somethingNew"] {
+            assert!(hosting_at_work(&json!({"tasks":[{"state":"accepted"},{"state":state}]})), "{state}");
+        }
+        assert!(hosting_at_work(&json!({"isAnswering":true})) && !hosting_at_work(&Value::Null));
     }
 
     #[test]

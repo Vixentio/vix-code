@@ -72,6 +72,17 @@
 .split .ui-rszc[data-direction="vertical"] > .ui-rszc__handle > .ui-rszc__grip { height: 3px; width: 34px; box-shadow: none; }
 .split .ui-rszc[data-snap] > .ui-rszc__panel { transition: none; }
 
+/* The planner thinking (ui/PlanThinking.tsx): ink, not the component's blue. */
+.split .ui-tlc.vx-thinking {
+  --ui-tlc-ink: var(--vx-text-primary);
+  --ui-tlc-text: var(--vx-text-secondary);
+  --ui-tlc-accent: var(--vx-text-primary);
+  --ui-tlc-bg: transparent;
+  --ui-tlc-shadow: none;
+  padding: 0;
+  font-family: inherit;
+}
+
 .split :is(.ui-tcc, .ui-tcc-group) {
   --ui-tcc-card: var(--vx-surface-content);
   --ui-tcc-line: var(--vx-hairline);

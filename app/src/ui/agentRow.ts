@@ -7,6 +7,7 @@ import { finishedWithoutChanges } from "../model/thread.ts";
 import { plainLine } from "../model/markdown.ts";
 import { formatNameList, laneSummary } from "./laneSummary.ts";
 import { GONE, laneRow } from "./selectors.ts";
+import { callWords } from "../model/steps.ts";
 import type { StateWord } from "../model/words.ts";
 
 /** A tool's verb as it reads while it happens. */
@@ -50,6 +51,8 @@ export function agentRow(request: Request, lane: Lane, paused = false): AgentRow
     const verb = summary.currentStepAction.toLowerCase();
     const target = summary.currentStepTarget;
     if (FILE_VERBS.has(verb) && !/\s/u.test(target)) return says(`${DOING[verb]} ${fileName(target)}`);
+    const tool = lane.thread.items.findLast((item) => item.kind === "tool");
+    if (verb !== "search" && tool?.kind === "tool") return says(callWords(tool, "Running"));
     return says(DOING[verb] ?? summary.currentStepAction, target);
   }
   if (status.tone === "review" || status.tone === "done") {

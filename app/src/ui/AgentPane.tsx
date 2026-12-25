@@ -261,6 +261,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
         <ol className={`${TALK} pt-5 pb-4`}>
           <EarlierItems thread={laneId} />
           <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} writing={lane.thread.id} />
+          {lane.thread.task?.status === "failed" && lane.thread.task.failure?.message && !lane.thread.items.some((item) => item.kind === "notice" && item.text === lane.thread!.task!.failure!.message) && <TaskFailed message={lane.thread.task.failure.message} />}
         </ol>
       </Stream>
       <div className="shrink-0 px-5 pb-4"><div className={TALK_WIDE}><LaneComposer request={request} followed={laneRef} /></div></div>
@@ -452,5 +453,15 @@ function OutputBody({ thread, tab, gone, branch, review = false, onReview, big =
         </>
       )}
     </section>
+  );
+}
+
+/** Why this agent stopped, at the end of what it did. */
+function TaskFailed({ message }: { message: string }) {
+  return (
+    <li role="alert" className="message flex min-w-0 items-start gap-2 text-sm">
+      <StateGlyph kind="failed" className="mt-0.5 shrink-0" />
+      <Markdown className="selectable min-w-0 text-fg-secondary" text={message} />
+    </li>
   );
 }

@@ -16,6 +16,8 @@ import { MODES, THIS_HOST } from "../model/words.ts";
 import { Composer } from "./Composer.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
+import { PlanThinking, Said } from "./PlanThinking.tsx";
+import { planReason } from "../model/plan.ts";
 import { useAppeared } from "./motion.ts";
 import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
@@ -133,12 +135,9 @@ export function RequestPlan({ request }: { request: Request }) {
   if (phase === "failed") return (
     <li className="message">
       <p role="status" className="text-fg-secondary">{request.planError?.message}</p>
-      {localProject && state.engine.state === "ready" && !engineBlocked && (
-        <Button variant="primary" className="mt-3" onClick={() => void store.startOne(id, localProject)}>
-          {request.cloud ? `Start one agent on ${HOST}` : "Start one agent"}
-        </Button>
-      )}
-      {!request.cloud && <Button variant="quiet" className="mt-3" onClick={() => void store.retryPlan(id)}>Try again</Button>}
+      {request.cloud ? localProject && state.engine.state === "ready" && !engineBlocked && (
+        <Button variant="primary" className="mt-3" onClick={() => void store.startOne(id, localProject)}>{`Start one agent on ${HOST}`}</Button>
+      ) : <Button variant="primary" className="mt-3" onClick={() => void store.retryPlan(id)}>Try again</Button>}
     </li>
   );
   if (!proposal && phase !== "planning") return null;
@@ -182,21 +181,10 @@ export function RequestPlan({ request }: { request: Request }) {
   return (
     <li className="message">
       <Voice at={request.proposalAt} />
+      {(!proposal || request.herePlan?.words) && <div className={proposal ? "mb-3" : ""}><PlanThinking request={request} /></div>}
       <div className={planArrived ? "animate-vx-enter" : undefined}>
       {!proposal ? (
-        <div>
-          <p role="status" className="text-fg-secondary">
-            {request.cloud ? "Reading the repository in the cloud…"
-              : request.herePlan ? `Claude Code on ${THIS_HOST.inSentence} is working out whether this needs one agent or several…`
-              : "Working out whether this needs one agent or several…"}
-          </p>
-          <div className="mt-3 flex items-center gap-2">
-            {!request.cloud && localProject && state.engine.state === "ready" && !engineBlocked && (
-              <Button variant="quiet" onClick={() => void store.startOne(id, localProject)}>Start one agent now</Button>
-            )}
-            <Button variant={request.cloud ? "quiet" : "plain"} onClick={() => store.cancelRequest(id)}>Cancel</Button>
-          </div>
-        </div>
+        <Button variant="quiet" className="mt-3" onClick={() => store.cancelRequest(id)}>Cancel</Button>
       ) : proposal.status === "unclear" ? (
         <>
           <Markdown className="selectable md-talk" text={proposal.question} />
@@ -214,7 +202,8 @@ export function RequestPlan({ request }: { request: Request }) {
       ) : (
         <>
           {proposal.status === "one_agent" && proposal.title && <h2 className="font-medium">{proposal.title}</h2>}
-          <Markdown className="selectable md-talk" text={proposal.summary || (proposal.status === "one_agent" ? "One agent can handle this request." : "")} />
+          {/* Its planner said how it got here, above; one that didn't leaves the plan to say it. */}
+          {!request.herePlan?.words && <Said arrived={planArrived} text={[proposal.summary, planReason(proposal)].filter(Boolean).join(" ")} />}
           {proposal.status === "planned" && <>
             {phase === "awaitingApproval" && <PlanHeading title="Plan" count={`${agentCountLabel} ${agentCountLabel === 1 ? "agent" : "agents"}`}><PlanCost request={request} /></PlanHeading>}
             {phase === "awaitingApproval" ? (

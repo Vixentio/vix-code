@@ -29,6 +29,8 @@ export interface CommandOutput {
 }
 
 export interface ToolResult {
+  /** What a command is for, in its agent's own few words. */
+  purpose?: string;
   /** What a search looked for; `patternHidden`: it may hold a secret. */
   pattern?: string;
   patternHidden?: true;
@@ -38,7 +40,7 @@ export interface ToolResult {
   moreFiles?: number;
 }
 
-const LIMITS = { pattern: 300, output: 4_096, lines: 40, files: 20, diff: 64 * 1024 } as const;
+const LIMITS = { purpose: 160, pattern: 300, output: 4_096, lines: 40, files: 20, diff: 64 * 1024 } as const;
 /** The changes and output kept of one lane; past it the oldest go and their counts stay. */
 export const KEPT = 1_000_000;
 
@@ -62,6 +64,8 @@ function editedFile(value: unknown): EditedFile[] {
 
 /** A `detail` activity's content when it says what a call did, checked and bounded; null when it's something else. */
 export function parseResult(params: Raw): ToolResult | null {
+  const purpose = plain(params.purpose).replace(/\s+/g, " ").trim().slice(0, LIMITS.purpose);
+  if (purpose) return { purpose };
   const search = object(params.search);
   if (search) {
     const pattern = plain(search.pattern).replace(/\s+/g, " ").trim().slice(0, LIMITS.pattern);

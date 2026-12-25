@@ -40,9 +40,9 @@ export function UpdateRow() {
   const status = useUpdateStatus();
   const [, store] = useStore();
   if (status?.phase !== "ready") return null;
-  const { line, canRestart } = updateWords(status);
+  const { line, short, canRestart } = updateWords(status);
   const icon = <span aria-hidden className="flex w-4 shrink-0 justify-center"><RotateCw size={15} /></span>;
-  if (!canRestart) return <p role="status" title={line} className="tree-row text-fg-secondary">{icon}<span className="truncate">Restarts when work here ends</span></p>;
+  if (!canRestart) return <p role="status" title={line} className="tree-row text-fg-secondary">{icon}<span className="truncate">{short}</span></p>;
   return (
     <button type="button" title={line} className="tree-row w-full font-medium"
       onClick={() => void updates.restart().catch(() => store.show({ kind: "settings", section: "general" }))}>

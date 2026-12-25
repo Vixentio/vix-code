@@ -2,6 +2,8 @@ import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@vixentio/
 import type { ReactNode } from "react";
 import { useId, useMemo } from "react";
 
+import { useAppeared } from "./motion.ts";
+
 type Props = {
   direction: "horizontal" | "vertical";
   label: string;
@@ -20,6 +22,8 @@ export function Split({ direction, label, children, name, initialSize, minSizes 
   const [minFirst, minSecond] = minSizes ?? (vertical ? [25, 25] : [36, 36]);
   const id = useId();
   const both = !!children[1];
+  // The second opens with a movement when it comes while the first is being read, never when both were there.
+  const opens = useAppeared(both);
   const initial = useMemo(() => {
     try {
       const size = Number(localStorage.getItem(key));
@@ -41,7 +45,7 @@ export function Split({ direction, label, children, name, initialSize, minSizes 
       {/* Alone it has all the room; under another name beside the second, so it takes its remembered share again. */}
       <ResizablePanel id={both ? id : `${id}-alone`} defaultSize={both ? initial : 100} minSize={minFirst}>{children[0]}</ResizablePanel>
       {both && <ResizableHandle withHandle aria-label={label} />}
-      {both && <ResizablePanel defaultSize={100 - initial} minSize={minSecond}>{children[1]}</ResizablePanel>}
+      {both && <ResizablePanel className={opens ? "animate-vx-open" : undefined} defaultSize={100 - initial} minSize={minSecond}>{children[1]}</ResizablePanel>}
     </ResizablePanelGroup>
   );
 }

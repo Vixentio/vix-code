@@ -3,16 +3,22 @@
 
 export type UpdatePhase = "notConfigured" | "notChecked" | "checking" | "upToDate" | "ready" | "failed";
 
+/** What a chosen restart waits for (`Waiting` in updater.rs). */
+export type UpdateWait = "hosting" | "agents" | "files" | "quitQuestion";
+
 export interface UpdateStatus {
   installed: string;
   phase: UpdatePhase;
   available: string | null;
-  /** The person chose Restart to update while something here was going on. */
+  /** The person chose Restart to update: now, or once what it waits for is over. */
   restartWhenIdle: boolean;
+  waitingFor: UpdateWait | null;
 }
 
 export interface UpdateWords {
   line: string;
+  /** The sidebar's few words for a restart that was chosen. */
+  short?: string;
   canCheck: boolean;
   canRestart: boolean;
 }
@@ -29,8 +35,16 @@ export function updateStatus(value: unknown): UpdateStatus | null {
     phase: status.phase as UpdatePhase,
     available: typeof status.available === "string" ? status.available : null,
     restartWhenIdle: status.restartWhenIdle === true,
+    waitingFor: Object.hasOwn(WAITS, String(status.waitingFor)) ? status.waitingFor as UpdateWait : null,
   };
 }
+
+const WAITS: Record<UpdateWait, { line: string; short: string }> = {
+  hosting: { line: "Vix Code restarts when your teammate’s request on this computer is done.", short: "Waiting for a teammate" },
+  agents: { line: "Vix Code restarts when the agents at work are done.", short: "Waiting for agents" },
+  files: { line: "Vix Code restarts when the file you edited is saved, or closed without saving.", short: "Save your edited file" },
+  quitQuestion: { line: "Vix Code restarts when you answer its question about quitting.", short: "Waiting for your answer" },
+};
 
 export function updateWords(status: UpdateStatus): UpdateWords {
   const configured = status.phase !== "notConfigured";
@@ -48,7 +62,8 @@ export function updateWords(status: UpdateStatus): UpdateWords {
     case "ready": {
       const version = status.available ? `Version ${status.available}` : "An update";
       if (status.restartWhenIdle) {
-        return { line: `${version} is ready. Vix Code restarts to update when nothing is running here and every edited file is saved.`, canCheck: false, canRestart: false };
+        const wait = status.waitingFor ? WAITS[status.waitingFor] : { line: "Vix Code is restarting.", short: "Restarting" };
+        return { line: `${version} is ready. ${wait.line}`, short: wait.short, canCheck: false, canRestart: false };
       }
       return { line: `${version} is ready. Restart to update.`, canCheck: false, canRestart: configured };
     }

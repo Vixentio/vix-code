@@ -15,6 +15,8 @@ const lists = new Map<string, PanelList>();
 /** Requests whose list the person hid, and those they asked for it in a narrow window. */
 const hidden = new Set<string>();
 const asked = new Set<string>();
+/** Requests whose plan was being made while this window showed them: their tasks are put in the list one by one. */
+const planned = new Set<string>();
 let version = 0;
 
 function tell() {
@@ -56,6 +58,11 @@ export const rightPanel = {
     asked.delete(request);
     tell();
   },
+  /** The window shows this request while its plan is made. Its list, when it opens, is new to the person. */
+  planning(request: string) { planned.add(request); },
+  isNew: (request: string): boolean => planned.has(request),
+  /** All of its tasks have been put in the list. */
+  shown(request: string) { planned.delete(request); },
   /** A window with room again forgets what was asked for while it had none. */
   roomy() {
     asked.clear();

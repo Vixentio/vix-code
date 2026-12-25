@@ -4,7 +4,7 @@ import { test } from "node:test";
 import { parseAgents } from "../src/model/agents.ts";
 import {
   choiceSummary, DEFAULT_CHOICE, effortLabel, fitChoice, hasOptions, moveProfile, optionsParam, parseAgentProfiles, parseChoice, parseProfiles,
-  profileName, resetWords, resumeDelay, signInMissing, supportFor, usageLimitReset,
+  profileName, renewalFailed, resetWords, resumeDelay, signInMissing, supportFor, usageLimitReset,
   gatewayName, isThisComputer, OPENROUTER,
 } from "../src/model/laneOptions.ts";
 import { parseListed, reconcileLane } from "../src/model/restore.ts";
@@ -151,4 +151,11 @@ test("a lane that failed for want of a sign-in has a way to AI accounts; another
   assert.equal(signInMissing({ code: "notSignedIn", message: "" }), "agent");
   assert.equal(signInMissing({ code: "modelUnavailable", message: "This OpenCode sign-in has none for openai/gpt-7. In Settings › AI accounts, choose “Add a provider” beside it, then openai." }), "model");
   for (const other of [{ code: "modelUnavailable", message: "Claude Code doesn't offer it." }, { code: "usageLimited", message: "" }, null, undefined]) assert.equal(signInMissing(other), null);
+});
+
+test("a sign-in that couldn't be renewed offers another try, not a sign-in", () => {
+  const failure = { code: "signInNotSaved", message: "" };
+  assert.equal(renewalFailed({ status: "failed", failure }), true);
+  assert.equal(renewalFailed({ status: "applying", failure }), false);
+  assert.equal(signInMissing(failure), null);
 });

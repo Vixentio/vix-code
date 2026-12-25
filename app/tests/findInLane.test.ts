@@ -8,14 +8,14 @@ const you = (id: string, text: string): ChatItem => ({ kind: "you", id, text });
 const agent = (id: string, text: string): ChatItem => ({ kind: "agent", id, text });
 const tool = (id: string, summary: string, reason?: string): ChatItem => ({ kind: "tool", id, summary, ...(reason ? { reason } : {}) });
 
-test("a lane's rows: the request left out, reads folded, waiting questions left out", () => {
+test("a lane's rows: the request left out, its steps folded, waiting questions left out", () => {
   const items: ChatItem[] = [
     you("0", "Fix refunds"), tool("t1", "Read src/refunds.ts"), tool("t2", "Read src/vat.ts"), tool("t3", "Run npm test"),
     { kind: "question", id: "q1", summary: "Run rm", reason: "", offersAlwaysAllow: false, resolved: false },
     { kind: "question", id: "q2", summary: "Edit refunds.ts", reason: "", offersAlwaysAllow: false, resolved: true },
   ];
   const lane = laneRows(items, true);
-  assert.deepEqual(lane.map(rowKey), ["readst1", "toolt3", "questionq2"]);
+  assert.deepEqual(lane.map(rowKey), ["stepst1", "questionq2"]);
   // In a thread the tools are the lane's, and the first item is kept (the caller slices it).
   assert.deepEqual(laneRows(items, false).map(rowKey), ["you0", "questionq2"]);
 });
@@ -27,7 +27,7 @@ test("finds in every field a row shows, in reading order", () => {
   ], true);
   const matches = findInLane(rows, "refunds");
   assert.deepEqual(matches.map((m) => [m.key, m.field]), [
-    ["agenta1", "text"], ["readst1", "tool:t1"], ["toolt2", "summary"], ["toolt2", "reason"], ["youy2", "text"],
+    ["agenta1", "text"], ["stepst1", "tool:t1"], ["stepst1", "tool:t2"], ["stepst1", "reason:t2"], ["youy2", "text"],
   ]);
   // Offsets are in the field's plain words: the bold marks are gone.
   const words = "I'll look at refunds.ts first.";
@@ -131,7 +131,7 @@ test("a 10,000-item lane is searched well within 50 ms", () => {
 
 test("a single agent's conversation keeps the agent's first words under the request", () => {
   const thread = { task: null, items: [you("0", "Fix refunds"), agent("a1", "I'll start with the VAT table."), tool("t1", "Run npm test")] };
-  assert.deepEqual(laneRows(conversationItems(thread), true).map(rowKey), ["agenta1", "toolt1"]);
+  assert.deepEqual(laneRows(conversationItems(thread), true).map(rowKey), ["agenta1", "stepst1"]);
   const failed: ChatItem = { kind: "notice", id: "n1", tone: "failed", text: "Claude Code couldn't start." };
   assert.deepEqual(laneRows(conversationItems({ task: null, items: [you("0", "Fix refunds"), failed] }), true).map(rowKey), []);
   assert.deepEqual(laneRows(conversationItems({ task: {}, items: [you("0", "Fix refunds"), failed] }), true).map(rowKey), ["noticen1"]);

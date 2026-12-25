@@ -100,7 +100,7 @@ import { followUpAsk, followUpOffer } from "./model/cloudRounds.ts";
 import { cloudWords } from "./model/cloudWords.ts";
 import { ASKS_KEY, parseAsks, withAsk, type ButtonAsk, type ButtonAsks } from "./model/buttonAsks.ts";
 import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across.ts";
-import { buildPlanContext, parsePlanProposal, type PlanProposal } from "./model/plan.ts";
+import { buildPlanContext, PLAN_WORDS, parsePlanProposal, type PlanProposal } from "./model/plan.ts";
 import { planMemoryLines } from "./model/teamMemory.ts";
 import {
   approvePlan, chooseLaneAgent, coordinatorTeam, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
@@ -158,6 +158,7 @@ import { requestColumn } from "./ui/board.ts";
 import { createRunning, EMPTY_RUNNING, type RunningState } from "./runningStore.ts";
 import { laneUnread, moveBefore, moveRequest, startFailed, startStepOf, withoutCreating } from "./model/workspaces.ts";
 import { createNewProject, type NewProjectPort, type NewProjectSheet } from "./newProjectStore.ts";
+import { forgetFiles } from "./fileStore.ts";
 import { createProfile, EMPTY_PROFILE, type ProfilePort, type ProfileState } from "./profileStore.ts";
 import { titleOf } from "./model/scheduled.ts";
 import { createScheduled, EMPTY_SCHEDULED, type ScheduledPort, type ScheduledState } from "./scheduledStore.ts";
@@ -1474,16 +1475,36 @@ export function createStore(ports: Ports) {
   async function planHere(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
     if (!ports.herePlan || state.engine.features?.planHere !== "available" || requestAgentChoice(request).agent !== DEFAULT_AGENT) return null;
     const id = ports.newID();
+    const started = ports.now();
     save({ ...request, herePlan: { id } });
     try {
       const answer = await ports.herePlan.make(id, request.projectId, request.instruction, context?.text ?? null);
       // Whatever became of the request meanwhile, the run cost what it cost.
       const current = state.requests[request.id];
       if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
-      return answer.succeeded ? { proposal: parsePlanProposal(answer.proposal), interactionId: null } : null;
+      const proposal = answer.succeeded ? parsePlanProposal(answer.proposal) : null;
+      if (proposal) {
+        herePlanSaid(id, { text: replies.end(id) });
+        const planned = planningNow(request.id);
+        if (planned?.herePlan?.id === id) save({ ...planned, herePlan: { ...planned.herePlan, seconds: Math.max(1, Math.round((ports.now() - started) / 1000)) } });
+        return { proposal, interactionId: null };
+      }
     } catch {
-      return null;
+      // Below: as without an answer.
     }
+    // Another planner answers instead: what this one was thinking isn't about that plan.
+    replies.end(id);
+    const left = planningNow(request.id);
+    if (left?.herePlan?.id === id) save({ ...left, herePlan: { id } });
+    return null;
+  }
+
+  /** What the planner on this computer says while it thinks (`plan.hereActivity`): kept with its request, message by message. */
+  function herePlanSaid(id: string, { text, reads }: { text?: string; reads?: true }) {
+    const request = Object.values(state.requests).find((each) => each.phase === "planning" && each.herePlan?.id === id);
+    if (!request?.herePlan || (!text && (!reads || request.herePlan.reads))) return;
+    const words = [request.herePlan.words, text].filter(Boolean).join("\n\n").slice(0, PLAN_WORDS);
+    save({ ...request, herePlan: { ...request.herePlan, ...(words ? { words } : {}), ...(reads ? { reads } : {}) } });
   }
 
   /** The person won't wait for the plan: its run on this computer ends. */
@@ -1493,17 +1514,18 @@ export function createStore(ports: Ports) {
   }
 
   /**
-   * Send: works out whether the request is one agent's or several's, and starts them. Vixentio's planner is asked first,
-   * the one on this computer when it isn't there, and without either one agent takes the request as written: planning
+   * Send: works out whether the request is one agent's or several's, and starts them. The planner on this computer is asked
+   * first: it can read the project, and it says what it thinks while it does. Vixentio's answers when that one can't, and
+   * without either one agent takes the request as written: planning
    * never keeps work from starting. Always Ask shows a plan of several first; a question waits for the person in it and
    * in Auto. Never ask starts nothing before the person's native yes, and its question goes to one agent.
    */
   async function askPlanner({ id }: Request) {
     const context = await planContext(state.requests[id]!).catch(() => undefined);
     let request = planningNow(id);
-    let answer = request && await planOnServer(request, context);
+    let answer = request && await planHere(request, context);
     request = planningNow(id);
-    if (request && !answer) answer = await planHere(request, context);
+    if (request && !answer) answer = await planOnServer(request, context);
     request = planningNow(id);
     if (!request) return;
     const planned = answer ? withPlanProposal(request, answer.proposal, answer.interactionId, ports.now()) : null;
@@ -2353,6 +2375,7 @@ export function createStore(ports: Ports) {
         delete laneControlsLeft[threadId];
         delete aiReviewsLeft[threadId];
       }
+      forgetFiles(request.lanes.map((lane) => lane.threadId));
       const showing = state.view.kind === "thread" && state.view.id === request.id;
       set({ requests, threads, checkpoints, laneControls: laneControlsLeft, aiReviews: aiReviewsLeft, walkthroughs: walkthroughs.without(request.lanes.map((lane) => lane.threadId)), drafts, order: state.order.filter((id) => id !== request.id), removing: null,
         ...(showing ? { view: { kind: "new" as const } } : {}) });
@@ -4036,6 +4059,15 @@ export function createStore(ports: Ports) {
         if (params.kind === "writing") return replies.write(coordinator, agentWords(params.text));
         if (params.kind === "message" || params.kind === "end") replies.end(coordinator);
         return coordinatorActivity(params);
+      }
+      if (method === "plan.hereActivity") {
+        const plan = idOf(params.plan);
+        if (params.kind === "writing") return replies.write(plan, agentWords(params.text));
+        if (params.kind === "message") {
+          replies.end(plan);
+          return herePlanSaid(plan, { text: agentWords(params.text) });
+        }
+        return params.kind === "progress" ? herePlanSaid(plan, { reads: true }) : undefined;
       }
       if (method === "plan.acrossActivity") return acrossPlans.notification(params);
       if (method === "thread.laneMessage") return laneMessages.notification(params);

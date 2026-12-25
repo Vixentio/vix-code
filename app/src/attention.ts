@@ -17,6 +17,7 @@
 
 import { hostedFinished, type HostedQuestion, type HostedRun, type HostRequest } from "./model/host.ts";
 import { coordinatorActive } from "./model/coordinator.ts";
+import { openQuestions, type Thread } from "./model/thread.ts";
 import { laneStage, needsYouItems, visiblePublication, type Request } from "./model/request.ts";
 import type { LocalBot } from "./model/localBots.ts";
 import type { Ship } from "./model/shipIt.ts";
@@ -84,9 +85,11 @@ export function requestSignal(request: Request, rewindBlocked: (thread: string) 
   const working = coordinating || stages.some((stage) => stage === "running");
   // A lane that hasn't started yet but will (or the planner still at work) means the request isn't finished.
   const unfinished = working || request.phase === "planning" || stages.some((stage) => stage === "waiting" || stage === "ready");
-  // A fork waiting for its first message has no agent on this computer yet: quitting stops nothing of it.
+  // A fork waiting for its first message has no agent on this computer yet, and a plan waiting for approval is kept as it
+  // is: quitting stops nothing of them.
+  const atRest = (thread: Thread | null) => !!thread && ((thread.forkWaiting && !thread.task) || (thread.task?.attention === "planApproval" && !openQuestions(thread).length));
   const localAgents = request.cloud ? 0 : request.lanes.filter((lane, i) =>
-    lane.started && !lane.cloud && !(lane.thread?.forkWaiting && !lane.thread.task) && (stages[i] === "running" || stages[i] === "needs-you")).length
+    lane.started && !lane.cloud && !atRest(lane.thread) && (stages[i] === "running" || stages[i] === "needs-you")).length
     + (coordinating ? 1 : 0);
   const failed = items.filter((item) => item.kind === "failed").map((item) => item.id);
   const review = items.filter((item) => item.kind === "review").map((item) => item.id);

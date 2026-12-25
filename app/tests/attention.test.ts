@@ -42,6 +42,13 @@ test("a running local lane is running, with one agent here and nothing to say", 
   assert.equal(cloud.running, true);
 });
 
+test("a plan that waits for approval needs you, but quitting or updating stops nothing of it", () => {
+  const plan = thread(uuid(101), "draft", { attention: "planApproval" });
+  const signal = requestSignal(request(1, "Filter tests", [lane("main", plan)]));
+  assert.deepEqual([signal.needsYou, signal.localAgents], [true, 0]);
+  assert.equal(requestSignal(request(1, "Filter tests", [lane("main", question(plan, uuid(501)))])).localAgents, 1, "an agent that asks is at work");
+});
+
 test("a question needs you, and another question is a new event", () => {
   const asked = question(thread(uuid(101), "applying"), uuid(501));
   const once = requestSignal(request(1, "Filter tests", [lane("main", asked)]));

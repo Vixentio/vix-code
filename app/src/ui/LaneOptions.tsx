@@ -7,7 +7,7 @@ import { Button, Menu, MenuItem, PICKER_SM } from "@vixentio/ui";
 
 import { agentName, modelsForAgent, modelSupport, type AgentInfo, type AgentKind } from "../model/agents.ts";
 import {
-  choiceSummary, effortLabel, fitChoice, hasOptions, resetWords, signInMissing, usageLimitReset, type LaneChoice, type OptionSupport,
+  choiceSummary, effortLabel, fitChoice, hasOptions, resetWords, renewalFailed, signInMissing, usageLimitReset, type LaneChoice, type OptionSupport,
 } from "../model/laneOptions.ts";
 import type { TaskInfo } from "../model/thread.ts";
 import { ModelPicker } from "./AgentPicker.tsx";
@@ -87,6 +87,14 @@ export function SignInLine({ kind, task, open, resume }: { kind: AgentKind; task
       <span className="shrink-0 text-fg-secondary">No credit left</span>
       <span className="min-w-0 flex-1 truncate text-fg-tertiary">Once there is credit, or with another model, try again.</span>
       <Button size="sm" className="shrink-0" onClick={resume}>Try again</Button>
+    </div>
+  );
+  if (renewalFailed(task)) return (
+    <div className="mb-2 flex min-h-8 min-w-0 items-center gap-2 pr-0.5 pl-3.5 text-xs">
+      <KeyRound size={13} aria-hidden className="shrink-0 text-warning" />
+      <span className="shrink-0 text-fg-secondary">Sign-in not renewed</span>
+      <span className="min-w-0 flex-1 truncate text-fg-tertiary">Waiting tasks start after it.</span>
+      <Button size="sm" variant="primary" className="shrink-0" onClick={resume}>Try again</Button>
     </div>
   );
   const missing = task?.status === "failed" ? signInMissing(task.failure) : null;

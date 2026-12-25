@@ -132,8 +132,9 @@ pub struct Moment {
     pub unsaved: bool,
     /// Quit's own question is on screen.
     pub asking: bool,
-    /// Hosting is answering a request or running one (or holds work to hand back).
-    pub hosting_busy: bool,
+    /// Hosting is answering a request or running one. A result that only waits for the team's answer doesn't count: it
+    /// comes back with the app.
+    pub hosting: bool,
     /// A quit or its drain is under way.
     pub quitting: bool,
     /// The person chose Restart to update.
@@ -152,11 +153,29 @@ pub enum Act {
     Install,
 }
 
+/// What a chosen restart waits for: Settings and the sidebar say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Waiting {
+    Hosting,
+    Agents,
+    Files,
+    QuitQuestion,
+}
+
 impl Moment {
     /// Work a restart would stop or lose. An open terminal isn't: its page and text come back, and waiting for it to be closed
     /// would mean never.
-    pub fn busy(&self) -> bool {
-        self.agents_working || self.unsaved || self.asking || self.hosting_busy
+    pub fn waiting(&self) -> Option<Waiting> {
+        // Hosting first: a teammate's run here is one of the agents too.
+        [
+            (self.hosting, Waiting::Hosting),
+            (self.agents_working, Waiting::Agents),
+            (self.unsaved, Waiting::Files),
+            (self.asking, Waiting::QuitQuestion),
+        ]
+        .into_iter()
+        .find_map(|(so, what)| so.then_some(what))
     }
 }
 
@@ -170,9 +189,9 @@ impl Moment {
 /// | yes   | no       | yes  | yes           | Wait    |
 /// | yes   | no       | no   | yes           | Install |
 ///
-/// Busy is any of: agents working, an edited file that isn't saved, Quit's question on screen, hosting busy.
+/// Busy is any `Waiting`: agents working, an edited file that isn't saved, Quit's question on screen, hosting at work.
 pub fn decide(moment: Moment) -> Act {
-    match (moment.ready && !moment.quitting, moment.chose_restart, moment.busy()) {
+    match (moment.ready && !moment.quitting, moment.chose_restart, moment.waiting().is_some()) {
         (false, _, _) => Act::Nothing,
         (true, false, _) => Act::Offer,
         (true, true, true) => Act::Wait,
@@ -275,8 +294,9 @@ pub struct Status {
     pub installed: String,
     pub phase: Phase,
     pub available: Option<String>,
-    /// The person chose Restart to update while something here was going on.
+    /// The person chose Restart to update: it restarts now, or once what it waits for is over.
     pub restart_when_idle: bool,
+    pub waiting_for: Option<Waiting>,
 }
 
 struct Ready<P> {
@@ -288,6 +308,7 @@ struct Inner<P> {
     phase: Phase,
     ready: Option<Ready<P>>,
     chose_restart: bool,
+    waiting: Option<Waiting>,
     /// Set once the install through Quit's path started: relaunch after it.
     relaunch: bool,
 }
@@ -331,6 +352,7 @@ impl<S: Source> Updates<S> {
                 },
                 ready: None,
                 chose_restart: false,
+                waiting: None,
                 relaunch: false,
             }),
             source,
@@ -349,6 +371,7 @@ impl<S: Source> Updates<S> {
             phase: inner.phase,
             available: inner.ready.as_ref().map(|ready| ready.version.clone()),
             restart_when_idle: inner.chose_restart && inner.ready.is_some(),
+            waiting_for: inner.waiting,
         }
     }
 
@@ -411,6 +434,11 @@ impl<S: Source> Updates<S> {
         }
         inner.chose_restart = true;
         Ok(())
+    }
+
+    /// What the chosen restart waits for now. Whether that changed.
+    pub fn wait_for(&self, waiting: Option<Waiting>) -> bool {
+        std::mem::replace(&mut self.inner.lock().unwrap().waiting, waiting) != waiting
     }
 
     /// Starts an install through Quit's path, once. False when there's nothing to install or it already started.
@@ -554,7 +582,7 @@ fn moment(app: &AppHandle, updates: &AppUpdates) -> Option<Moment> {
         agents_working: attention.local_agents() > 0 || crate::tray::agents_there(app) > 0,
         unsaved: attention.unsaved(),
         asking: attention.asking_to_quit(),
-        hosting_busy: crate::health::hosting_busy(&state.host.state()["state"]),
+        hosting: crate::health::hosting_at_work(&state.host.state()["state"]),
         quitting: state.exiting.load(Ordering::SeqCst) || attention.quit_confirmed(),
         chose_restart: updates.chose_restart(),
     })
@@ -563,7 +591,11 @@ fn moment(app: &AppHandle, updates: &AppUpdates) -> Option<Moment> {
 /// Installs now if the person chose it and nothing here would be stopped by it.
 fn consider(app: &AppHandle, updates: &AppUpdates) {
     let Some(moment) = moment(app, updates) else { return };
-    if decide(moment) == Act::Install && updates.begin_install() {
+    let act = decide(moment);
+    if updates.wait_for(moment.waiting().filter(|_| act == Act::Wait)) {
+        publish(app, updates);
+    }
+    if act == Act::Install && updates.begin_install() {
         crate::tray::request_quit(app);
     }
 }
@@ -608,8 +640,8 @@ pub fn start(app: &AppHandle, updates: Arc<AppUpdates>) {
 pub fn restart_chosen(app: &AppHandle) -> Result<(), Failure> {
     let updates = app.state::<Arc<AppUpdates>>();
     updates.choose_restart()?;
-    publish(app, &updates);
     consider(app, &updates);
+    publish(app, &updates);
     Ok(())
 }
 
@@ -768,7 +800,7 @@ mod tests {
                 ready: bit(0),
                 agents_working: bit(1),
                 asking: bit(2),
-                hosting_busy: bit(3),
+                hosting: bit(3),
                 quitting: bit(4),
                 chose_restart: bit(5),
                 unsaved: bit(6),
@@ -785,6 +817,7 @@ mod tests {
                 Act::Install
             };
             assert_eq!(decide(moment), expected, "{moment:?}");
+            assert_eq!(moment.waiting().is_some(), busy, "{moment:?}");
         }
     }
 
@@ -910,6 +943,7 @@ mod tests {
             phase: Phase::Ready,
             available: Some(version.into()),
             restart_when_idle: false,
+            waiting_for: None,
         };
         assert_eq!(updates.check().await, ready("0.2.0"));
         // The same one again, then a feed that doesn't answer.
@@ -962,6 +996,10 @@ mod tests {
         updates.choose_restart().unwrap();
         assert!(updates.chose_restart());
         assert!(updates.status().restart_when_idle);
+        assert!(updates.wait_for(Some(Waiting::Files)) && !updates.wait_for(Some(Waiting::Files)));
+        assert_eq!(serde_json::to_value(updates.status()).unwrap()["waitingFor"], "files");
+        assert!(updates.wait_for(None));
+        assert_eq!(updates.status().waiting_for, None);
     }
 
     #[tokio::test]

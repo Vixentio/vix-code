@@ -3,6 +3,7 @@
 // these and React reads the result. The engine's state wins for a live lane; a lane it no longer has stays readable,
 // marked as gone, and can be removed. Nothing here starts, resumes or deletes anything.
 
+import { PLAN_WORDS } from "./plan.ts";
 import { savedChanges } from "./commitFix.ts";
 import { parseAcross } from "./across.ts";
 import { restoredPlan } from "./acrossPlan.ts";
@@ -54,6 +55,15 @@ function withoutResults(request: Request): Request {
 }
 
 /** What the window keeps across a restart: every request in the tree's order, and the one on screen. */
+/** A saved planning run: its id, and what it said and how long it thought when that was kept. */
+function parseHerePlan(value: unknown): Request["herePlan"] {
+  const raw = object(value);
+  const id = idOf(raw?.id);
+  if (!raw || !id) return undefined;
+  return { id, ...(typeof raw.words === "string" && raw.words ? { words: raw.words.slice(0, PLAN_WORDS) } : {}),
+    ...(Number.isSafeInteger(raw.seconds) && (raw.seconds as number) >= 0 ? { seconds: raw.seconds as number } : {}) };
+}
+
 export function snapshotOf(state: {
   requests: Record<string, Request>;
   order: readonly string[];
@@ -289,7 +299,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
   const across = parseAcross(raw.across, id, raw.projectId);
   // A plan across projects kept its one cost with itself before `planCosts`.
   const planCosts = reviewCostsOf(raw.planCosts ?? [{ at: raw.updatedAt, costUSD: object(raw.acrossPlan)?.costUSD }]);
-  const planRun = idOf(object(raw.herePlan)?.id);
+  const planRun = parseHerePlan(raw.herePlan);
   return restoredPlan({
     ...rest,
     ...(described ? { described } : {}),
@@ -303,7 +313,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
     ...(changes ? { changes } : {}),
     ...(across ? { across } : {}),
     ...(planCosts.length ? { planCosts } : {}),
-    ...(planRun ? { herePlan: { id: planRun } } : {}),
+    ...(planRun ? { herePlan: planRun } : {}),
     ...(typeof raw.name === "string" && cleanName(raw.name) ? { name: cleanName(raw.name) } : {}),
     ...(typeof raw.renamed === "string" && cleanName(raw.renamed) ? { renamed: cleanName(raw.renamed) } : {}),
     ...(typeof raw.notes === "string" && raw.notes ? { notes: raw.notes.slice(0, NOTES_LIMIT) } : {}),

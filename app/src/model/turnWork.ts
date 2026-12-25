@@ -1,9 +1,9 @@
-// A conversation's tool work, turn by turn (design day, 2026-12-19): each turn's tool rows sit under one quiet line
-// ("Working for 16s" while the turn runs, "Worked for 6m 12s" once it ends) and fold behind it when the turn ends.
-// Pure: the list (ui/Events.tsx) asks where each line goes and which rows it folds.
+// A conversation's tool work, turn by turn: each turn starts with one quiet line ("Working for 16s" while it runs, "Worked
+// for 6m 12s" once it ends). What the agent did stays where it did it, folded into lines of its own (model/steps.ts).
+// Pure: the list (ui/Events.tsx) asks where each line goes.
 
 import { rowKey, type LaneRow } from "./findInLane.ts";
-import { rowTools } from "./toolRows.ts";
+import { stepsTools } from "./steps.ts";
 import type { Invocation } from "./usage.ts";
 
 /** One turn's work: where its line goes, the rows it folds and what the line can honestly say. */
@@ -12,13 +12,11 @@ export interface WorkGroup {
   key: string;
   /** The index in the rows the line is drawn before (the turn's first row). */
   at: number;
-  /** The rows that fold behind the line: the turn's tool rows and groups of reads. */
-  folds: string[];
   /** Tool calls in the turn (a group of reads counts each read). */
   steps: number;
   /** The turn's number when its end was recorded as a checkpoint (a `turn` row), else null. */
   turn: number | null;
-  /** The last turn of a thread that is still working: it has not ended, so it doesn't fold. */
+  /** The last turn of a thread that is still working: it has not ended. */
   running: boolean;
   /** The earliest time an item of the turn carries, or null when none does. */
   started: number | null;
@@ -41,8 +39,6 @@ export function turnModel(group: Pick<WorkGroup, "running" | "started" | "ended"
 /** Runs of the agent that aren't the person's turn. */
 const NOT_A_TURN = ["memoryPass", "summarise"];
 
-const isWork = (row: LaneRow) => row.kind === "tool" || row.kind === "reads";
-
 /** When a turn ended: its checkpoint's time, unless that comes before the turn's own items (a checkpoint the engine
  *  listed out of order, from an earlier turn); then the latest time its items carry. Never before it started. */
 function turnEnd(turnAt: number | null, started: number | null, latest: number | null): number | null {
@@ -59,7 +55,6 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
   const close = (end: number, closedBy: "you" | "turn" | "end") => {
     if (end <= start) return;
     const span = rows.slice(start, end);
-    const folds: string[] = [];
     let steps = 0;
     let started: number | null = null;
     let latest: number | null = null;
@@ -74,9 +69,8 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     };
     for (const row of span) {
       if (row.kind === "turn") { turn = row.number; turnAt = row.at ?? null; continue; }
-      if (row.kind !== "reads" && row.kind !== "tool") { seen(row.at); continue; }
-      folds.push(rowKey(row));
-      for (const tool of row.kind === "reads" ? row.tools : rowTools(row)) {
+      if (row.kind !== "steps") { seen(row.at); continue; }
+      for (const tool of stepsTools(row)) {
         steps += 1;
         seen(tool.at, tool.durationMs);
         if (typeof tool.succeeded !== "boolean" && tool.durationMs === undefined) unfinished = true;
@@ -85,7 +79,7 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     const running = active && closedBy === "end";
     if (!steps && turn === null && !running) return;
     groups.push({
-      key: "work" + rowKey(rows[start]!), at: start, folds, steps, turn, running, started,
+      key: "work" + rowKey(rows[start]!), at: start, steps, turn, running, started,
       ended: running ? null : turnEnd(turnAt, started, unfinished ? null : latest),
       answered: steps > 0 || span.some((row) => row.kind === "agent"),
     });
@@ -111,9 +105,4 @@ export function workLine(group: Pick<WorkGroup, "running" | "started" | "ended" 
   // A turn that ended with no tool work and no recorded time (its checkpoint alone) has nothing to say on the line.
   if (!group.steps) return "";
   return `${verb} · ${group.steps} ${group.steps === 1 ? "step" : "steps"}`;
-}
-
-/** The group that folds the row with this key (a match find wants to show), or undefined. */
-export function groupFolding(groups: readonly WorkGroup[], key: string): WorkGroup | undefined {
-  return groups.find((group) => group.folds.includes(key));
 }

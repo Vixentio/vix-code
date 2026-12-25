@@ -460,3 +460,21 @@ export function buildPlanContext(
     text,
   };
 }
+
+/** How much of what a planner said while it thought is kept with its request. */
+export const PLAN_WORDS = 4_000;
+
+const together = new Intl.ListFormat("en", { type: "conjunction" });
+
+/** Why the plan is that many agents, read from the plan itself, for one whose planner said nothing: who starts now, and who
+ *  waits for whom. */
+export function planReason(proposal: PlanProposal): string {
+  if (proposal.status === "unclear") return "";
+  if (proposal.status === "one_agent") return "It’s one piece of work, so one agent does it.";
+  const first = proposal.agents.filter((agent) => !agent.dependsOn.length).map((agent) => agent.name);
+  const later = proposal.agents.filter((agent) => agent.dependsOn.length);
+  const start = first.length === proposal.agents.length ? "Nothing in it waits for anything else, so all of them start together"
+    : `${together.format(first)} ${first.length === 1 ? "goes" : "go"} first`;
+  const waits = later.slice(0, 3).map((agent) => `${agent.name} waits for ${together.format(agent.dependsOn)}`);
+  return `${proposal.agents.length} pieces of work, an agent for each. ${[start, ...waits].join("; ")}.`;
+}
