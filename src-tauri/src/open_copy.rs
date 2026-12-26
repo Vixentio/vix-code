@@ -26,7 +26,7 @@ fn check_folder(path: &Path) -> Result<(), Failure> {
     if path.is_dir() && dunce::canonicalize(path).as_deref().ok() == Some(path) {
         Ok(())
     } else {
-        Err(Failure::new("copyUnavailable", "This lane’s copy isn’t available."))
+        Err(Failure::new("copyUnavailable", "This agent’s copy isn’t available."))
     }
 }
 
@@ -92,7 +92,7 @@ pub(crate) async fn open_copy(terminals: State<'_, Arc<Terminals>>, thread: Uuid
     }
     let folder = terminals
         .lane_copy(thread)
-        .ok_or_else(|| Failure::new("laneNotFound", "This lane has no copy here."))?;
+        .ok_or_else(|| Failure::new("laneNotFound", "This agent has no copy here."))?;
     let editor = if matches!(target, Target::Editor) { editor().await } else { None };
     let fallback = matches!(target, Target::Editor) && editor.is_none();
     check_folder(&folder)?;
@@ -108,7 +108,7 @@ pub(crate) async fn open_copy(terminals: State<'_, Arc<Terminals>>, thread: Uuid
     )
     .await;
     if !matches!(status, Ok(Ok(exit)) if exit.success()) {
-        return Err(Failure::new("openFailed", "Couldn’t open this lane’s copy."));
+        return Err(Failure::new("openFailed", "Couldn’t open this agent’s copy."));
     }
     Ok(fallback.then_some("No editor found on your PATH. Opened the folder with the system default."))
 }

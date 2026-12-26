@@ -147,7 +147,7 @@ export function previewTurns(command: string, args: Record<string, unknown>): un
         diff: `--- a/${file.path}\n+++ b/${file.path}\n@@ -1,${old.length} +1,${now.length} @@\n${[...old, ...now].join("\n")}\n` };
     }
     case "thread_rewind": {
-      if (!lane) throw { reason: "checkpointsUnavailable", message: "This lane has no checkpoints to rewind to." };
+      if (!lane) throw { reason: "checkpointsUnavailable", message: "This agent has no checkpoints to rewind to." };
       const target = Number(args.turn);
       const before = chain(lane, lane.current);
       const after = chain(lane, target);

@@ -47,8 +47,8 @@ const COMMAND_FOR: Partial<Record<ShortcutId, CommandId>> = {
   closeTerminal: "close-terminal",
 };
 
-function pressApprove(page: Document): boolean {
-  const button = page.querySelector<HTMLButtonElement>('[data-command="approve-plan"]');
+function pressApprove(page: Document, thread?: string): boolean {
+  const button = page.querySelector<HTMLButtonElement>(`[data-command="approve-plan"]${thread ? `[data-thread="${CSS.escape(thread)}"]` : ""}`);
   if (!button || button.disabled) return false;
   button.click();
   return true;
@@ -93,7 +93,7 @@ export function useCommands({ sidebarHidden, setSidebarHidden, showSidebar }: {
       openWindow: () => void windows?.open(state.view),
       apart: (page) => !own && !!windows?.holder({ kind: "terminal", id: page }),
       openShortcuts: () => setShortcuts(true),
-      pressApprove: () => pressApprove(win.document),
+      pressApprove: (thread) => pressApprove(win.document, thread),
       terminals: terminalActions(store),
     },
   }), [env, state, store, sidebarHidden, setSidebarHidden, showSidebar, win, windows, own]);

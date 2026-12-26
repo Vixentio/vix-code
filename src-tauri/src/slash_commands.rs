@@ -327,7 +327,7 @@ fn command_unreadable() -> Failure {
 }
 
 fn copy_unavailable() -> Failure {
-    Failure::new("copyUnavailable", "This lane’s copy isn’t available.")
+    Failure::new("copyUnavailable", "This agent’s copy isn’t available.")
 }
 
 fn project_missing() -> Failure {

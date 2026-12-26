@@ -2,9 +2,12 @@
 //   joining | checking | settling | fixing: that step, and it stays there
 //   ready: all of it, as it goes · settled: the same after two of them changed one file
 //   asks: two changes that can't both hold · broken: a check nobody could fix · offline: no packages · stopped
+//   failed: one agent failed and another waits for it · left: the person went on without it
+
+import type { Store } from "../store.ts";
 
 type Play = (thread: string, steps: [number, string, Record<string, unknown>][]) => void;
-export const FINISH_SCENES = ["joining", "checking", "settling", "fixing", "ready", "settled", "asks", "broken", "offline", "stopped"] as const;
+export const FINISH_SCENES = ["joining", "checking", "settling", "fixing", "ready", "settled", "asks", "broken", "offline", "stopped", "failed", "left"] as const;
 
 const CONFLICT = { reason: "baseConflict", message: "The changes conflict.", files: ["src/lib/refunds.ts"] };
 const LINES = ["src/orders/RefundDialog.test.tsx", "  × asks for an amount up to what is left", "    expected 48.20, received 482.00", "Tests  1 failed | 46 passed"];
@@ -37,4 +40,26 @@ export function finalPassPlays(scene: string | null, thread: string, task: (stat
   const ends = scene === "asks" || scene === "broken" || scene === "settled";
   play(thread, [[0, "thread.task", task("applying")], [30, "thread.activity", { kind: "narration", text: "I’ll look at what the agents changed in the same place." }],
     ...(ends ? [[400, "thread.activity", { kind: "narration", text: says }], [420, "thread.task", task("needsReview", { task: thread, state: "readyForReview", ...(scene === "settled" ? { files: 1, added: 9, removed: 4 } : { files: 0, added: 0, removed: 0 }) })]] as [number, string, Record<string, unknown>][] : [])]);
+}
+
+/** `failed` and `left`: the first agent fails, the two that don't need it are done, and the last waits for it (`left`: it starts, and is
+ *  done after a few seconds). */
+export async function oneFailed(store: Store, id: string, scene: string | null, task: (status: string, more?: Record<string, unknown>) => Record<string, unknown>): Promise<boolean> {
+  if (scene !== "failed" && scene !== "left") return false;
+  const [first, ...others] = store.get().requests[id]!.lanes;
+  const done = (thread: string, text: string) => {
+    store.notification("thread.activity", { thread, kind: "narration", text });
+    store.notification("thread.task", { thread, ...task("needsReview", { task: thread, state: "readyForReview", files: 1, added: 18, removed: 4 }) });
+  };
+  done(others[0]!.threadId, "Support can pick items or type an amount.");
+  done(others[1]!.threadId, "Rounding is covered for every EU rate we charge.");
+  store.notification("thread.activity", { thread: first!.threadId, kind: "narration", text: "I’ll extend the refund endpoint." });
+  // Vix Code tries it once more by itself, and it fails the same way.
+  for (const status of ["failed", "applying", "failed"]) {
+    store.notification("thread.task", { thread: first!.threadId, ...task(status, status === "failed" ? { state: "failed", failure: { code: "agentExited", message: "The agent stopped before it was done." } } : {}) });
+  }
+  if (scene === "failed") return true;
+  store.goOnWithout(id, first!.id);
+  setTimeout(() => done(others[2]!.threadId, "The email shows the refunded items and the new total."), 8000);
+  return true;
 }

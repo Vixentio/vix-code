@@ -270,7 +270,7 @@ test("a change that moves while the engine takes its copy is never explained by 
 test("a walkthrough that can't start or finish says why, and goes with its lane", async () => {
   const refused = await started(async () => { throw { reason: "aiReviewUnavailable", message: "x" }; });
   await refused.store.walkthroughs.start(refused.target, reader());
-  assert.equal(refused.run()?.problem, "Walkthroughs work with Claude Code lanes.");
+  assert.equal(refused.run()?.problem, "Walkthroughs work with Claude Code agents.");
   const { store, thread, calls, target, run } = await started();
   await store.walkthroughs.start(target, reader({}));
   assert.equal(run()?.problem, "There are no changes to explain.");

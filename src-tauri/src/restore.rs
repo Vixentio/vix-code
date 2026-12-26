@@ -177,7 +177,7 @@ fn spill(lane: &mut Value, count: usize, history: Option<&History>) {
     });
     // A full history (lane_history.rs) takes no more: the thread says that some of it is missing, after its request.
     if noted {
-        let text = "Some earlier messages of this lane weren't kept: its saved history is full.";
+        let text = "Some earlier messages of this agent weren't kept: its saved history is full.";
         items.insert(
             items.len().min(1),
             json!({ "kind": "notice", "id": NOT_KEPT, "tone": "info", "text": text }),
@@ -622,7 +622,7 @@ pub(crate) fn reconcile(saved: &Value, listed: Option<&[Value]>) -> Value {
 impl Session {
     pub(crate) async fn restoring(&self, method: &str, params: Value, deadline: Option<Duration>) -> Result<Value, Failure> {
         if !self.restore_v1 {
-            return Err(Failure::new("protocolMismatch", "Update Vix Code to keep lanes across restarts."));
+            return Err(Failure::new("protocolMismatch", "Update Vix Code to keep agents across restarts."));
         }
         self.request(method, params, deadline).await
     }
@@ -742,7 +742,7 @@ pub(crate) async fn requests_search(
     since: Option<u64>,
 ) -> Result<crate::lane_history::SearchAnswer, Failure> {
     if threads.as_ref().is_some_and(|threads| threads.len() > MOST_NAMED) {
-        return Err(Failure::invalid("That's too many lanes for one search."));
+        return Err(Failure::invalid("That's too many agents for one search."));
     }
     let requests = requests.inner().clone();
     let limit = limit.unwrap_or(50) as usize;

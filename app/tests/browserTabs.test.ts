@@ -146,6 +146,18 @@ test("Try it opens the finished app as a tab of the strip, and the next time goe
   assert.deepEqual([opened.at(-1), store.get().browser.pages], [["open", "app", "http://127.0.0.1:41050/"], ["app"]], "a closed one opens again");
 });
 
+test("Try it for one agent's work is a tab of the strip too, never the agent's own, and shows the work as it is now", async () => {
+  const calls: unknown[][] = [];
+  const did = (word: string) => async (thread: string, tab: number) => { calls.push([word, thread, tab]); return null; };
+  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show") });
+  await Promise.all([store.browser.openAgentApp("agent", 41030), store.browser.openAgentApp("agent", 41030)]);
+  const [app, ...more] = store.get().browser.pages;
+  assert.ok(app && app !== "agent" && !more.length);
+  assert.deepEqual([store.get().view, opened], [web(app), [["open", app, "http://127.0.0.1:41030/"]]]);
+  await store.browser.openAgentApp("agent", 41030);
+  assert.deepEqual([calls, store.get().browser.pages], [[["reload", app, 1]], [app]]);
+});
+
 test("a finished app whose page didn't open is tried again, and pressing twice opens one page", async () => {
   const calls: unknown[][] = [];
   let answer = (_: unknown) => {};

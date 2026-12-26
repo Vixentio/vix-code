@@ -127,7 +127,7 @@ export function MentionList({ mention, id }: { mention: Mention; id: string }) {
   if (!mention.open) return null;
   return (
     <div className="absolute bottom-full left-0 z-20 mb-2 w-[min(32rem,100%)] rounded-panel border border-edge bg-surface-raised p-1 shadow-raised">
-      <p className="px-2 pt-1 pb-1.5 text-xs text-fg-tertiary">Add to the message: files in this lane’s copy, terminal output, the to-do list</p>
+      <p className="px-2 pt-1 pb-1.5 text-xs text-fg-tertiary">Add to the message: files in this agent’s copy, terminal output, the to-do list</p>
       {mention.options.length ? (
         <ul id={id} role="listbox" aria-label="Add to the message" className="max-h-64 overflow-auto">
           {mention.options.map((option, index) => (

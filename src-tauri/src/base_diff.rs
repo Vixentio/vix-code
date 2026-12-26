@@ -23,7 +23,7 @@ const BYTES: usize = 512 * 1024;
 const LIST_BYTES: usize = 16 * 1024 * 1024;
 
 fn unavailable() -> Failure {
-    Failure::new("comparisonUnavailable", "Couldn’t compare this lane’s copy with its base branch.")
+    Failure::new("comparisonUnavailable", "Couldn’t compare this agent’s copy with its base branch.")
 }
 
 fn no_base() -> Failure {

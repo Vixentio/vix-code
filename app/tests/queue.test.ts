@@ -109,6 +109,15 @@ test("steering: who takes words now, who queues, and what ⌥⏎ does", () => {
   assert.equal(canSteer(lane(plan)), false);
   assert.equal(queueKey(lane(plan)), "queue");
   assert.equal(steerBlocked(lane(plan)), "Claude is waiting for its plan to be approved.");
+  // An engine that takes a change to a plan (`plansV2`), while it waits and once it was cancelled.
+  const cancelled = thread({ status: "stopped", state: "cancelled", isDraft: true });
+  assert.equal(canSteer(lane(cancelled)), false);
+  for (const each of [plan, cancelled]) {
+    assert.equal(canSteer(lane(each), false, true), true);
+    assert.equal(queueKey(lane(each), false, true), "send");
+    assert.equal(steerBlocked(lane(each), false, true), null);
+  }
+  assert.equal(canSteer(lane({ ...plan, stopping: true }), false, true), false);
   assert.equal(canSteer(lane({ ...working, stopping: true })), false);
   assert.equal(canSteer(lane(working, { gone: "copy" })), false);
   assert.equal(canQueue(lane(working, { gone: "copy" })), false);

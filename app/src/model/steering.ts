@@ -12,8 +12,9 @@ export function laneWorking(thread: Thread): boolean {
 }
 
 /** Words sent now reach the agent: guidance while it works, a follow-up once it waits for review or stopped mid-turn,
- *  and with `followUp` (publication.ts `takesFollowUp`) once its published change finished. */
-export function canSteer(lane: Pick<Lane, "gone" | "thread" | "cloud">, followUp = false): boolean {
+ *  and with `followUp` (publication.ts `takesFollowUp`) once its published change finished. With `plans` (the engine's
+ *  `plans2`) also a change to the plan it waits with, or to one that was cancelled. */
+export function canSteer(lane: Pick<Lane, "gone" | "thread" | "cloud">, followUp = false, plans = false): boolean {
   const thread = lane.thread;
   if (!thread) return false;
   const cloud = thread.cloud;
@@ -21,7 +22,8 @@ export function canSteer(lane: Pick<Lane, "gone" | "thread" | "cloud">, followUp
   // A fork's first message starts it.
   if (thread.forkWaiting && !thread.task) return !thread.stopping && !lane.gone;
   return !!thread.task && !thread.stopping && !lane.gone &&
-    (laneWorking(thread) || thread.task.status === "needsReview" || resumable(lane) || (followUp && thread.task.status === "complete"));
+    (laneWorking(thread) || thread.task.status === "needsReview" || resumable(lane, plans) || (plans && thread.task.attention === "planApproval") ||
+      (followUp && thread.task.status === "complete"));
 }
 
 /** A queue is for lanes on this computer whose agent is still there to take it. */
@@ -33,14 +35,14 @@ export function canQueue(lane: Pick<Lane, "gone" | "thread" | "cloud">): boolean
  * What ⌥⏎ does on this lane: queue while the agent works (or can't take words now), but send at once when it waits
  * for a follow-up anyway: there's no turn to wait for.
  */
-export function queueKey(lane: Pick<Lane, "gone" | "thread" | "cloud">, followUp = false): "queue" | "send" | null {
+export function queueKey(lane: Pick<Lane, "gone" | "thread" | "cloud">, followUp = false, plans = false): "queue" | "send" | null {
   if (!canQueue(lane)) return null;
-  return canSteer(lane, followUp) && !laneWorking(lane.thread!) ? "send" : "queue";
+  return canSteer(lane, followUp, plans) && !laneWorking(lane.thread!) ? "send" : "queue";
 }
 
 /** Why a lane takes no words now, in a sentence (for a diff comment's field). */
-export function steerBlocked(lane: Pick<Lane, "gone" | "thread" | "cloud" | "name">, followUp = false): string | null {
-  if (canSteer(lane, followUp)) return null;
+export function steerBlocked(lane: Pick<Lane, "gone" | "thread" | "cloud" | "name">, followUp = false, plans = false): string | null {
+  if (canSteer(lane, followUp, plans)) return null;
   const thread = lane.thread;
   if (!thread) return `${lane.name} hasn’t started yet.`;
   if (lane.gone) return `${lane.name} isn’t on this computer any more.`;

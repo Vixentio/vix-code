@@ -3,6 +3,7 @@
 // `purpose`), else what the program is known to do, else "Ran a command". The command itself is in the step's details. Pure.
 
 import type { ChatItem } from "./thread.ts";
+import { inBrowser, toolTenses } from "./toolLine.ts";
 import { isCheck, rowTools, toolWork, type MergedEdits, type Outcome } from "./toolRows.ts";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
@@ -63,7 +64,7 @@ export function callWords(tool: Pick<ToolItem, "summary" | "result">, outcome: O
   if (kind === "run") return tool.result?.purpose ?? said(commandWords(target));
   const used = usedApp(target);
   if (used) return `${outcome === "Running" ? "Using" : "Used"} ${used.app}: ${used.what}`;
-  return said(OTHERS[tool.summary] ?? (/^use\b/i.test(tool.summary) ? [`Using ${target}`, `Used ${target}`] : [tool.summary, tool.summary]));
+  return said(OTHERS[tool.summary] ?? toolTenses(tool.summary) ?? (/^use\b/i.test(tool.summary) ? [`Using ${target}`, `Used ${target}`] : [tool.summary, tool.summary]));
 }
 
 const count = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
@@ -76,8 +77,12 @@ export function stepsWords(steps: Steps): string {
   const works = tools.map((tool) => ({ tool, ...toolWork(tool.summary) }));
   const files = (kind: string) => [...new Set(works.flatMap((work) => (work.kind === kind ? work.paths : [])))];
   const name = (path: string) => path.split("/").at(-1)!;
+  // What it did in the browser is one thing it did, however many steps that took.
+  const web = works.flatMap((work) => inBrowser(work.tool.summary) ?? []);
+  const browsed = new Set(works.filter((work) => inBrowser(work.tool.summary)).map((work) => work.tool.summary)).size > 1;
   for (const work of works) {
-    if (work.kind === "read") said.set("read", () => `read ${count(files("read").length, name(files("read")[0] ?? "a file"), "files")}`);
+    if (browsed && inBrowser(work.tool.summary)) said.set("browser", () => `${web.includes("acts") ? "tried it" : "looked at it"} in the browser`);
+    else if (work.kind === "read") said.set("read", () => `read ${count(files("read").length, name(files("read")[0] ?? "a file"), "files")}`);
     else if (work.kind === "search") said.set("search", () => "searched the code");
     else if (work.kind === "edit") said.set("edit", () => `edited ${count(files("edit").length, name(files("edit")[0] ?? "a file"), "files")}`);
     else if (work.kind === "run") {

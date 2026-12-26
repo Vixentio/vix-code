@@ -121,9 +121,9 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   zoomIn: { label: "Zoom in", scope: "app", key: "=", code: "Equal", mod: true, keys: ["⌘", "+"], accelerator: "CmdOrCtrl+Equal" },
   zoomOut: { label: "Zoom out", scope: "app", key: "-", code: "Minus", mod: true, keys: ["⌘", "−"], accelerator: "CmdOrCtrl+Minus" },
   zoomReset: { label: "Actual size", scope: "app", key: "0", code: "Digit0", mod: true, keys: ["⌘", "0"], accelerator: "CmdOrCtrl+0" },
-  openEditor: { label: "Open in editor", scope: "app", key: "e", shift: true, mod: true, keys: ["⇧", "⌘", "E"], where: "A local lane" },
+  openEditor: { label: "Open in editor", scope: "app", key: "e", shift: true, mod: true, keys: ["⇧", "⌘", "E"], where: "A local agent" },
   rawView: { label: "Show or hide the raw view", scope: "app", key: "\\", mod: true, keys: ["⌘", "\\"], accelerator: "CmdOrCtrl+Backslash",
-    where: "A lane" },
+    where: "An agent" },
   shortcuts: { label: "Keyboard shortcuts", scope: "app", key: "?", shift: true, keys: ["?"] },
   leave: { label: "Close the top sheet, or leave a field", scope: "app", key: "Escape", keys: ["Esc"] },
   goNeedsYou: { label: "Go to Needs you", scope: "app", key: "i", after: "g", keys: ["G", "I"] },
@@ -131,8 +131,8 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   goBots: { label: "Go to Bots", scope: "app", key: "b", after: "g", keys: ["G", "B"], where: "Signed in" },
   nextLane: { label: "Next request, or the next agent while one is open", scope: "lanes", key: "j", keys: ["J"] },
   previousLane: { label: "Previous request, or the previous agent while one is open", scope: "lanes", key: "k", keys: ["K"] },
-  stopLane: { label: "Stop the followed lane’s agent", scope: "lanes", key: ".", keys: ["."], where: "While it works" },
-  resumeLane: { label: "Resume the followed lane’s agent", scope: "lanes", key: ">", code: "Period", shift: true, keys: ["⇧", "."],
+  stopLane: { label: "Stop the agent you follow", scope: "lanes", key: ".", keys: ["."], where: "While it works" },
+  resumeLane: { label: "Resume the agent you follow", scope: "lanes", key: ">", code: "Period", shift: true, keys: ["⇧", "."],
     where: "Once it stopped" },
   answerFirst: { label: "Allow or approve what's asked", scope: "lanes", key: "a", keys: ["A"], where: "A question or a plan" },
   answerSecond: { label: "Deny what's asked", scope: "lanes", key: "d", keys: ["D"], where: "A question" },
@@ -155,12 +155,12 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   lineNext: { label: "Next line", scope: "diff", key: "ArrowDown", keys: ["↓"], where: "A diff" },
   linePrevious: { label: "Previous line", scope: "diff", key: "ArrowUp", keys: ["↑"], where: "A diff" },
   lineComment: { label: "Comment on the line", scope: "diff", key: "c", keys: ["C"], where: "A diff line" },
-  findInLane: { label: "Find in this lane", scope: "lanes", key: "f", mod: true, keys: ["⌘", "F"],
-    where: "A lane, or a single-agent request" },
+  findInLane: { label: "Find in this agent", scope: "lanes", key: "f", mod: true, keys: ["⌘", "F"],
+    where: "An agent, or a single-agent request" },
   bigTerminal: { label: "Big terminal, or back", scope: "lanes", key: "Enter", mod: true, shift: true, keys: ["⇧", "⌘", "↩"],
-    where: "A lane on this computer" },
+    where: "An agent on this computer" },
   terminal: { label: "Show the terminal, or go back", scope: "app", key: "`", code: "Backquote", only: "ctrl", keys: ["⌃", "`"],
-    accelerator: "Ctrl+Backquote", where: "The lane’s, or your project folder’s" },
+    accelerator: "Ctrl+Backquote", where: "The agent’s, or your project folder’s" },
   newTerminal: { label: "New terminal in the project folder", scope: "app", key: "~", code: "Backquote", only: "ctrl", shift: true,
     keys: ["⌃", "⇧", "`"], accelerator: "Ctrl+Shift+Backquote" },
   newBrowserTab: { label: "New browser tab", scope: "app", key: "b", mod: true, shift: true, keys: ["⇧", "⌘", "B"], accelerator: "CmdOrCtrl+Shift+B",
@@ -246,8 +246,8 @@ export function shortcutsVersion(): number {
  * agent at its next step and ⇧. lets a paused one go on (a stopped one still resumes); otherwise they stop and resume.
  */
 export function shortcutLabel(id: ShortcutId, engine: { pause?: boolean } = {}): string {
-  if (engine.pause && id === "stopLane") return "Pause the followed lane’s agent";
-  if (engine.pause && id === "resumeLane") return "Continue a paused lane, or resume a stopped one";
+  if (engine.pause && id === "stopLane") return "Pause the agent you follow";
+  if (engine.pause && id === "resumeLane") return "Continue a paused agent, or resume a stopped one";
   return SHORTCUTS[id].label;
 }
 

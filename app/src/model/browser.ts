@@ -68,22 +68,22 @@ const LEVELS: readonly ConsoleLevel[] = ["log", "info", "warn", "error", "debug"
 
 export const BROWSER_WORDS = {
   unavailable: "The browser is on macOS. Open the page in your own browser.",
-  empty: "Open this lane's dev server, or type an address.",
+  empty: "Open this agent's dev server, or type an address.",
   noServer: "Start the dev server to open it here, or type an address.",
   stopped: "You stopped the agent's control of this browser.",
   allowAgain: "Let the agent use it again",
-  keep: "Keep sign-ins for this lane",
-  keepOn: "Sign-ins stay for this lane, apart from your other browsers.",
+  keep: "Keep sign-ins for this agent",
+  keepOn: "Sign-ins stay for this agent, apart from your other browsers.",
   keepOff: "Each tab forgets its sign-ins when it closes.",
   forget: "Forget sign-ins",
   limits: "Downloads and file addresses are off here.",
   agentsOff: "Agents can use this browser once the engine is updated.",
-  agentsOn: "Claude Code lanes can use this browser. You'll see what they do here.",
+  agentsOn: "Agents can use this browser too, and you see what they do.",
   noConsole: "Nothing logged yet.",
   servers: "Type an address, or open a dev server.",
   noServers: "Type an address. Dev servers running here are listed too.",
   popOut: "Open in its own window",
-  elsewhere: "The page shows in Vix Code's main window.",
+  elsewhere: "This window can't show the page itself.",
 } as const;
 
 /** The address field's hint: the lane's own dev server address when it has one (the agent's and the preview's), else a
@@ -211,11 +211,12 @@ export function shownTab(lane: BrowserLane | undefined): BrowserTab | null {
   return lane.tabs.find((tab) => tab.id === lane.active) ?? lane.tabs.at(-1) ?? null;
 }
 
-/** The banner over the browser: the agent at work (with Stop), or stopped (with Let it use it again), or nothing. */
-export function agentBanner(lane: BrowserLane | undefined, agent: string): { kind: "using"; line: string; detail: string | null } | { kind: "stopped"; line: string } | null {
+/** The banner over the browser: the agent at work (with Stop), or stopped (with Let it use it again), or nothing. An agent
+ *  whose turn is over uses nothing, though its limits on where the pages may go hold a little longer (`using`). */
+export function agentBanner(lane: BrowserLane | undefined, agent: string, working: boolean): { kind: "using"; line: string; detail: string | null } | { kind: "stopped"; line: string } | null {
   if (!lane) return null;
   if (lane.stopped) return { kind: "stopped", line: BROWSER_WORDS.stopped };
-  if (lane.agent.using) return { kind: "using", line: `${agent} is using this browser`, detail: lane.agent.action };
+  if (lane.agent.using && working) return { kind: "using", line: `${agent} is using this browser`, detail: lane.agent.action };
   return null;
 }
 

@@ -26,7 +26,7 @@ fn text(root: &Path, path: &str) -> Result<String, Failure> {
         .rsplit_once('.')
         .is_some_and(|(_, ext)| ext.eq_ignore_ascii_case("html") || ext.eq_ignore_ascii_case("htm"));
     if !allowed(path) || !page {
-        return Err(Failure::invalid("That isn’t an HTML file of this lane’s copy."));
+        return Err(Failure::invalid("That isn’t an HTML file of this agent’s copy."));
     }
     checked_copy(root)?;
     let bytes = read_bounded(root, path, FILE_BYTES)?;
@@ -37,7 +37,7 @@ fn text(root: &Path, path: &str) -> Result<String, Failure> {
 pub(crate) async fn team_page_file(terminals: State<'_, Arc<Terminals>>, thread: Uuid, path: String) -> Result<String, Failure> {
     let root = terminals
         .lane_copy(thread)
-        .ok_or_else(|| Failure::invalid("This lane’s copy isn’t here."))?;
+        .ok_or_else(|| Failure::invalid("This agent’s copy isn’t here."))?;
     text(&root, &path)
 }
 

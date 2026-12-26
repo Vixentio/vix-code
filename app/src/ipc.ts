@@ -116,7 +116,7 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "coordinate"
   /** A team's request starts with what the team knows, a coordinated one too (`teamContextV1`). */
   | "teamContext"
-  /** A lane's Claude Code agent can use the lane's browser (`laneBrowserV1`). */
+  /** A lane's Claude Code or Codex agent can use the lane's browser (`laneBrowserV1`). */
   | "browser"
   /** Pictures an agent took of its change, each bound to one version, with that version's checks (`proofV1`). */
   | "proof"
@@ -150,6 +150,12 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "planAcross"
   /** How one request is split, worked out by a read-only run on this computer (`planHereV1`). */
   | "planHere"
+  /** A plan has an id, takes a change and answers, and a start says it was asked for or approved (`plansV2`). */
+  | "plans2"
+  /** Stop answers with where the lane's task stands (`stopTaskV1`). */
+  | "stopTask"
+  /** A run that failed is tried again without words (`retryFailedV1`). */
+  | "retryFailed"
   /** A lane's agent may look up what earlier sessions of its own project said (`sessionSearchV1`). */
   | "sessionSearch";
 
@@ -469,9 +475,9 @@ export const browser = {
   /** Waits until the person clicks an element in that tab, presses Esc, or 60 s pass (as `preview_pick`). */
   pick: (thread: string, tab: number) => call<unknown>("browser_pick", { thread, tab }),
   console: (thread: string, tab: number, after: number) => call<unknown>("browser_console", { thread, tab, after }),
-  /** Opens a finished app's page where nobody sees it, for at most 20 s, and says what came of it: whether it opened, shows
-   *  nothing, and its first errors (at most 5, 300 characters each). `app`: its id, `port`: its server's. */
-  checkPage: (app: string, port: number) => call<{ opened: boolean; blank: boolean; errors: string[] }>("browser_check_page", { thread: app, port }),
+  /** Opens a finished app's page where nobody sees it, for at most 40 s, and says what came of it (`parsePage`): whether it opened,
+   *  shows nothing, its first errors (at most 5, 300 characters each), and how its pages fit a phone. `app`: its id, `port`: its server's. */
+  checkPage: (app: string, port: number) => call<unknown>("browser_check_page", { thread: app, port }),
   setProfile: (thread: string, keep: boolean) => call<unknown>("browser_set_profile", { thread, keep }),
   forgetProfile: (thread: string) => call<unknown>("browser_forget_profile", { thread }),
   stopAgent: (thread: string) => call<unknown>("browser_stop_agent", { thread }),
@@ -585,14 +591,16 @@ export const onLinearConnected = (handler: (outcome: unknown) => void) =>
   listen<unknown>("linear-reply://complete", (event) => handler(event.payload));
 
 export type CopyTarget = "editor" | "terminal" | "finder";
+export interface PlanRead { plan?: string; answers?: { question: string; answer: string }[] }
 
 export const threads = {
   openCopy: (thread: string, target: CopyTarget) => call<string | null>("open_copy", { thread, target }),
   start: (thread: string, project: string, instruction: string, mode: string, model: string | null = null, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, agent?: AgentKind, attachments?: AttachmentRef[], startPoint?: StartPoint,
-    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[], settle?: boolean) =>
+    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean) =>
     call<{ thread: string; task: string; copy: string; branch?: string; agent?: string; waiting?: boolean; conflicts?: string[] }>("thread_start", {
       thread, project, instruction, mode, model, startPoint, after, agentName, trustedSha256, team, agent: agent && agent !== DEFAULT_AGENT ? agent : null,
       attachments: attachments?.length ? attachments : null, options: options ?? null, ...(restore ? { restore: true } : {}), ...(changes ? { changes } : {}), ...(settle ? { settle: true } : {}),
+      ...(planFirst ? { planFirst } : {}), ...(planApproved ? { planApproved } : {}),
     }),
   /** A lane's model and options from its next turn (`laneOptionsV1`); the whole set, absent values being the defaults. */
   configure: (thread: string, model: string | null, options: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null) =>
@@ -602,7 +610,8 @@ export const threads = {
   confirmMode: (project: string, mode: string, agent?: string | null, team?: boolean) =>
     call<boolean>("thread_confirm_mode", { project, mode, agent: agent ?? null, team: team ?? null }),
   answer: (question: string, answer: "allowOnce" | "alwaysAllow" | "deny") => call<unknown>("thread_answer", { question, answer }),
-  approvePlan: (thread: string) => call<unknown>("thread_approve_plan", { thread }),
+  /** `plan`: the one that was read; `answers`: to its own questions (`plansV2`). */
+  approvePlan: (thread: string, read: PlanRead = {}) => call<unknown>("thread_approve_plan", { thread, ...read }),
   steer: (thread: string, text: string, attachments?: AttachmentRef[]) =>
     call<unknown>("thread_steer", { thread, text, attachments: attachments?.length ? attachments : null }),
   stop: (thread: string) => call<unknown>("thread_stop", { thread }),
@@ -1087,6 +1096,8 @@ export const diagnostics = {
   exportFile: () => call<boolean>("diagnostics_export"),
   /** A step of finishing a request, for the export: a phase, counts and a port. Never words. */
   finish: (step: import("./model/finish.ts").FinishStep) => call<void>("diagnostics_finish", { step }),
+  /** A step of planning a request or of one of its agents, for the log on this computer (src-tauri/src/run_log.rs). */
+  note: (note: import("./model/runNotes.ts").RunNote) => call<void>("request_note", { note }),
   /** Export your data (src-tauri/src/export_all.rs): the new folder's name, or null when cancelled; then each file. */
   exportBegin: (day: string) => call<string | null>("export_begin", { day }),
   exportWrite: (name: string, text: string) => call<void>("export_write", { name, text }),

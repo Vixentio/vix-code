@@ -20,6 +20,8 @@ mod browser;
 #[cfg(target_os = "macos")]
 mod browser_files;
 mod browser_policy;
+#[cfg(target_os = "macos")]
+mod browser_steps;
 mod browser_tabs;
 mod checkpoints;
 mod claude_providers;
@@ -100,6 +102,7 @@ mod remote;
 mod restore;
 mod rollout;
 pub mod rpc;
+mod run_log;
 mod running;
 mod scheduled;
 #[cfg(target_os = "macos")]
@@ -260,6 +263,7 @@ pub fn run() {
             app.manage(export_all::Export::default());
             app.manage(new_project::NewProjects::default());
             app.manage(comfort::ComfortFile::new(settings.join("comfort.json")));
+            app.manage(run_log::RunLog::new(settings.join("runs.log")));
             app.manage(session_share::Shares::new(settings.join("shared-sessions.json")));
             // The person's sessions from outside Vix Code: an index of its own, only while they turned it on.
             let own = vec![app.path().app_data_dir()?, app.path().data_dir()?.join("Vixentio")];
@@ -726,6 +730,7 @@ pub fn run() {
             diagnostics::diagnostics_preview,
             diagnostics::diagnostics_export,
             diagnostics::diagnostics_finish,
+            run_log::request_note,
             export_all::export_begin,
             export_all::export_write,
             diagnostics::github_recover,

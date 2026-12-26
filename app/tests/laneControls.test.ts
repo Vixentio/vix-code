@@ -61,7 +61,7 @@ test("a side chat streams its answer, ends once and says why it didn't finish", 
 
 test("a side chat's refusals are plain words", () => {
   const refused = sideRefused(sideAsked(undefined, "x", "Why?", 1), "x", { reason: "sideChatUnavailable", message: "Codex can't…" });
-  assert.deepEqual([refused.exchanges[0]!.status, refused.exchanges[0]!.problem], ["refused", "Side chats work with Claude Code lanes."]);
+  assert.deepEqual([refused.exchanges[0]!.status, refused.exchanges[0]!.problem], ["refused", "Side chats work with Claude Code agents."]);
   assert.match(sideRefusalWords({ reason: "sideChatBusy", message: "" }), /already answering/);
   // The agent's own words (not signed in, a usage limit) are the engine's message.
   assert.equal(sideRefusalWords({ reason: "agentNotSignedIn", message: "Claude Code isn't signed in." }), "Claude Code isn't signed in.");
@@ -316,7 +316,7 @@ test("the pause keys: . pauses where the engine can pause and stops elsewhere; �
   const older = { ...store.get(), engine: { state: "ready", message: null, features: { hosting: "available" } } };
   assert.equal(laneKeyCommand({ state: older, sidebarHidden: false }, "stopLane"), "stop-lane");
   assert.equal(laneFeature(older.engine, "pause"), false);
-  assert.equal(shortcutLabel("stopLane", { pause: true }), "Pause the followed lane’s agent");
+  assert.equal(shortcutLabel("stopLane", { pause: true }), "Pause the agent you follow");
   assert.equal(shortcutLabel("stopLane"), SHORTCUTS.stopLane.label);
 });
 

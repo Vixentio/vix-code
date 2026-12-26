@@ -98,7 +98,7 @@ export const WORDS = {
   queue: "Attachments go with a message sent now, not a queued one.",
   cloud: "Attachments go only to agents on this computer.",
   older: "Update the engine to send attachments to an agent.",
-  resume: "Resume the lane first, then send the attachments with your next message.",
+  resume: "Resume the agent first, then send the attachments with your next message.",
   /** An engine that takes attachments but doesn't read text files for passwords and keys (Rust's words). */
   unscanned: "Update the engine to attach text files. Pictures and PDFs can go now.",
   checkFailed: "Vix Code couldn't check the attached files for passwords and keys, so nothing was sent.",

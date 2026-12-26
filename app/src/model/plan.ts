@@ -1,7 +1,9 @@
 // Client-side parsing and validation of `work.plan` answers (`agent_plan_proposal`, schema v2, with v1 compatibility).
 // Model output is untrusted: validated on the server (`supabase/functions/_shared/ai/schemas.ts`) and again here before
 // Vix Code shows a plan or creates lanes from it. Anything malformed, unbounded, unknown or carrying a path, link,
-// code span, mode flag, tool name or credential is refused whole.
+// code span, mode flag, tool name or credential is refused whole; a name or a brief that is only too long is shortened.
+
+import { clipAtWord } from "./treeText.ts";
 
 export const PLAN_FEATURE = "work.plan" as const;
 
@@ -58,16 +60,60 @@ export interface PlannedAgent {
 }
 
 export type PlanProposal =
-  | { status: "one_agent"; title: string; summary: string; readOnly: boolean }
+  /** `planFirst`: the person asked to see the plan before anything changes. */
+  | { status: "one_agent"; title: string; summary: string; readOnly: boolean; planFirst?: true }
   | { status: "unclear"; title: string; question: string; choices: PlanChoice[] }
   /** `tries`: what should work across the tasks once their work is together, for a request whose parts depend on each other. */
-  | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[]; tries?: string[] };
+  | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[]; tries?: string[]; planFirst?: true };
+
+const PLAN_WORD = /(?<!\p{L})(?:plan(?!et|t)|план)|计划|計画|計劃|方案|プラン|계획|خطة/iu;
+const FIRST_WORD = new RegExp("(?<!\\p{L})(?:(?<!the )first|first(?! plan)|(?<!(?:pick|choose|select|buy) (?:a|the|their|your) plan )before|until|(?:show|give|tell) (?:me|us)|send (?:me|us)(?! (?:an? )?(?:\\p{L}+ )?(?:e-?mails?|messages?|notifications?|alerts?|texts?|reminders?) (?:when|whenever|if|once|after)\\b)|let (?:me|us) (?:see|look|check|read|review|approve)|i(?:.?ll| will| can| want to| need to|.d like to) (?:see|look|check|read|review|approve)|to (?:see|review|approve)|wait for|my approval|i approve"
+  + "|önce|onay|göster|zuerst|zunächst|zeig|bevor|vorher|d.abord|avant(?!\\p{L})|montre|primero|antes|mu[eé]stra|prima(?!\\p{L})|mostra|primeiro|eerst|laat|najpierw|pokaż|сначала|сперва|прежде|покажи)"
+  + "|先|まず|前に|見せ|承認|批准|确认|確認|먼저|보여|승인|أولا|قبل", "iu");
+const NOT_YET = "(?:don.?t|do not|no need to) (?:make|change|touch|start|begin|edit|modify|update|write|code|implement|build|commit|apply|do|proceed|continue|go (?:on|ahead))\\b";
+const APPROVAL = "(?:ok(?:ay)?|approval|go.?ahead|sign.?off|permission|confirmation)";
+const WORK = "(?:(?:start|do|edit|touch|build|implement)(?:ing)?|begin(?:ning)?|(?:chang|cod|writ)(?:e|ing)|mak(?:e|ing)(?! an? (?:request|payment|purchase|order|booking))|go (?:on|ahead)|anything|any (?:changes?|edits?|code|work))\\b";
+/** A wish to be asked, with or without the word "plan": what must not happen until the person says so, "ask me first", "get my approval", "plan only". */
+const WAIT_WORDS = new RegExp("(?<!\\p{L})(?:"
+  + NOT_YET + ".{0,80}\\b(?:until|till?|before|unless|without)\\b.{0,40}\\b(?:i|we(?! (?:receive|load|fetch|render|store)\\b)|me|us|my|our)\\b"
+  + "|" + NOT_YET + ".{0,40}(?:\\byet\\b|\\b(?:until|till?|before|unless|without) (?:it.?s |it is |that.?s )?(?:approv(?:ed|al)|confirm(?:ed|ation)|reviewed|signed off|sign.?off|the go.?ahead|told)\\b)"
+  + "|(?:ask|tell|show|(?:check(?: in)?|confirm|consult|discuss(?: it| this)?|talk(?: it over)?|speak) (?:with|to)) (?:me|us) (?:first|before)\\b"
+  + "|wait for (?:me|us) to (?:see|look|check|read|review|approve|confirm|say|agree)\\b"
+  + "|(?:get|ask for|wait for) (?:an? |the )?" + APPROVAL + " (?:first|before (?:you|any|making|chang|edit|start))"
+  + "|let (?:me|us) (?:see|look at|check|read|review|approve) (?:(?:it|this|that|them|(?:the|your) \\p{L}+)(?: \\p{L}+){0,3} first\\s*(?:$|[,:)])|.{0,60}\\bbefore (?:you )?" + WORK + ")"
+  + "|before (?:you )?" + WORK + "[^,]{0,60}, ?(?:please )?(?:(?:show|tell|ask|check with|explain to|describe to) (?:me|us)|(?:explain|describe|show|run|send) .{1,40}\\b(?:to|by|past) (?:me|us))\\b"
+  + "|(?:(?:show|tell|explain to|give) (?:me|us)|(?:walk|talk|take) (?:me|us) through) (?:(?:what|how|which)\\b.{0,40}\\byou.{0,60}\\b(?:first|before)\\b|(?:the|your) (?:approach|plan|idea|solution|steps)\\b.{0,40}\\b(?:first|before)\\b|your \\p{L}+.{0,40}\\b(?:first|before)\\b)|hold off\\b.{0,60}\\b(?:until|till?)\\b.{0,40}\\b(?:i|we|me|us|my|our)\\b"
+  + "|(?:i|we)\\b.{0,30}\\b(?:approve|sign off|see|review|check)\\b.{0,60}\\bbefore you " + WORK + ""
+  + "|(?:run|clear) (?:it|this|that|them|(?:the|your) \\p{L}+) (?:by|past|with) (?:me|us)\\b.{0,20}(?:first|before|$)"
+  + "|(?:until|till?|before|unless) (?:i|we)(?:.ve| have)? (?:approved?|sa(?:y|id)|confirm(?:ed)?|agreed?|sign(?:ed)? off|ok(?:ay)?(?:ed)?)(?: (?:it|this|that|so|yes|go|ok(?:ay)?|(?:the|your) \\p{L}+))?\\s*(?:$|[,:)])"
+  + ")|(?:^|[,:]|(?<!\\p{L})(?:and|then|but|please))\\s*(?:get|ask for|wait for) (?:my|our) " + APPROVAL + "(?!\\p{L})"
+  + "|(?:^|,)\\s*(?:just|only) (?:a |the )?plan(?!\\p{L})|(?<!\\p{L})(?:i|we) (?:just|only) (?:want|need) (?:a|the|your) plan\\s*(?:$|[,:)]|for\\b|now\\b)|(?<!\\p{L})no (?:code|coding|changes|edits) (?:yet|until|before|till?)(?!\\p{L})|(?<!\\p{L})(?:plan|planning) only\\s*(?:$|[,:)])|^\\s*(?:please )?(?:start|begin) (?:with|by (?:making|writing)) (?:a|the|your) plan\\s*(?:$|[,:)])|(?<!\\p{L})stop (?:(?:after|at|with) (?:(?:the|your) plan|planning)|(?:once|when) (?:you have (?:a|the|your) plan|(?:the|your) plan is (?:ready|done|there)))(?!\\p{L})|(?<!\\p{L})(?:approved|reviewed|confirmed|signed off) by (?:me|us) (?:first|before)(?!\\p{L})|(?<!\\p{L})(?:i|we) (?:must|have to|need to|want to) (?:approve|review|check|see) (?:the|your) plan(?!\\p{L})|(?<!\\p{L})(?:show|give) (?:me|us) (?:the|your) (?:changes?|diff|edits?) before (?:you )?(?:mak|apply|sav|writ|commit)\\p{L}*|(?<!\\p{L})(?:bana|bize) (?:sor|danış)(?!\\p{L})|(?<!\\p{L})onay(?:ımı|ımızı) (?:bekle|al)(?!\\p{L})|(?<!\\p{L})(?<!(?:pick|choose|select|change|cancel|buy) )(?:a|the|your) plan(?: (?:for|to|of|on) [^,]{1,60}?)?,? (?:and|then|and then) (?:wait|stop|pause|hold)(?:\\s*(?:$|[,:)])| there\\b| for (?:me|us|my|our)\\b)|^\\s*(?:please )?(?:always )?ask before (?:you )?(?:mak|chang|edit|touch|writ|start|do|delet|remov)\\p{L}* (?:any(?:thing)?|the code|code|files|(?:the |more )?(?:changes?|edits?))\\b|(?<!\\p{L})(?:show|tell|give) (?:me|us) (?:the|your|an?) (?:approach|idea|proposal|outline|strategy|steps) (?:first|before)\\b|(?<!\\p{L})(?:outline|explain|describe|share|present|propose) (?:the|your) (?:approach|idea|plan|proposal|strategy|steps|solution)\\b.{0,40}\\bbefore (?:you )?(?:start|do|edit|touch|build|implement|begin|chang|cod|writ|mak)\\p{L}*|^\\s*(?:please )?(?:always )?ask before (?:you )?(?:edit|mak|chang|touch|writ|start|do|cod|build|implement)\\p{L}*\\s*(?:$|[,:)])|(?<!\\p{L})(?:i|we)(?:.d| would)? (?:need|want|have|like) to (?:see|look at|check|read|review|approve|confirm) (?:it|this|that|them|everything|(?:the|your) (?:plan|approach|idea|proposal|design|diff|code|changes?)) first\\s*(?:$|[,:)])", "iu");
+/** "Make a plan." and "Let me see it." next to each other: neither says it alone. */
+const PLANS_IT = /^\s*(?:please |first |now )?plan (?:it|this|that|the)(?!\p{L})|(?<!\p{L})(?:make|write|draft|create|prepare|propose|outline|start with|come up with|begin with) (?:me |us )?(?:a|an|the|your) (?:\p{L}+ )?plan(?!\p{L})(?!\s+(?!for|to|of|and|with|on|that|then)\p{L})/iu;
+const SEEN_FIRST = /(?<!\p{L})(?:show (?:it|me|us)|let (?:me|us)|(?:i|we)(?:.d like| want| need|.?ll| will)? (?:to |can )?(?:see|look|check|read|review|approve)|wait|stop there|before (?:you|any|chang|start|writ|edit|touch|cod|build)|my (?:ok|okay|approval|go.?ahead))(?!\p{L})/iu;
+
+/** Whether the person asked to see a plan before anything changes, read from their words alone. Only for a request that no
+ *  planner read which knows that wish (`plan_first`): none answered, none is asked, or Vixentio's, which doesn't know it
+ *  yet. It would rather show a plan too often: that costs one press, a missed one an approval. The engine has the same
+ *  rules and examples (`RequestWords.asksForPlan`); change both. */
+export function asksForPlan(words: string): boolean {
+  const sentences = words.split(/[.!?](?=\s|$)|[\n;。！？]/u).filter((sentence) => sentence.trim());
+  return sentences.some((sentence, at) => WAIT_WORDS.test(sentence) || (PLAN_WORD.test(sentence) && FIRST_WORD.test(sentence))
+    || (PLANS_IT.test(sentence) && [sentences[at - 1], sentences[at + 1]].some((beside) => !!beside && SEEN_FIRST.test(beside))));
+}
+
+/** Why a plan is refused, as one word: the sentence beside it could hold words of the planner's. */
+export type PlanRefusal =
+  | "notAPlan" | "unknownField" | "notAllowed" | "emptyText" | "tooLong" | "unsafeText" | "tooMany" | "badChoices" | "noQuestion" | "noSummary" | "tooFewAgents"
+  | "tooManyWriters" | "reservedName" | "duplicateName" | "unknownAgent" | "waitsOnItself" | "waitsTwice" | "cycle";
 
 export class PlanValidationError extends Error {
   readonly reason = "validation_failed" as const;
+  readonly code: PlanRefusal;
 
-  constructor(message: string) {
+  constructor(code: PlanRefusal, message: string) {
     super(message);
+    this.code = code;
     this.name = "PlanValidationError";
   }
 }
@@ -178,70 +224,69 @@ export function briefWarning(brief: string): string | null {
   return null;
 }
 
-const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents", "tries"]);
+const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents", "tries", "plan_first"]);
 const ALLOWED_CHOICE_KEYS = new Set(["label", "recommended"]);
 const ALLOWED_AGENT_KEYS = new Set(["task", "name", "responsibility", "brief", "depends_on", "areas"]);
 
-function fail(message: string): never {
-  throw new PlanValidationError(message);
+function fail(code: PlanRefusal, message: string): never {
+  throw new PlanValidationError(code, message);
 }
 
 function plainObject(value: unknown, where: string, allowedKeys: ReadonlySet<string>): Record<string, unknown> {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
-    fail(`${where} is not an object.`);
+    fail("notAPlan", `${where} is not an object.`);
   }
   const obj = value as Record<string, unknown>;
   for (const key of Object.keys(obj)) {
     if (!allowedKeys.has(key)) {
-      fail(`${where} contains an unknown field.`);
+      fail("unknownField", `${where} contains an unknown field.`);
     }
   }
   return obj;
 }
 
-function checkedText(value: unknown, where: string, max: number, options: { allowEmpty?: boolean } = {}): string {
-  if (typeof value !== "string") fail(`${where} is not text.`);
-  if (value.includes("\u0000")) fail(`${where} contains an invalid character.`);
-  const rawTrimmed = value.trim();
-  if (rawTrimmed.length > max) fail(`${where} is longer than ${max} characters.`);
-  const normalized = oneLine(rawTrimmed);
-  if (!options.allowEmpty && normalized.length === 0) fail(`${where} is empty.`);
-  if (normalized.length > max) fail(`${where} is longer than ${max} characters.`);
+function checkedText(value: unknown, where: string, max: number, options: { allowEmpty?: boolean; shorten?: boolean } = {}): string {
+  if (typeof value !== "string") fail("notAPlan", `${where} is not text.`);
+  if (value.includes("\u0000")) fail("unsafeText", `${where} contains an invalid character.`);
+  const normalized = oneLine(value);
+  if (!options.allowEmpty && normalized.length === 0) fail("emptyText", `${where} is empty.`);
+  if (normalized.length > max && !options.shorten) fail("tooLong", `${where} is longer than ${max} characters.`);
   if (normalized.length > 0 && isUnsafeText(normalized)) {
-    fail(`${where} contains a path, link, code, mode or credential.`);
+    fail("unsafeText", `${where} contains a path, link, code, mode or credential.`);
   }
-  return normalized;
+  // Shortened only once the whole of it was looked at.
+  return normalized.length > max ? clipAtWord(normalized, max) : normalized;
 }
 
 function checkedArray(value: unknown, where: string, max: number): unknown[] {
-  if (!Array.isArray(value)) fail(`${where} is not a list.`);
-  if (value.length > max) fail(`${where} has more than ${max} items.`);
+  if (!Array.isArray(value)) fail("notAPlan", `${where} is not a list.`);
+  if (value.length > max) fail("tooMany", `${where} has more than ${max} items.`);
   return value;
 }
 
 function checkedBool(value: unknown, where: string): boolean {
-  if (typeof value !== "boolean") fail(`${where} is not true or false.`);
+  if (typeof value !== "boolean") fail("notAPlan", `${where} is not true or false.`);
   return value;
 }
 
 function checkedOneOf<T extends string>(value: unknown, where: string, allowed: readonly T[]): T {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
   const match = allowed.find((item) => item === normalized);
-  if (!match) fail(`${where} is not an allowed value.`);
+  if (!match) fail("notAllowed", `${where} is not an allowed value.`);
   return match;
 }
 
 function parseChoices(value: unknown): PlanChoice[] {
   const raw = checkedArray(value, "choices", PLAN_LIMITS.choicesMax);
   if (raw.length < PLAN_LIMITS.choicesMin) {
-    fail(`A question offers at least ${PLAN_LIMITS.choicesMin} choices.`);
+    fail("badChoices", `A question offers at least ${PLAN_LIMITS.choicesMin} choices.`);
   }
   const seen = new Set<string>();
   const choices = raw.map((item, index) => {
     const choice = plainObject(item, `choice ${index + 1}`, ALLOWED_CHOICE_KEYS);
     const label = checkedText(choice.label, `choice ${index + 1} label`, PLAN_LIMITS.choice);
     const key = label.toLowerCase();
-    if (seen.has(key)) fail(`choice ${index + 1} repeats an earlier choice.`);
+    if (seen.has(key)) fail("badChoices", `choice ${index + 1} repeats an earlier choice.`);
     seen.add(key);
     return {
       label,
@@ -249,7 +294,7 @@ function parseChoices(value: unknown): PlanChoice[] {
     };
   });
   const recommendedCount = choices.filter((c) => c.recommended).length;
-  if (recommendedCount !== 1) fail("A question must recommend exactly one choice.");
+  if (recommendedCount !== 1) fail("badChoices", "A question must recommend exactly one choice.");
   return choices;
 }
 
@@ -279,26 +324,27 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
   const question =
     value.question === undefined ? "" : checkedText(value.question, "question", PLAN_LIMITS.question, { allowEmpty: true });
   const readOnly = value.read_only === undefined ? false : checkedBool(value.read_only, "read_only");
+  const planFirst = value.plan_first === true ? { planFirst: true as const } : {};
   const rawAgents = checkedArray(value.agents, "agents", PLAN_LIMITS.agents);
 
   if (status === "unclear") {
-    if (!question) fail("An unclear answer must ask a question.");
+    if (!question) fail("noQuestion", "An unclear answer must ask a question.");
     const choices = value.choices === undefined ? [] : parseChoices(value.choices);
     return { status, title, question, choices };
   }
 
   // Choices are only valid on `unclear`; when present on `one_agent`/`planned`, ensure it's a list and ignore it.
   if (value.choices !== undefined && !Array.isArray(value.choices)) {
-    fail("choices is not a list.");
+    fail("notAPlan", "choices is not a list.");
   }
 
   if (status === "one_agent") {
-    return { status, title, summary, readOnly };
+    return { status, title, summary, readOnly, ...planFirst };
   }
 
   // status === "planned"
-  if (!summary) fail("A plan must include a summary.");
-  if (rawAgents.length < PLAN_LIMITS.minAgents) fail("A plan needs at least 2 agents.");
+  if (!summary) fail("noSummary", "A plan must include a summary.");
+  if (rawAgents.length < PLAN_LIMITS.minAgents) fail("tooFewAgents", "A plan needs at least 2 agents.");
 
   const keys: string[] = [];
   const slugs: string[] = [];
@@ -306,25 +352,25 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
   const agents: PlannedAgent[] = rawAgents.map((item, index) => {
     const where = `agent ${index + 1}`;
     const agent = plainObject(item, where, ALLOWED_AGENT_KEYS);
-    const name = checkedText(agent.name, `${where} name`, PLAN_LIMITS.name);
+    const name = checkedText(agent.name, `${where} name`, PLAN_LIMITS.name, { shorten: true });
     const nameKey = name.toLowerCase();
     const slug = agentSlug(name);
 
     if ((RESERVED_AGENT_NAMES as readonly string[]).includes(nameKey)) {
-      fail(`${where} uses a reserved integration name.`);
+      fail("reservedName", `${where} uses a reserved integration name.`);
     }
     if (keys.includes(nameKey) || slugs.includes(slug)) {
-      fail(`${where} has a duplicate name.`);
+      fail("duplicateName", `${where} has a duplicate name.`);
     }
     keys.push(nameKey);
     slugs.push(slug);
 
     const responsibility = checkedOneOf(agent.responsibility, `${where} responsibility`, PROPOSED_RESPONSIBILITIES);
-    const brief = checkedText(agent.brief, `${where} brief`, PLAN_LIMITS.brief);
+    const brief = checkedText(agent.brief, `${where} brief`, PLAN_LIMITS.brief, { shorten: true });
 
     const rawDeps = checkedArray(agent.depends_on, `${where} depends_on`, PLAN_LIMITS.dependencies);
     const dependsOn = rawDeps.map((dep, depIndex) =>
-      checkedText(dep, `${where} dependency ${depIndex + 1}`, PLAN_LIMITS.name),
+      checkedText(dep, `${where} dependency ${depIndex + 1}`, PLAN_LIMITS.name, { shorten: true }),
     );
 
     const rawAreas = checkedArray(agent.areas, `${where} areas`, PLAN_LIMITS.areas);
@@ -362,11 +408,11 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
     const canonicalDeps: string[] = [];
     for (const dependency of agent.dependsOn) {
       const targetIndex = keys.indexOf(dependency.toLowerCase());
-      if (targetIndex < 0) fail(`agent ${index + 1} waits on an unknown agent.`);
-      if (targetIndex === index) fail(`agent ${index + 1} cannot wait on itself.`);
+      if (targetIndex < 0) fail("unknownAgent", `agent ${index + 1} waits on an unknown agent.`);
+      if (targetIndex === index) fail("waitsOnItself", `agent ${index + 1} cannot wait on itself.`);
       const target = agents[targetIndex];
-      if (!target) fail(`agent ${index + 1} waits on an unknown agent.`);
-      if (canonicalDeps.includes(target.name)) fail(`agent ${index + 1} waits on the same agent twice.`);
+      if (!target) fail("unknownAgent", `agent ${index + 1} waits on an unknown agent.`);
+      if (canonicalDeps.includes(target.name)) fail("waitsTwice", `agent ${index + 1} waits on the same agent twice.`);
       canonicalDeps.push(target.name);
     }
     agent.dependsOn = canonicalDeps;
@@ -374,16 +420,16 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
 
   // Writer & integration slot limits (`schemas.ts:1032-1034`).
   const writers = agents.filter((a) => a.writes).length;
-  if (writers > PLAN_LIMITS.writers) fail(`A plan has at most ${PLAN_LIMITS.writers} writers.`);
+  if (writers > PLAN_LIMITS.writers) fail("tooManyWriters", `A plan has at most ${PLAN_LIMITS.writers} writers.`);
   if (writers >= 1 && agents.length > PLAN_LIMITS.withIntegration) {
-    fail("A plan with writers leaves the eighth place for integration.");
+    fail("tooMany", "A plan with writers leaves the eighth place for integration.");
   }
 
   // Cycle check (Kahn's algorithm, `schemas.ts:1036-1041`).
   const done = new Set<string>();
   while (done.size < agents.length) {
     const ready = agents.find((a) => !done.has(a.name) && a.dependsOn.every((dep) => done.has(dep)));
-    if (!ready) fail("The plan's dependencies form a cycle.");
+    if (!ready) fail("cycle", "The plan's dependencies form a cycle.");
     done.add(ready.name);
   }
 
@@ -396,6 +442,7 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
     readOnly: writers === 0,
     agents,
     ...(writers > 1 && tries.length ? { tries } : {}),
+    ...planFirst,
   };
 }
 
@@ -532,19 +579,11 @@ export function byTask<T extends { name: string; task?: string }>(agents: readon
 
 const together = new Intl.ListFormat("en", { type: "conjunction" });
 
-/** Why the plan is that many agents, read from the plan itself, for one whose planner said nothing: who starts now, and who
- *  waits for whom. */
+/** How a plan of several goes, in a few words, when its planner said nothing itself: what comes first. Who does what is in
+ *  the plan below it, and how many there are and why is nobody's question. */
 export function planReason(proposal: PlanProposal): string {
-  if (proposal.status === "unclear") return "";
-  if (proposal.status === "one_agent") return "It’s one piece of work, so one agent does it.";
-  const first = proposal.agents.filter((agent) => !agent.dependsOn.length).map((agent) => agent.name);
-  const later = proposal.agents.filter((agent) => agent.dependsOn.length);
-  const start = first.length === proposal.agents.length ? "Nothing in it waits for anything else, so all of them start together"
-    : `${together.format(first)} ${first.length === 1 ? "goes" : "go"} first`;
-  const waits = later.slice(0, 3).map((agent) => `${agent.name} waits for ${together.format(agent.dependsOn)}`);
-  const tasks = byTask(proposal.agents), shared = tasks.filter(({ agents }) => agents.length > 1);
-  const count = !shared.length ? `${tasks.length} pieces of work, an agent for each`
-    : tasks.length === 1 ? `One piece of work for ${proposal.agents.length} agents`
-    : `${tasks.length} pieces of work for ${proposal.agents.length} agents, with ${together.format(shared.map(({ agents }) => together.format(agents.map(({ name }) => name))))} on the same one`;
-  return `${count}. ${[start, ...waits].join("; ")}.`;
+  if (proposal.status !== "planned") return "";
+  const first = proposal.agents.filter((agent) => !agent.dependsOn.length), later = proposal.agents.filter((agent) => agent.dependsOn.length);
+  if (!later.length) return "Everything starts at the same time.";
+  return `${together.format(first.map(({ name }) => name))} ${first.length === 1 ? "comes" : "come"} first, then ${later.length === 1 ? later[0]!.name : "the rest"}.`;
 }

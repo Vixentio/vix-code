@@ -155,7 +155,7 @@ export function GroupHeading({ title, count, children }: { title: string; count?
 /** One agent's window: its mark and name, then only the figures its lanes reported; what none reported says so. */
 function AgentCard({ agent }: { agent: AgentWindow }) {
   const name = agentName(agent.agent);
-  const lanes = `${agent.lanes} ${agent.lanes === 1 ? "lane" : "lanes"}`;
+  const lanes = `${agent.lanes} ${agent.lanes === 1 ? "run" : "runs"}`;
   const time = agent.activeMs === null ? null : durationWords(agent.activeMs);
   const cost = agent.costUSD === null ? null : dollarWords(agent.costUSD);
   return (
@@ -261,7 +261,7 @@ function Calls({ lane, read, on, now }: { lane: LaneLine; read: CallReads[string
   const shown = lane.calls ?? read?.calls ?? null;
   let note: string | null = null;
   if (!on) note = "This engine doesn’t list each call. Update it to see them.";
-  else if (!shown && read?.failed) note = "The engine couldn’t list this lane’s calls.";
+  else if (!shown && read?.failed) note = "The engine couldn’t list this agent’s calls.";
   else if (!shown) note = "Reading the calls…";
   else if (!shown.length) note = "No call in this window.";
   return (

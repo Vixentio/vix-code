@@ -127,7 +127,7 @@ export function createMoves(
       await Promise.all(moves.consent.map(async id => {
         const task = host.live.tasks.find(t => t.id === id);
         const option = moves.options[id];
-        if (!task || !option || task.run !== option.sourceRun) { errors[id] = "This lane is no longer available to move."; return; }
+        if (!task || !option || task.run !== option.sourceRun) { errors[id] = "This agent is no longer available to move."; return; }
         try {
           const { run } = await ipc.move(id, includeConversation, option.capMilli, option.sourceRun);
           if (get().account !== account || get().moves.pending === false) return;

@@ -255,7 +255,7 @@ fn vix_codes_own_runs_are_left_out() {
     let own = Own(vec![home.0.join("Library/Application Support/ai.example")]);
     let lane = home
         .0
-        .join("Library/Application Support/ai.example/Engine/production/Threads/lane/copy");
+        .join("Library/Application Support/ai.example/Engine/production/Threads/agent/copy");
     let lane = lane.to_str().unwrap();
     home.claude(SESSION, lane, &[message(SESSION, "user", lane, json!("Twice"))]);
     home.codex(OTHER, &[codex_meta(OTHER, lane), codex_message("user", "Twice")]);

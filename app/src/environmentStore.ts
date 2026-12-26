@@ -206,6 +206,8 @@ export function createEnvironments(
     notification, prepare, decide, configure, restored, forget, archive, start, activity,
     stop: (thread: string) => command(thread, "stop"),
     open: (thread: string) => command(thread, "open"),
+    /** The person looks at a server that runs: a Start then only makes it theirs (environments.rs `taken_over`). */
+    takeOver: async (thread: string) => { await api?.start(thread).catch(() => undefined); },
     /** `start`: only the question before its agents start, not those for a dev server. */
     cancel(request: string, start = false) {
       set({ prompts: get().prompts.filter(p => p.request !== request || (start && !!p.thread)) });

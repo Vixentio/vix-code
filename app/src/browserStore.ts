@@ -103,6 +103,38 @@ export function createBrowsers(
     if (!get().pages.includes(page)) await closePage(page);
   };
 
+  /** The strip's tab of one agent's app, by the agent. */
+  const agentApps = new Map<string, string>();
+  /** Try it: the finished app's page as a tab of the strip, in front. The one it has is used again, also when the person
+   *  gave it a window of its own. `app`: the tab's id, which is the app's (never an agent's: its own browser goes by that).
+   *  `fresh`: the server just started, so a page that is open shows an older one. Without `front`, only that page is
+   *  brought up to date, where it is. */
+  async function openApp(app: string, port: number, fresh: boolean, front = true) {
+    if (!api) return;
+    const inside = () => get().pages.includes(app);
+    if (!inside()) {
+      try {
+        take(await api.state(app));
+      } catch {
+        // Nothing open yet.
+      }
+    }
+    const lane = get().lanes[app];
+    const tab = shownTab(lane);
+    const address = `http://127.0.0.1:${port}/`;
+    if (!front && !tab) return;
+    if (tab && !inside()) {
+      if (front) await run(app, () => api.show(app, tab.id));
+    } else if (front) {
+      if (!inside()) set({ pages: [...get().pages, app] });
+      show(app);
+    }
+    if (!tab) {
+      if (!get().ui[app]?.busy) await goPage(app, address);
+    } else if (devServerTab(lane, port) !== tab.id) await run(app, () => api.navigate(app, tab.id, address));
+    else if (fresh || tab.failed) await run(app, () => api.reload(app, tab.id));
+  }
+
   return {
     /** A new browser tab of the strip, empty and in front. */
     newPage() {
@@ -134,34 +166,12 @@ export function createBrowsers(
       }
     },
 
-    /** Try it: the finished app's page as a tab of the strip, in front. The one it has is used again, also when the person
-     *  gave it a window of its own. `app`: the tab's id, which is the app's (never an agent's: its own browser goes by that).
-     *  `fresh`: the server just started, so a page that is open shows an older one. Without `front`, only that page is
-     *  brought up to date, where it is. */
-    async openApp(app: string, port: number, fresh: boolean, front = true) {
-      if (!api) return;
-      const inside = () => get().pages.includes(app);
-      if (!inside()) {
-        try {
-          take(await api.state(app));
-        } catch {
-          // Nothing open yet.
-        }
-      }
-      const lane = get().lanes[app];
-      const tab = shownTab(lane);
-      const address = `http://127.0.0.1:${port}/`;
-      if (!front && !tab) return;
-      if (tab && !inside()) {
-        if (front) await run(app, () => api.show(app, tab.id));
-      } else if (front) {
-        if (!inside()) set({ pages: [...get().pages, app] });
-        show(app);
-      }
-      if (!tab) {
-        if (!get().ui[app]?.busy) await goPage(app, address);
-      } else if (devServerTab(lane, port) !== tab.id) await run(app, () => api.navigate(app, tab.id, address));
-      else if (fresh || tab.failed) await run(app, () => api.reload(app, tab.id));
+    openApp,
+    /** Try it for one agent's work: a tab of the strip as well, under an id of its own, with the work as it is now. */
+    openAgentApp(thread: string, port: number) {
+      const app = agentApps.get(thread) ?? ports.newID();
+      agentApps.set(thread, app);
+      return openApp(app, port, true);
     },
 
     /** Moves the pages in the order asked, each once the one before is done. `tab`: a page of the lane `page`. */
@@ -224,7 +234,9 @@ export function createBrowsers(
         // Nothing open yet.
       }
       const found = devServerTab(get().lanes[thread], port);
-      await (found === null ? run(thread, () => api!.open(thread, null), true) : run(thread, () => api!.show(thread, found)));
+      if (found !== null) return run(thread, () => api!.show(thread, found));
+      // Pressed twice while it started: one page.
+      if (!get().ui[thread]?.busy) await run(thread, () => api!.open(thread, null), true);
     },
     navigate: (thread: string, tab: number, address: string) => run(thread, () => api!.navigate(thread, tab, address)),
     back: (thread: string, tab: number) => run(thread, () => api!.back(thread, tab)),

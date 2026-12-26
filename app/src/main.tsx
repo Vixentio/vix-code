@@ -90,9 +90,9 @@ const store = createStore({
   pictures: { read: attachments.preview, encode: encodePicture, upload: guidancePictures.upload },
   planRequest: plan.request,
   openCopy: threads.openCopy,
-  start: (thread, project, instruction, mode, after, agentName, trustedSha256, team, choice, attachments, startPoint, restore, changes, settle) =>
+  start: (thread, project, instruction, mode, after, agentName, trustedSha256, team, choice, attachments, startPoint, restore, changes, settle, planFirst, planApproved) =>
     threads.start(thread, project, instruction, mode, choice?.model ?? null, after, agentName, trustedSha256, team, choice?.agent, attachments, startPoint, choice?.options ?? null,
-      restore, changes, settle),
+      restore, changes, settle, planFirst, planApproved),
   listAgents: agents.list,
   listModels: agents.models,
   configure: threads.configure,

@@ -103,7 +103,7 @@ pub fn start_block(
         return Err(Failure::invalid("The request's title is empty or too long."));
     }
     if !(1..=REQUEST_LANES).contains(&usize::from(input.lanes)) {
-        return Err(Failure::invalid("A request has one to nine lanes."));
+        return Err(Failure::invalid("A request has one to nine agents."));
     }
     if let Some(job) = &input.responsibility {
         if !RESPONSIBILITIES.contains(&job.as_str()) {

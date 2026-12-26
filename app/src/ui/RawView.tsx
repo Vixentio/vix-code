@@ -76,7 +76,7 @@ function AgentLines({ lines }: { lines: readonly AgentOutputLine[] }) {
 /** The lane's conversation as a terminal reads (terminal/raw.ts): no output invented. */
 function Rebuilt({ thread }: { thread: Thread }) {
   const lines = rawLines(thread.items, laneFacts(thread).active);
-  if (lines.length === 0) return <p className="py-2 text-fg-secondary">Nothing from this lane yet.</p>;
+  if (lines.length === 0) return <p className="py-2 text-fg-secondary">Nothing from this agent yet.</p>;
   return lines.map((line) => (
     <div key={line.id} className={`grid grid-cols-[1.25rem_1fr_auto] gap-x-3 ${line.tone === "command" ? "mt-1.5" : ""} ${line.tone === "you" || line.tone === "agent" ? "mt-3" : ""}`}>
       <span aria-hidden className={MARK_TONES[line.tone] ?? TONES[line.tone]}>{line.mark}</span>

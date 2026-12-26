@@ -18,7 +18,7 @@ const MAXIMUM_TURN: u32 = 1_600;
 
 pub(crate) fn turn(number: u32) -> Result<u32, Failure> {
     if number > MAXIMUM_TURN {
-        return Err(Failure::invalid("That isn't a checkpoint of this lane."));
+        return Err(Failure::invalid("That isn't a checkpoint of this conversation."));
     }
     Ok(number)
 }
@@ -28,7 +28,7 @@ impl Session {
         if !self.checkpoints_v1 {
             return Err(Failure::new(
                 "protocolMismatch",
-                "This engine doesn't keep checkpoints. Update Vix Code to rewind a lane.",
+                "This engine doesn't keep checkpoints. Update Vix Code to rewind a conversation.",
             ));
         }
         self.request(method, params, deadline).await

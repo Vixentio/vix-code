@@ -75,7 +75,7 @@ test("a teammate's run is named, with the file only where the person may read it
   assert.equal(teamLines([{ ...found!, pull: 41 }], T(1), null, null)[0]!.who, "Jun’s pull request #41");
   assert.equal(teamLines([found!], T(1), W(5), null)[0]!.who, "Your other request’s agent");
   assert.deepEqual(filesWords(teamLines([{ ...found!, paths: [], person: "" }], T(1), null, null)[0]!), { path: null, rest: "2 of the files this agent changed" });
-  assert.deepEqual(teamLines([found!], T(1), null, ["src/z.ts"]), [], "another lane of the request changed it");
+  assert.deepEqual(teamLines([found!], T(1), null, ["src/z.ts"]), [], "another agent of the request changed it");
   assert.equal(teamLines([found!], T(1), null, ["src/a.ts"]).length, 1);
 });
 

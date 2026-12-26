@@ -89,7 +89,7 @@ pub(crate) async fn mark(copy: &Path, scratch: impl Fn() -> Command) -> Result<(
         input.extend_from_slice(path);
         input.push(0);
     }
-    let failed = || Failure::new("comparisonUnavailable", "Couldn’t read this lane’s copy.");
+    let failed = || Failure::new("comparisonUnavailable", "Couldn’t read this agent’s copy.");
     let mut child = tokio::process::Command::from(scratch())
         .args(["update-index", "-z", "--skip-worktree", "--stdin"])
         .stdin(std::process::Stdio::piped())

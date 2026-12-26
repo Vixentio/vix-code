@@ -120,7 +120,7 @@ function Section({ request, lane }: { request: Request; lane: Lane }) {
       {open && (
         <div className="min-h-0 overflow-y-auto pb-2">
           {!proof.supported && (
-            <p className="px-3 pb-2 text-fg-secondary">Pictures need a Claude Code lane and a dev command in the project’s environment.</p>
+            <p className="px-3 pb-2 text-fg-secondary">Pictures need a Claude Code or Codex agent and a dev command in the project’s environment.</p>
           )}
           {pictures.length > 0 && (
             <ul className="flex gap-3 overflow-x-auto px-3 pt-0.5 pb-2">

@@ -1,5 +1,5 @@
-// How a request came to be one agent's or several's, in its planner's own words: written as it thinks, kept above the plan
-// after. A planner that says nothing (Vixentio's own) leaves the plan to say why (model/plan.ts `planReason`).
+// What is going to happen, in the planner's own words: written before it answers, kept above the plan after. A planner that
+// says nothing (Vixentio's own) leaves the plan to say what comes first (model/plan.ts `planReason`).
 
 import { ThinkingLoader } from "@vixentio/ui/affect/thinking-loader-clean";
 import { useSyncExternalStore } from "react";
@@ -9,7 +9,7 @@ import { replies } from "../model/replies.ts";
 import { LiveReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 
-const PHASES = ["Reading your request", "Looking through the project", "Deciding who does what"];
+const PHASES = ["Reading your request", "Looking through the project", "Working out the steps"];
 const CLOUD = ["Reading the repository in the cloud"];
 
 export function PlanThinking({ request }: { request: Request }) {

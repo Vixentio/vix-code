@@ -11,12 +11,12 @@ import { devServerTab } from "./model/browser.ts";
 import { coordinatorActive } from "./model/coordinator.ts";
 import { laneFeature } from "./model/engineFeatures.ts";
 import {
-  base, broken, failures, finalPass, finishOf, finishStep, fixBrief, goOnBrief, isOver, making, parseChecks, passFits, passInHand, passing, rested, ROUNDS, settleBrief, told, together, triesOf, tryBrief,
-  verdicts, version, wrongPackages, type Finish, type FinishPage, type FinishPhase, type FinishStep,
+  base, broken, failures, finalPass, finishOf, finishStep, fixBrief, goOnBrief, isOver, making, outside, parseChecks, passFits, passInHand, passing, rested, ROUNDS, settleBrief, told, together, triesOf, tryBrief,
+  unsolved, verdicts, version, wrongPackages, type Finish, type FinishPage, type FinishPhase, type FinishStep,
 } from "./model/finish.ts";
 import { writers } from "./model/publication.ts";
 import { contenders } from "./model/race.ts";
-import { isFinalPass, laneStage, setAside, type Lane, type Request } from "./model/request.ts";
+import { cutShort, isFinalPass, laneStage, setAside, type Lane, type Request } from "./model/request.ts";
 import type { Ports, State } from "./store.ts";
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -110,7 +110,9 @@ export function createFinishedApps(
     try {
       const { server, kept } = await call.run(app, request.projectId, writers(request).map((lane) => lane.threadId), lanes, check);
       if (runs.get(id) !== run) return;
-      put(id, { phase: "checking", server, ...(kept.length ? { kept } : {}) });
+      const now = read().requests[id]!, inIt = new Set(writers(request).filter(isFinalPass).map((lane) => lane.threadId));
+      save({ ...now, lanes: now.lanes.map((lane) => (inIt.has(lane.threadId) && !lane.counted ? { ...lane, counted: true as const } : lane)),
+        finish: { ...now.finish!, phase: "checking", server, ...(kept.length ? { kept } : {}) } });
     } catch (error) {
       if (runs.get(id) === run) apart(id, failureOf(error));
     }
@@ -144,9 +146,10 @@ export function createFinishedApps(
       void hooks.tell(inHand.threadId, brief).then((sent) => { if (!sent) ask(id, "The final pass couldn’t be reached."); });
       return;
     }
-    // One that settled other work holds an older version of it: what it changed no longer counts, and nor does what Review checked.
+    // What Review checked is of the older work. An earlier final pass whose work counts stays among those the new one starts
+    // after: what it did, the person's own wishes to it too, isn't dropped. Only one that never got that far is.
     const open = hooks.reopened(request);
-    const without = { ...open, lanes: open.lanes.map((lane) => (phase === "settling" && isFinalPass(lane) ? { ...lane, replaced: true as const } : lane)) };
+    const without = { ...open, lanes: open.lanes.map((lane) => (phase === "settling" && isFinalPass(lane) && !lane.counted ? { ...lane, replaced: true as const } : lane)) };
     if (!passFits(without)) return ask(id, "There are too many agents on this request to add one that settles it. Settle it in Review.", change);
     const pass = finalPass(without, brief, ports.newID());
     save({ ...without, lanes: [...without.lanes, pass], finish: { ...next, by: pass.threadId } });
@@ -169,14 +172,14 @@ export function createFinishedApps(
     const list = verdicts(finish);
     const tries = triesOf(request);
     if (!list.some(({ state }) => state === "failed")) {
-      if (finish.mend && tries.length && !finish.tried && finish.page?.opened && can("settles") && (passInHand(request) || passFits(request))) return send(id, "trying", tryBrief(tries));
+      if (finish.mend && tries.length && !finish.tried && finish.page?.opened && can("settles") && (passInHand(request) || passFits(request))) return send(id, "trying", tryBrief(tries, finish.page.phone));
       return done(id);
     }
     // Nothing an agent could change: the registry didn't answer, or there is no network.
     if ((finish.server ? env(finish.app)?.step === "installing" : list[0]!.id === "packages") && !wrongPackages(finish.lines)) return put(id, { phase: "failed", why: "The project’s packages couldn’t be installed, so nothing could be checked.", mend: undefined });
-    const what = failures(list);
-    if (finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(list));
-    ask(id, `${upper(what)}${finish.rounds ? `, after ${finish.rounds === 1 ? "one try" : `${finish.rounds} tries`} to fix it` : ""}.`);
+    const code = list.filter((each) => each.state === "failed" && !outside(each));
+    if (code.length && finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(code));
+    ask(id, unsolved(list, finish.rounds ? `, after ${finish.rounds === 1 ? "one try" : `${finish.rounds} tries`} to fix it` : ""));
   }
 
   async function look(id: string, app: string, port: number) {
@@ -196,7 +199,12 @@ export function createFinishedApps(
     runs.delete(id);
     opening.delete(finish.app);
     put(id, { phase: "stopped", mend: undefined });
-    await hooks.stop(finish.app);
+    try {
+      await hooks.stop(finish.app);
+    } catch (error) {
+      const now = read().requests[id]?.finish;
+      if (now?.app === finish.app && now.phase === "stopped") put(id, { why: `Vix Code couldn’t stop the app: ${failureOf(error).message}` });
+    }
   }
 
   const owner = (app: string) => Object.values(read().requests).find((request) => request.finish?.app === app);
@@ -215,9 +223,19 @@ export function createFinishedApps(
         return;
       }
       const pass = passOf(request);
+      // It broke off and is taken up again by itself: how it ends isn't known yet.
+      if (pass?.thread?.again) return;
+      // It broke off with its work half changed. What was checked is older than that, and nothing goes on by itself: Try it
+      // brings the app up to date, and a reply goes to the same agent.
+      if (finish && pass && cutShort(pass) && pass === passInHand(request) && (passing(finish) || finish.of !== version(request))) {
+        if (env(pass.threadId)?.state === "running") void hooks.stop(pass.threadId).catch(() => undefined);
+        return put(id, { phase: "stopped", mend: undefined, of: "", told: told(request) });
+      }
       if (passing(finish)) {
         const trying = finish.phase === "trying";
         if (!pass || setAside(pass)) {
+          // It started its own server to look at the pages, and nobody else needs it: the app has one.
+          if (pass && env(pass.threadId)?.state === "running") void hooks.stop(pass.threadId).catch(() => undefined);
           return trying ? put(id, { phase: "ready", mend: undefined, why: `Trying the tasks together ${how(pass)} before it was done.` }) : ask(id, `The final pass ${how(pass)} before it was done.`);
         }
         if (finish.of !== version(request)) return make(id, { mend: true });
@@ -249,7 +267,7 @@ export function createFinishedApps(
         put(request.id, { started: true });
         await look(request.id, app, now.port);
       } else if (now.state === "failed") {
-        put(request.id, { started: false, ...(now.lines?.length ? { lines: now.lines.slice(-40) } : {}) });
+        put(request.id, { started: false, kind: now.kind, ...(now.lines?.length ? { lines: now.lines.slice(-40) } : {}) });
         decide(request.id);
       } else if (now.state === "stopped" && !older) await cancel(request.id);
     },
@@ -278,11 +296,11 @@ export function createFinishedApps(
     async again(id: string) {
       const request = read().requests[id];
       if (!request || isOver(request) || making(request.finish) || passing(request.finish)) return;
-      // One that left the overlap apart isn't asked the same again: another one is.
-      const left = request.finish?.server === undefined ? passInHand(request) : undefined;
+      // One that left the overlap apart isn't asked the same again: another one is, on top of it when its work counted.
+      const left = request.finish?.phase === "needsYou" && request.finish.server === undefined ? passInHand(request) : undefined;
       // From Review: what it checked is of the older work.
       const open = hooks.reopened(request);
-      if (open !== request || request.finish) save({ ...open, ...(request.finish ? { finish: { ...request.finish, rounds: 0, tried: undefined } } : {}), ...(left ? { lanes: request.lanes.map((lane) => (lane === left ? { ...lane, replaced: true as const } : lane)) } : {}) });
+      if (open !== request || request.finish) save({ ...open, ...(request.finish ? { finish: { ...request.finish, rounds: 0, tried: undefined } } : {}), ...(left ? { lanes: request.lanes.map((lane) => (lane !== left ? lane : lane.counted ? { ...lane, holds: undefined } : { ...lane, replaced: true as const })) } : {}) });
       await make(id, { mend: true });
     },
     /** The person's reply to finished work: one more agent goes on with everyone's. What it does is checked like the rest. */
@@ -321,7 +339,7 @@ export function createFinishedApps(
       runs.delete(id);
       opening.delete(finish.app);
       put(id, { app: ports.newID(), ...(making(finish) ? { phase: "stopped", mend: undefined } : {}) });
-      await hooks.stop(finish.app);
+      await hooks.stop(finish.app).catch(() => undefined);
       await hooks.archive(finish.app);
     },
     /** The request was published or went away. */

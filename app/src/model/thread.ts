@@ -9,8 +9,17 @@ import { turnOver, withDetail, workReport, workReported, workDecided, workFinish
 import { parseResult, withResult } from "./toolResults.ts";
 
 export interface Plan {
+  /** The plan as it is now (`plansV2`): approving it says which one was read. Absent from an older engine. */
+  id?: string;
   goals: string[];
   changes: { description: string; files: string[] }[];
+  /** What it asks before it starts; each says what happens without an answer. */
+  questions: string[];
+  /** What it runs to check its work, and what it keeps or minds. */
+  checks: string[];
+  notes: string[];
+  /** Why it doesn't go on by itself. */
+  blocker?: string;
 }
 
 export interface TaskInfo {
@@ -78,6 +87,8 @@ export interface Thread {
   written: string[];
   /** Set while Stop is on its way. */
   stopping: boolean;
+  /** Its run failed and the engine was asked to take it up again: nobody is called for the failure until it answers. */
+  again?: true;
   /** The agent this lane runs on (chosen at start, then as the engine recorded it). Absent: Claude Code. */
   agent?: AgentKind;
   /** The lane's model and options as the person last chose them (`laneOptionsV1`). Absent: the defaults. */
@@ -153,14 +164,15 @@ export function newThread(id: string, projectId: string, projectName: string, in
 function plan(value: unknown): Plan | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Params;
-  const goals = Array.isArray(raw.goals) ? raw.goals.map((g) => agentWords(g)).filter(Boolean) : [];
+  const lines = (value: unknown) => (Array.isArray(value) ? value.map((line) => agentWords(line)).filter(Boolean) : []);
+  const id = text(raw.id, 128), blocker = agentWords(raw.blocker);
   const changes = Array.isArray(raw.changes)
     ? raw.changes.map((c) => {
         const change = (c ?? {}) as Params;
         return { description: agentWords(change.description), files: Array.isArray(change.files) ? change.files.map((f) => text(f, 1024)) : [] };
       })
     : [];
-  return { goals, changes };
+  return { ...(id ? { id } : {}), goals: lines(raw.goals), changes, questions: lines(raw.questions), checks: lines(raw.checks), notes: lines(raw.notes), ...(blocker ? { blocker } : {}) };
 }
 
 const resetOf = (value: unknown): { resetsAt?: number } =>
@@ -207,7 +219,7 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
       const task = taskInfo(params);
       const ended = ["needsReview", "complete", "failed", "stopped"].includes(task.status);
       // A fork's first task: it no longer waits for its first message.
-      const { forkWaiting: _waiting, ...started } = touched;
+      const { forkWaiting: _waiting, again: _again, ...started } = touched;
       let next: Thread = { ...started, task, stopping: ended ? false : thread.stopping, ...(task.agent ? { agent: task.agent } : {}) };
       if (isRunning(thread) && !isRunning(next)) next = turnOver(next);
       // A new turn: the agent works again after it had stopped, so its clock starts now, not when the lane was made.
@@ -287,14 +299,17 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
       // The agent's usage limit was reached on one sign-in; the lane went on with the next in the person's order.
       const to = text(params.to, 64).toLowerCase();
       if (!to) return thread;
-      const next = notice({ ...touched, profile: to === "default" ? undefined : to }, "info", "The usage limit was reached, so the lane went on with your next sign-in.", now, params.at);
+      const next = notice({ ...touched, profile: to === "default" ? undefined : to }, "info", "The usage limit was reached, so the agent went on with your next sign-in.", now, params.at);
       return next;
     }
     case "thread.failed":
       return {
         ...touched,
         stopping: false,
-        items: [...thread.items, { kind: "notice", ...time, id: itemID(thread.id, "notice", thread.items, thread.earlier), tone: "failed", text: text(params.message, 600) || "The agent couldn't start." }],
+        again: undefined,
+        // A task that says why it failed says it once; this one can be of another try.
+        ...(thread.task?.status === "failed" && thread.task.failure?.message && !thread.again ? {}
+          : { items: [...thread.items, { kind: "notice", ...time, id: itemID(thread.id, "notice", thread.items, thread.earlier), tone: "failed", text: text(params.message, 600) || "The agent couldn't start." }] }),
       };
     default:
       return thread;
@@ -332,6 +347,16 @@ export function isRunning(thread: Thread): boolean {
   return !["needsReview", "complete", "failed", "stopped"].includes(thread.task.status) &&
     !["planApproval", "reviewOnWeb", "readyToPublish", "publishOnWeb"].includes(thread.task.attention ?? "");
 }
+
+/** Where the task stands, as `thread.stop` answered (`stopTaskV1`); null from an older engine, whose event says it. */
+export function answeredTask(answer: unknown): Record<string, unknown> | null {
+  const task = answer && typeof answer === "object" ? (answer as Params).task : null;
+  return task && typeof task === "object" ? (task as Params) : null;
+}
+
+/** Once the engine said where the task stands: one that doesn't work any more isn't stopping, also when its end came before
+ *  the stop or never arrived. */
+export const stopSettled = (thread: Thread): Thread => (isRunning(thread) ? thread : { ...thread, stopping: false });
 
 export function openQuestions(thread: Thread): Extract<ChatItem, { kind: "question" }>[] {
   return thread.items.filter((item): item is Extract<ChatItem, { kind: "question" }> => item.kind === "question" && !item.resolved);

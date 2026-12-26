@@ -30,6 +30,9 @@ test("a finished agent's row is its own last words; one that changed nothing say
   assert.equal(row(finished), "Added the three routes.");
   assert.deepEqual([agentRow(request(finished), finished).added, agentRow(request(finished), finished).removed], [24, 3]);
   assert.equal(row(lane("a", "Router", [["thread.task", { status: "needsReview", files: 0 }]])), "Finished without changing a file");
+  const out = lane("a", "Router", [["thread.task", { status: "failed", files: 2, added: 24, removed: 3 }]], { leftOut: true });
+  const { state, doing, added } = agentRow(request(out), out);
+  assert.deepEqual([state, doing, added], [{ word: "Left out", tone: "draft" }, "Left out", 0], "one the person goes on without isn't a failure any more");
 });
 
 test("a question names the agent by its work, and what would run reads as code", () => {
@@ -55,12 +58,15 @@ test("finished work is one change: its files only when the count is certain, and
 
 test("the checks' word needs every agent's checks to have passed on the change as it is now", () => {
   const proof = (states: ProofCheck["state"][], checksVersion: Proof["checksVersion"] = "current") =>
-    ({ supported: false, automatic: false, pictures: [], checksVersion, checks: states.map((state, at) => ({ name: `${at}`, state, failedBefore: false })) }) as Proof;
+    ({ supported: false, app: false, automatic: false, pictures: [], checksVersion, checks: states.map((state, at) => ({ name: `${at}`, state, failedBefore: false })) }) as Proof;
   assert.equal(checksWord([proof(["passed", "passed"]), proof(["passed"])]), "passed");
   assert.equal(checksWord([proof(["passed"]), proof(["failed"])]), "failed");
-  assert.equal(checksWord([proof(["passed"]), proof([])]), null, "one agent ran none");
-  assert.equal(checksWord([proof(["passed"]), null]), null);
-  assert.equal(checksWord([proof(["passed", "notRun"])]), null);
-  assert.equal(checksWord([proof(["passed"], "earlier")]), null, "an earlier version's checks say nothing of this one");
+  assert.equal(checksWord([proof(["passed"]), proof([])]), null, "one agent has none to run");
+  assert.equal(checksWord([proof([])]), null, "what it ran itself is in its own message");
+  assert.equal(checksWord([proof(["passed"]), null]), null, "one that can't be read says nothing");
+  assert.equal(checksWord([proof([]), null]), null);
+  assert.equal(checksWord([proof(["passed", "notRun"])]), null, "some ran: neither passed nor not run");
+  assert.equal(checksWord([proof(["notRun"])]), "notRun");
+  assert.equal(checksWord([proof(["passed"], "earlier")]), "notRun", "an earlier version's checks say nothing of this one");
   assert.equal(checksWord([]), null);
 });

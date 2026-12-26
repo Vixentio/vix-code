@@ -87,7 +87,7 @@ function SignIns({ rows }: { rows: readonly AccountRow[] }) {
     <SettingsGroup title="Sign-ins" note={monthNote(rows)}
       terms={["accounts", "usage limit", ...(clouds ? Object.values(CLOUD_NAMES) : []), ...(gateways ? ["OpenRouter", "gateway", "token"] : []), ...all.map((row) => row.name)]}
       more={<span className="flex flex-col gap-1.5">
-        <span>New requests use the first sign-in that’s signed in. When an agent reaches its usage limit, its lanes go on with the next one, in your order.{gateways ? " A company’s cloud, a gateway and your own account never take over from each other." : clouds ? " A company’s cloud and your own account never take over from each other." : ""}</span>
+        <span>New requests use the first sign-in that’s signed in. At a usage limit, work goes on with the next one, in your order.{gateways ? " A company’s cloud, a gateway and your own account never take over from each other." : clouds ? " A company’s cloud and your own account never take over from each other." : ""}</span>
         <span>Bots and coordinators use your usual sign-in{clouds ? `, or your company’s cloud${gateways ? " or a gateway" : ""} when it’s first. What you host for teammates always uses your usual sign-in` : ""}.</span>
         <span>Each Claude Code sign-in you add is a folder of its own. Two Claude Console sign-ins without an API key share one place, so only one of them works at a time.</span>
         <span>Vix Code shows only what an agent reports: its time, the cost it says it used and its usage limits.</span>
@@ -238,8 +238,8 @@ function AgentSignIns({ list, problem, change }: { list: AgentProfiles; problem:
       {list.profiles.length > (note ? 2 : 1) && (
         <p className="pr-4 pb-1 pl-11 text-xs text-fg-tertiary">
           {list.profiles.some((profile) => profile.provider) ? "Used in this order. A cloud, a gateway and your own account never take over from each other."
-            : "Used in this order. At a usage limit, lanes go on with the next."}
-          {claude && list.profiles.some((profile) => profile.id !== DEFAULT_PROFILE && !profile.provider) && " Before you remove one, choose “Sign out of …” in a lane’s terminal: Claude Code keeps the sign-in."}
+            : "Used in this order. At a usage limit, work goes on with the next."}
+          {claude && list.profiles.some((profile) => profile.id !== DEFAULT_PROFILE && !profile.provider) && " Before you remove one, choose “Sign out of …” in an agent’s terminal: Claude Code keeps the sign-in."}
         </p>
       )}
       <ol aria-label={`${agent} sign-ins`}>
@@ -434,7 +434,7 @@ function SignInRow({ agent, usual, note, more, signIn, terminal, profile, same, 
         <p className="selectable font-mono text-[11px] text-fg-tertiary [overflow-wrap:anywhere]">{names}</p>
       )}
       {cloud?.detail && <p className="selectable text-xs text-fg-secondary"><WithCommand words={cloud.detail} command={provider?.kind === "gateway" ? "" : provider!.signIn} /></p>}
-      {same && <p className="text-xs text-warning">Same account as {profileName(same)}, so it has the same limit. Lanes skip it.</p>}
+      {same && <p className="text-xs text-warning">Same account as {profileName(same)}, so it has the same limit and is skipped.</p>}
       {!note && !cloud && profile.refused && <p className="text-xs text-fg-secondary">{refusedWords(profile.refused, agent)}</p>}
       {note && <p className="text-xs text-fg-secondary">{note}</p>}
       {terminal}

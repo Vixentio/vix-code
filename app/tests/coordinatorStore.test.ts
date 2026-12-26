@@ -45,7 +45,13 @@ test("an engine without coordinateV1 starts no coordinator", async () => {
 
 test("a coordinator starts with the person's words, runs its lanes, and its messages reach them as from it", async () => {
   const calls: unknown[][] = [];
-  const store = createStore(ports(calls));
+  const own = ports(calls);
+  const store = createStore({ ...own, coordinator: { ...own.coordinator!, stop: async (coordinator, lanes) => {
+    calls.push(["coordinator.stop", coordinator, lanes]);
+    // The engine has ended them by the time it answers.
+    store.notification("thread.task", { thread: LANE, task: "t1", status: "stopped", state: "cancelled" });
+    return { ok: true };
+  } } });
   store.engineStatus(ready("available"));
   const id = (await store.startCoordinator(project, "  Split checkout into steps  ", "bypassPermissions",
     { agents: ["claudeCode", "codex"], limits: { lanes: 3, messages: 10, minutes: 30 }, model: "claude-opus-5-5" }))!;
@@ -86,10 +92,13 @@ test("a coordinator starts with the person's words, runs its lanes, and its mess
   assert.equal(store.get().requests[id]!.lanes[0]!.queued, undefined);
 
   // Stop with lanes: the coordinator ends first (its end comes before the answer), then its lanes.
+  store.notification("thread.task", { thread: LANE, task: "t1", status: "applying", state: "executing" });
   await store.stopAll(id);
   assert.deepEqual(calls.filter((call) => call[0] === "coordinator.stop"), [["coordinator.stop", coordinatorId, "stop"]]);
+  // Each one at work gets its own Stop too, which ends the dev server its agent started.
+  assert.deepEqual([...new Set(calls.filter((call) => call[0] === "stop").map((call) => call[1]))], [LANE]);
   assert.equal(store.get().requests[id]!.coordinator?.state, "ended");
-  assert.equal(endWords(store.get().requests[id]!.coordinator!), "Stopped by you, with its lanes. Their changes are kept.");
+  assert.equal(endWords(store.get().requests[id]!.coordinator!), "Stopped by you, with its agents. Their changes are kept.");
 });
 
 test("its lanes get the project's environment: the trusted file goes with it, and their Dev server rows show", async () => {
@@ -152,7 +161,7 @@ test("a refused start ends it plainly, and removing waits for a running coordina
 
   // The engine went away under it: it's over, said as a restart.
   running.engineStatus({ state: "restarting", message: null, features: { coordinate: "available" } });
-  assert.equal(endWords(running.get().requests[other]!.coordinator!), "Stopped when the engine restarted. Its lanes are kept.");
+  assert.equal(endWords(running.get().requests[other]!.coordinator!), "Stopped when the engine restarted. Its agents are kept.");
 });
 
 test("Stop keeps the lanes by default, and a failed stop leaves it running with Stop again", async () => {

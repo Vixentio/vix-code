@@ -568,6 +568,7 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "diagnostics::diagnostics_preview",
         "diagnostics::diagnostics_export",
         "diagnostics::diagnostics_finish",
+        "run_log::request_note",
         "export_all::export_begin",
         "export_all::export_write",
         "diagnostics::github_recover",
@@ -736,7 +737,18 @@ fn the_browser_opens_only_from_known_places_and_the_web_page_command_takes_only_
         .split(')')
         .next()
         .unwrap();
-    assert_eq!(preview_sig.trim(), "state: State<'_, AppState>");
+    let words = |signature: &str| {
+        signature
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+            .trim_end_matches(',')
+            .to_string()
+    };
+    assert_eq!(
+        words(preview_sig),
+        "state: State<'_, AppState>, runs: State<'_, crate::run_log::RunLog>"
+    );
     let export_sig = diag_code
         .split("pub async fn diagnostics_export(")
         .nth(1)
@@ -744,7 +756,10 @@ fn the_browser_opens_only_from_known_places_and_the_web_page_command_takes_only_
         .split(')')
         .next()
         .unwrap();
-    assert_eq!(export_sig.trim(), "app: AppHandle, state: State<'_, AppState>");
+    assert_eq!(
+        words(export_sig),
+        "app: AppHandle, state: State<'_, AppState>, runs: State<'_, crate::run_log::RunLog>"
+    );
     // What the window adds to it is a phase, numbers and yes or no: nothing that could hold words.
     let step = diag_code
         .split("pub struct FinishStep {")
@@ -753,7 +768,14 @@ fn the_browser_opens_only_from_known_places_and_the_web_page_command_takes_only_
         .split('}')
         .next()
         .unwrap();
-    assert!(diag_code.contains("pub fn diagnostics_finish(step: FinishStep) {") && !step.contains("String") && !step.contains("Value"));
+    assert!(diag_code.contains("step: FinishStep) -> Result<(), Failure> {") && !step.contains("String") && !step.contains("Value"));
+    // A request's steps are ids, numbers and code words, each word checked as an error code is before it becomes a line.
+    let runs = std::fs::read_to_string(format!("{source}/run_log.rs")).unwrap();
+    let runs = runs.split("#[cfg(test)]").next().unwrap();
+    assert!(runs.contains("let word = |text: &str| sanitize_error_code(text);") && !runs.contains("Value"));
+    for word in ["word(source)?", "word(outcome)?", "word(stage)?", "word(code)?"] {
+        assert!(runs.contains(word), "{word}");
+    }
     // Rust checks the link against the configured backend or Composio. The command takes an app name, never an address.
     let connectors = std::fs::read_to_string(format!("{source}/connectors.rs")).unwrap();
     let code = connectors.split("#[cfg(test)]").next().unwrap();

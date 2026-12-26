@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { byTask, isUnsafeText, parsePlanProposal, plainAddresses, planReason, type PlanProposal } from "../src/model/plan.ts";
+import { byTask, isUnsafeText, parsePlanProposal, plainAddresses, type PlanProposal } from "../src/model/plan.ts";
 import { laneInstruction, lanesFromPlan, type Request } from "../src/model/request.ts";
 import { requestTasks, tasksByGroup } from "../src/model/requestTasks.ts";
 import { parseSaved } from "../src/model/restore.ts";
@@ -24,12 +24,6 @@ test("agents that name the same task are on it together, and a plan without task
   assert.throws(() => plan([agent("API", "Read ~/.ssh/id"), agent("Page")]), /path/);
 });
 
-test("the plan's own reason counts tasks and agents apart", () => {
-  assert.match(planReason(chat()), /^2 pieces of work for 3 agents, with Chat server and Chat screen on the same one\./);
-  assert.match(planReason(plan([agent("API", "Wishlist"), agent("Page", "Wishlist")])), /^One piece of work for 2 agents\./);
-  assert.match(planReason(plan([agent("API"), agent("Page")])), /^2 pieces of work, an agent for each\./);
-});
-
 test("the Tasks list has a task once, where the agent that needs the most is", () => {
   const request = running();
   assert.deepEqual(requestTasks(request).map(({ title, lanes }) => [title, lanes.length]), [["Build live chat", 2], ["Add an About page", 1]]);
@@ -45,6 +39,17 @@ test("an agent is told who shares its task and what they do", () => {
   const words = laneInstruction(request, request.lanes[0]!);
   assert.match(words, /Your task, shared with another agent: Build live chat\. Chat screen: Chat screen work\. Do your part only, and make it fit theirs\./);
   assert.doesNotMatch(laneInstruction(request, request.lanes[2]!), /shared with/);
+});
+
+test("an agent that several build on at once is told who they are, to leave each its own place", () => {
+  const core = agent("Core");
+  const request = running(plan([core, agent("Guests", undefined, { depends_on: ["Core"], areas: ["guest list", "invites"] }), agent("Budget", undefined, { depends_on: ["Core"], brief: `Totals ${"and more ".repeat(25)}.` }),
+    agent("Report", undefined, { depends_on: ["Core", "Budget"] }), agent("Review", undefined, { depends_on: ["Core"], responsibility: "review" })]));
+  const said = laneInstruction(request, request.lanes[0]!).split("\n").find((line) => line.startsWith("These agents build on"))!;
+  assert.match(said, /^These agents build on your finished work, all at the same time: Guests \(guest list, invites\), Budget \(Totals and more .{20,110}…\)\. Leave each its own place: a file of its own and its entry already there, so they don’t meet in the same lines\.$/);
+  for (const lane of request.lanes.slice(1)) assert.doesNotMatch(laneInstruction(request, lane), /These agents build on/);
+  const one = running(plan([core, agent("Guests", undefined, { depends_on: ["Core"] })]));
+  assert.doesNotMatch(laneInstruction(one, one.lanes[0]!), /These agents build on/);
 });
 
 test("the task is kept across a relaunch", () => {

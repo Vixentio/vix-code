@@ -180,7 +180,7 @@ impl Session {
         }
         if params["scope"] == "base" {
             let root =
-                copy.ok_or_else(|| Failure::new("comparisonUnavailable", "Couldn’t compare this lane’s copy with its base branch."))?;
+                copy.ok_or_else(|| Failure::new("comparisonUnavailable", "Couldn’t compare this agent’s copy with its base branch."))?;
             params["changes"] = crate::base_diff::review_changes(&root).await?;
         }
         self.request("thread.review", params, REVIEW_DEADLINE).await
@@ -210,7 +210,7 @@ impl Session {
             .as_str()
             .and_then(|id| Uuid::parse_str(id).ok())
             .filter(|id| *id != source)
-            .ok_or_else(|| Failure::new("engineError", "The engine's answer about the new lane wasn't readable."))?;
+            .ok_or_else(|| Failure::new("engineError", "The engine's answer about the new agent wasn't readable."))?;
         self.remember_fork(source, thread, mode.as_deref(), agent.as_deref()).await;
         Ok((thread, forked))
     }

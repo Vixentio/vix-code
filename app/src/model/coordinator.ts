@@ -344,11 +344,11 @@ export function foldActivity(request: Request, activity: CoordinatorActivity, no
       });
       break;
     case "laneFailed": {
-      const name = laneName(request, activity.lane) ?? "A lane";
+      const name = laneName(request, activity.lane) ?? "An agent";
       next = withLane(request, activity.lane, (lane) => {
         if (!lane.thread) return lane;
         const { creating: _, ...thread } = lane.thread;
-        return { ...lane, thread: notice(thread, "failed", activity.message || "The coordinator couldn’t start this lane.", now, activity.at) };
+        return { ...lane, thread: notice(thread, "failed", activity.message || "The coordinator couldn’t start this agent.", now, activity.at) };
       });
       c = { ...c, entries: entry(c, { ...row, kind: "laneFailed", lane: activity.lane, name, message: activity.message }) };
       break;
@@ -364,8 +364,8 @@ export function foldActivity(request: Request, activity: CoordinatorActivity, no
         if ("refused" in queued) {
           refused = queued.refused === "tooLong" ? "tooLong" : "full";
           return { ...lane, thread: notice(lane.thread, "info", refused === "full"
-            ? "The coordinator’s message couldn’t wait in this lane’s queue: five already wait. Send or remove one."
-            : "The coordinator’s message was too long to wait in this lane’s queue.", now, activity.at) };
+            ? "The coordinator’s message couldn’t wait in this agent’s queue: five already wait. Send or remove one."
+            : "The coordinator’s message was too long to wait in this agent’s queue.", now, activity.at) };
         }
         return { ...lane, queued: queued.queue };
       });
@@ -420,7 +420,7 @@ export function budgetLine(coordinator: Coordinator, now: number): string {
 
 /** The limits as New request says them: "Up to 4 lanes, 20 messages and 60 minutes." */
 export function limitsLine(limits: CoordinatorLimits): string {
-  return `Up to ${limits.lanes} ${limits.lanes === 1 ? "lane" : "lanes"}, ${limits.messages} ${limits.messages === 1 ? "message" : "messages"} to its lanes and ${limits.minutes} minutes.`;
+  return `Up to ${limits.lanes} ${limits.lanes === 1 ? "agent" : "agents"}, ${limits.messages} ${limits.messages === 1 ? "message" : "messages"} to its agents and ${limits.minutes} minutes.`;
 }
 
 const UNIT: Record<BudgetLimit, (n: number) => string> = {
@@ -459,9 +459,9 @@ export function endWords(coordinator: Coordinator): string | null {
         : "It reached one of its limits and stopped. Its agents keep working.";
     }
     case "stopped":
-      return end.lanesStopped ? "Stopped by you, with its lanes. Their changes are kept." : "Stopped by you. Its agents keep working.";
+      return end.lanesStopped ? "Stopped by you, with its agents. Their changes are kept." : "Stopped by you. Its agents keep working.";
     case "restarted":
-      return "Stopped when the engine restarted. Its lanes are kept.";
+      return "Stopped when the engine restarted. Its agents are kept.";
     case "notStarted":
       return `Didn’t start. ${end.message ?? ""}`.trim();
     case "timedOut":
@@ -479,7 +479,7 @@ export function endWords(coordinator: Coordinator): string | null {
     case "failed":
       return "Failed: Claude Code stopped with an error.";
     default:
-      return end.succeeded ? "Finished. Its lanes keep their work for you to review." : "Failed: Claude Code stopped with an error.";
+      return end.succeeded ? "Finished. Its agents keep their work for you to review." : "Failed: Claude Code stopped with an error.";
   }
 }
 
@@ -504,13 +504,13 @@ export function stopFailed(coordinator: Coordinator): Coordinator {
 
 /** A tool row's words, with the lane's name where it has one. */
 export function entryWords(row: CoordinatorEntry, lanes: readonly Pick<Lane, "threadId" | "name">[]): string {
-  const name = (lane?: string) => (lane && lanes.find((each) => each.threadId === lane)?.name) || "a lane";
+  const name = (lane?: string) => (lane && lanes.find((each) => each.threadId === lane)?.name) || "an agent";
   switch (row.kind) {
     case "message": return row.text;
     case "lane": return `Started ${row.name} on ${agentVoice(row.agent)}`;
     case "laneFailed": return `Couldn’t start ${row.name}${row.message ? `: ${row.message}` : ""}`;
     case "sent": {
-      if (row.queued) return `Messaged ${name(row.lane)}, but the lane couldn’t keep it`;
+      if (row.queued) return `Messaged ${name(row.lane)}, but the agent couldn’t keep it`;
       const how = row.delivery === "steered" ? "while it worked" : row.delivery === "followUp" ? "as a follow-up" : "queued for its next turn";
       return `Messaged ${name(row.lane)} ${how}`;
     }
@@ -520,11 +520,11 @@ export function entryWords(row: CoordinatorEntry, lanes: readonly Pick<Lane, "th
         case "read_lane": return row.ok ? `Read ${name(row.lane)}` : `Couldn’t read ${name(row.lane)}${why}`;
         case "stop_lane": return row.ok ? `Stopped ${name(row.lane)}` : `Couldn’t stop ${name(row.lane)}${why}`;
         case "message_lane": return row.ok ? `Messaged ${name(row.lane)}` : `Couldn’t message ${name(row.lane)}${why}`;
-        case "start_lane": return row.ok ? `Started ${name(row.lane)}` : `Couldn’t start a lane${why}`;
+        case "start_lane": return row.ok ? `Started ${name(row.lane)}` : `Couldn’t start an agent${why}`;
         case "wait": {
           const seconds = row.seconds ?? 0;
           const span = seconds >= 60 ? `${Math.round(seconds / 60)} min` : `${seconds} s`;
-          return row.seconds === undefined ? "Waited for its lanes" : `Waited ${span} for its lanes`;
+          return row.seconds === undefined ? "Waited for its agents" : `Waited ${span} for its agents`;
         }
       }
       break;

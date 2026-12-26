@@ -98,9 +98,9 @@ export function reviewStarted(run: AiReviewRun, answer: unknown): AiReviewRun {
 /** Why a review couldn't start, in plain words. */
 export function reviewRefusalWords(reason: string, message: string): string {
   switch (reason) {
-    case "aiReviewUnavailable": return "AI review works with Claude Code lanes.";
-    case "aiReviewBusy": return "A review is already running in this lane. Stop it or wait for it to finish.";
-    case "threadNotFound": return "This lane isn’t running in the engine any more, so it can’t be reviewed.";
+    case "aiReviewUnavailable": return "AI review works with Claude Code agents.";
+    case "aiReviewBusy": return "A review is already running here. Stop it or wait for it to finish.";
+    case "threadNotFound": return "This agent isn’t running in the engine any more, so it can’t be reviewed.";
     case "emptyChange": return "There are no changes to review.";
     case "protocolMismatch": return "Update the engine to review a change with your agent.";
     case "reviewPreferencesSecret": return "Your review preferences look like they hold a password or key, so nothing was sent. Edit them, then try again.";

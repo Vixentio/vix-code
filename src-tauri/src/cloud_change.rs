@@ -382,7 +382,7 @@ pub(crate) async fn ready(workspaces: &Workspaces, project: Uuid, root: &Path, i
     }
     // A lane that has saved changes of its own keeps them.
     if workspaces.saved_patch(lane).is_some() {
-        return Err(Failure::invalid("This lane has saved changes already."));
+        return Err(Failure::invalid("This agent has saved changes already."));
     }
     ensure_base(root, &start.base).await?;
     let short = id.simple().to_string();

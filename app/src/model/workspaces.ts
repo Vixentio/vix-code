@@ -92,11 +92,27 @@ export function startFailed(lane: Pick<Lane, "started" | "thread" | "cloud" | "g
   return thread.items.some((item) => item.kind === "notice" && item.tone === "failed");
 }
 
+/** What an engine without `retryFailed` takes back up too. */
+const TAKEN_BACK_UP = new Set(["usageLimited", "noCredit", "notSignedIn", "signInNotSaved"]);
+/** The run ended by itself in the middle of its work, for no reason the person has to do something about. */
+const BROKE_OFF = new Set(["agentExited", "agentFailed", "agentDidNotStart"]);
+
+/** Whether Try again is there for an agent that failed: one that never began starts again, and a run that failed goes on in
+ *  its own copy. `retries`: the engine's `retryFailed`. A stop by the engine's own guard stays one. */
+export function canTryAgain(lane: Pick<Lane, "started" | "thread" | "cloud" | "gone">, retries: boolean): boolean {
+  if (startFailed(lane)) return true;
+  const task = lane.thread?.task;
+  return task?.status === "failed" && task.state !== "stoppedByGuard" && !lane.gone && !lane.cloud && !lane.thread!.cloud && (retries || TAKEN_BACK_UP.has(task.failure?.code ?? ""));
+}
+
+/** Whether Vix Code tries it again by itself, with an engine that has `retryFailed`: once for each agent, ever. */
+export const triesAgain = (lane: Lane): boolean => !lane.retried && canTryAgain(lane, true) && BROKE_OFF.has(lane.thread!.task?.failure?.code ?? "");
+
 /** The sentence over a failed start, with what to do about setup when that's what failed. */
 export function startFailureHint(thread: Thread): string | null {
   const failed = thread.items.findLast((item) => item.kind === "notice" && item.tone === "failed");
   if (!failed || failed.kind !== "notice") return null;
-  return /setup/i.test(failed.text) ? "Check the setup command in .vixentio/project.json, then start the lane again." : null;
+  return /setup/i.test(failed.text) ? "Check the setup command in .vixentio/project.json, then start the agent again." : null;
 }
 
 // MARK: Sidebar: pins, order, unread (1.9)
@@ -238,7 +254,7 @@ export function archiveSummary(archived: Archived): string {
   const parts: string[] = [];
   const kept = count("kept"), patch = count("patch"), clean = count("clean");
   if (kept) parts.push(kept === 1 ? "Copy kept" : `${kept} copies kept`);
-  if (patch) parts.push(patch === 1 ? "Changes saved as a patch" : `${patch} lanes’ changes saved as patches`);
+  if (patch) parts.push(patch === 1 ? "Changes saved as a patch" : `${patch} agents’ changes saved as patches`);
   if (clean) parts.push(clean === 1 ? "Copy removed, nothing to save" : `${clean} copies removed, nothing to save`);
   return parts.join(" · ") || "No copies on this computer";
 }

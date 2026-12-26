@@ -177,6 +177,15 @@ pub struct Features {
     /// `settlesV1`: a lane starts from what several others made, also where they changed the same lines, and settles it
     /// (`thread.start`'s `settle`).
     pub settles: Availability,
+    /// `plansV2`: `thread.start` hears that a plan was asked for or already approved, a plan has an id, and its answers and
+    /// a change to it go with Approve or a message.
+    pub plans2: Availability,
+    /// `stopTaskV1`: `thread.stop` answers with where the lane's task stands.
+    #[serde(rename = "stopTask")]
+    pub stop_task: Availability,
+    /// `retryFailedV1`: `thread.resume` without words tries a run that failed again.
+    #[serde(rename = "retryFailed")]
+    pub retry_failed: Availability,
     /// `lineAuthorsV1`: `thread.lineAuthors`, who wrote each line of a lane's file, from what the engine recorded.
     #[serde(rename = "lineAuthors")]
     pub line_authors: Availability,
@@ -281,6 +290,9 @@ impl Features {
             finished_app: engine("finishedAppV1"),
             finished_checks: engine("finishedChecksV1"),
             settles: engine("settlesV1"),
+            plans2: engine("plansV2"),
+            stop_task: engine("stopTaskV1"),
+            retry_failed: engine("retryFailedV1"),
             line_authors: engine("lineAuthorsV1"),
             lane_folders: engine("laneFoldersV1"),
             teardown: engine("teardownV1"),
@@ -330,15 +342,15 @@ pub fn refusal(feature: Feature, why: Availability) -> Option<Failure> {
         (Availability::Available, _) => return None,
         (Availability::Platform, Feature::Hosting) => (NOT_ON_WINDOWS, "Hosting isn't available on Windows yet."),
         (Availability::Platform, Feature::Publish) => (NOT_ON_WINDOWS, "Publish isn't available on Windows yet."),
-        (Availability::Platform, Feature::Move) => (NOT_ON_WINDOWS, "Moving a lane to the cloud isn't available on Windows yet."),
+        (Availability::Platform, Feature::Move) => (NOT_ON_WINDOWS, "Moving an agent to the cloud isn't available on Windows yet."),
         (Availability::Engine, Feature::Hosting) => ("hostUnavailable", "This engine isn't available for hosting."),
         (Availability::Engine, Feature::Publish) => ("protocolMismatch", "Update the engine to publish a request."),
-        (Availability::Engine, Feature::Move) => ("protocolMismatch", "Update the engine to move this lane to the cloud."),
+        (Availability::Engine, Feature::Move) => ("protocolMismatch", "Update the engine to move this agent to the cloud."),
         // Never withheld by platform (`from_hello`); an older engine either way.
-        (_, Feature::SideChat) => ("protocolMismatch", "Update the engine to ask about a lane's work."),
-        (_, Feature::Fork) => ("protocolMismatch", "Update the engine to fork a lane."),
-        (_, Feature::Pause) => ("protocolMismatch", "Update the engine to pause a lane."),
-        (_, Feature::Usage) => ("protocolMismatch", "Update the engine to read a lane's usage."),
+        (_, Feature::SideChat) => ("protocolMismatch", "Update the engine to ask about an agent's work."),
+        (_, Feature::Fork) => ("protocolMismatch", "Update the engine to fork a conversation."),
+        (_, Feature::Pause) => ("protocolMismatch", "Update the engine to pause an agent."),
+        (_, Feature::Usage) => ("protocolMismatch", "Update the engine to read an agent's usage."),
         (_, Feature::Bots) => ("protocolMismatch", "Update the engine to use bots on this computer."),
         (_, Feature::Connectors) => ("protocolMismatch", "Update the engine to read connected accounts."),
         (_, Feature::Attachments) => ("protocolMismatch", "Update the engine to send attachments to an agent."),
@@ -348,7 +360,7 @@ pub fn refusal(feature: Feature, why: Availability) -> Option<Failure> {
         ),
         (_, Feature::RawOutput) => ("protocolMismatch", "Update the engine to show the agent's own output."),
         (_, Feature::AiReview) => ("protocolMismatch", "Update the engine to review a change with your agent."),
-        (_, Feature::Coordinate) => ("protocolMismatch", "Update the engine to coordinate lanes."),
+        (_, Feature::Coordinate) => ("protocolMismatch", "Update the engine to coordinate agents."),
         (_, Feature::PlanAcross) => ("protocolMismatch", "Update the engine to make one plan for several projects."),
         (_, Feature::PlanHere) => ("protocolMismatch", "Update the engine to plan a request on this computer."),
         (_, Feature::Proof) => ("protocolMismatch", "Update the engine to see proof of a change."),
@@ -400,7 +412,7 @@ mod tests {
         let features = Features::from_hello(&hello, true);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
+            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
         );
         let words: Vec<_> = ALL
             .iter()
@@ -414,7 +426,7 @@ mod tests {
                 ("notOnWindows".into(), "Publish isn't available on Windows yet.".into()),
                 (
                     "notOnWindows".into(),
-                    "Moving a lane to the cloud isn't available on Windows yet.".into()
+                    "Moving an agent to the cloud isn't available on Windows yet.".into()
                 ),
             ]
         );
@@ -425,7 +437,7 @@ mod tests {
         let features = Features::from_hello(&json!({"capabilities":["threadsV1"]}), false);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
+            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
         );
         assert_eq!(
             refusal(Feature::Publish, features.publish).unwrap(),
@@ -433,7 +445,7 @@ mod tests {
         );
         assert_eq!(
             refusal(Feature::Move, features.moving).unwrap(),
-            Failure::new("protocolMismatch", "Update the engine to move this lane to the cloud.")
+            Failure::new("protocolMismatch", "Update the engine to move this agent to the cloud.")
         );
         assert_eq!(refusal(Feature::Hosting, features.hosting).unwrap().reason, "hostUnavailable");
         // A hello without capabilities at all is the same.
@@ -466,7 +478,7 @@ mod tests {
             assert_eq!(without.get(Feature::Coordinate), Availability::Engine);
             assert_eq!(
                 refusal(Feature::Coordinate, without.coordinate).unwrap(),
-                Failure::new("protocolMismatch", "Update the engine to coordinate lanes.")
+                Failure::new("protocolMismatch", "Update the engine to coordinate agents.")
             );
         }
     }
@@ -622,7 +634,7 @@ mod tests {
             (
                 Failure::new("failed", "notOnWindows: x"),
                 Feature::Move,
-                "Moving a lane to the cloud isn't available on Windows yet.",
+                "Moving an agent to the cloud isn't available on Windows yet.",
             ),
             (
                 Failure::new("notOnWindows", raw),

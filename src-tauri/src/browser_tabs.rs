@@ -122,6 +122,9 @@ pub(crate) struct Inside {
     pages: Mutex<HashMap<Key, Page>>,
     /// One move in the window's view tree at a time.
     turn: tokio::sync::Mutex<()>,
+    /// The size of the last page the person had in the strip, in the page's own points: what they mean when they say how
+    /// it looks (`seen`).
+    seen: Mutex<Option<(f64, f64)>>,
 }
 
 impl Inside {
@@ -337,10 +340,29 @@ pub(crate) async fn browser_page_place(app: AppHandle, thread: Uuid, tab: Option
 async fn put(app: &AppHandle, inside: &Inside, key: Key, area: Option<Area>) {
     let Some(window) = page_window(app, key) else { return };
     match native::place(app, &window, area, inside.keys(key), key.1.is_some()).await {
-        Some(native::Placed::Shown) => inside.placed(key),
+        Some(native::Placed::Shown) => {
+            inside.placed(key);
+            if key.1.is_none() {
+                if let Some(size) = area.and_then(|area| size_in_window(app, area)) {
+                    *inside.seen.lock().unwrap() = Some(size);
+                }
+            }
+        }
         Some(native::Placed::Aside { had_keys }) => inside.put_aside(key, had_keys),
         None => {}
     }
+}
+
+/// The size of a strip's page over this area. Its own window doesn't know: it has the size it was made with.
+fn size_in_window(app: &AppHandle, area: Area) -> Option<(f64, f64)> {
+    let main = app.get_webview_window("main")?;
+    let size = main.inner_size().ok()?.to_logical::<f64>(main.scale_factor().ok()?);
+    frame_in(area, size.width, size.height).map(|frame| (frame.width, frame.height))
+}
+
+/// The size the person last had a page at in the strip, where Try it opens; None before there was one.
+pub(crate) fn seen(app: &AppHandle) -> Option<(f64, f64)> {
+    *inside(app).seen.lock().unwrap()
 }
 
 /// The lane's page has another size: it's drawn at that size where it is.
@@ -371,6 +393,11 @@ pub(crate) async fn hold(app: &AppHandle, thread: Uuid) {
         inside.hold(key);
         put(app, &inside, key, None).await;
     }
+}
+
+/// Whether the person's keys go to a page of the lane that the main window draws now.
+pub(crate) async fn typing_in(app: &AppHandle, thread: Uuid) -> bool {
+    inside(app).lanes_shown(thread).is_some() && native::front_has_keys(app).await
 }
 
 pub(crate) async fn release(app: &AppHandle, thread: Uuid) {
@@ -611,6 +638,24 @@ mod native {
         Placed::Aside { had_keys }
     }
 
+    /// Whether the keys go to the page in front, in the window the person works in.
+    pub(super) async fn front_has_keys(app: &AppHandle) -> bool {
+        let (send, done) = oneshot::channel();
+        let asked = app.run_on_main_thread(move || {
+            let page = FRONT.with(|front| front.borrow().as_ref().and_then(Weak::load));
+            // SAFETY: a live view of the app's own, on the main thread.
+            let has = page.is_some_and(|page| unsafe {
+                let window: Option<Retained<AnyObject>> = msg_send![&*page, window];
+                window.is_some_and(|window| {
+                    let key: Bool = msg_send![&*window, isKeyWindow];
+                    key.as_bool() && has_keys(&page, &window)
+                })
+            });
+            let _ = send.send(has);
+        });
+        asked.is_ok() && matches!(tokio::time::timeout(WAIT, done).await, Ok(Ok(true)))
+    }
+
     /// Moves the page back into its own window, filling it.
     pub(super) async fn give_back(window: &WebviewWindow) -> bool {
         let Ok(own) = window.ns_window().map(|own| own as usize) else {
@@ -767,6 +812,10 @@ mod native {
     }
 
     pub(super) async fn give_back(_window: &WebviewWindow) -> bool {
+        false
+    }
+
+    pub(super) async fn front_has_keys(_app: &AppHandle) -> bool {
         false
     }
 }

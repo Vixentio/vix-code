@@ -33,6 +33,9 @@ The scenarios are listed in the header comment of `app/src/preview/preview.ts`, 
   a page's view in real AppKit and WebKit, and `xcrun swift scripts/check-agent-page-webkit.swift` shows that a page nobody
   sees goes on drawing, which an agent's needs. `&browser=agent|waiting|failed|window` on `environment` shows a lane's
   Browser view (`browser.ts`).
+- `laneplan`: an agent's own plan waits, a long one (`lanePlan.ts`: `&plan=short|refused|stopping|blocked`, `&several=1` for
+  two agents, `&plans=older` for an engine that takes no answers and no words at a plan). `&briefs=long` on `plan` gives
+  each agent a part of several sentences.
 - `plan`, `lanes`, `agents`: a plan to approve, an approved plan's lanes and the agent picker. `&open=lane` opens an
   agent on the right, `&tab=terminal` a scripted terminal (`terminal.ts`), `&tab=raw` the raw view, `&turns=1` three turns with
   checkpoints (`turns.ts`: `&rewind=confirm|done`, `&diff=turn`), `&notify=1` the notifications the attention rule
@@ -46,10 +49,11 @@ The scenarios are listed in the header comment of `app/src/preview/preview.ts`, 
 - `environment`: project trust and the dev server (`&state=running|failed|stopped`, `&fallback=1`). With
   `&state=running`, `&window=open|picking|picked|cancelled|navigated|nopick|unsupported|refused` shows the lane's
   preview window and the element picker (`previewWindow.ts`).
-- `review`, `cloudreview`, `cloud`, `cloudplan`, `move`: Review and Publish (`&blocked=1|install`), a cloud result held
-  for approval (`&state=…`, `&change=…`; with `&state=published&open=pull` its pull request's page, `&rounds=1` where cloud
-  rounds are offered, `&ship=rounds` with them on), a cloud lane, a cloud plan (`&stage=approve`) and Move to cloud
-  (`&asked=1`, `&refused=1`).
+- `review`, `cloudreview`, `cloud`, `cloudplan`, `move`: Review and Publish (`&blocked=1|install`; `&app=failed|left` for
+  an agent that failed and for going on without it, the other scenes in `finish.ts`), a cloud result held for approval
+  (`&state=…`, `&change=…`; with `&state=published&open=pull` its pull request's page, `&rounds=1` where cloud rounds are
+  offered, `&ship=rounds` with them on), a cloud lane, a cloud plan (`&stage=approve`) and Move to cloud (`&asked=1`,
+  `&refused=1`).
 - `across`: one change across two projects (`across.ts`: `&stage=running|review|partly|links|linked|new|choose`,
   `&open=web`, `&view=thread`), and one plan for both (`&stage=planNew|planning|plan|planFailed`; `&coordinate=single` is
   an engine that can't).

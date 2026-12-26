@@ -83,11 +83,12 @@ test("tabs are named by their page, and the banner says what the agent is doing 
   assert.equal(tabName(tab(1, "")), "New tab");
   assert.equal(shownTab(undefined), null);
   assert.equal(shownTab(parseLane(lane({ tabs: [tab(1), tab(2)], active: 1 }))!)!.id, 1);
-  assert.equal(agentBanner(parseLane(lane())!, "Claude Code"), null);
-  assert.deepEqual(agentBanner(parseLane(lane({ agent: { using: true, action: "Clicked e3", at: 1 } }))!, "Claude Code"),
+  assert.equal(agentBanner(parseLane(lane())!, "Claude Code", true), null);
+  assert.deepEqual(agentBanner(parseLane(lane({ agent: { using: true, action: "Clicked e3", at: 1 } }))!, "Claude Code", true),
     { kind: "using", line: "Claude Code is using this browser", detail: "Clicked e3" });
-  assert.deepEqual(agentBanner(parseLane(lane({ stopped: true, agent: { using: true, action: "x", at: 1 } }))!, "Claude Code"),
+  assert.deepEqual(agentBanner(parseLane(lane({ stopped: true, agent: { using: true, action: "x", at: 1 } }))!, "Claude Code", false),
     { kind: "stopped", line: BROWSER_WORDS.stopped });
+  assert.equal(agentBanner(parseLane(lane({ agent: { using: true, action: "Took proof", at: 1 } }))!, "Claude Code", false), null, "its turn is over");
   // UI words: plain, sentence case, no exclamation marks or em dashes.
   for (const words of Object.values(BROWSER_WORDS)) assert.doesNotMatch(words, /[!—]|Orchestrator/);
 });
@@ -169,6 +170,10 @@ test("the store keeps Rust's view, says failures in the view, and Stop and Allow
   await store.browser.openDevServer(THREAD, 41020);
   assert.deepEqual(calls.at(-1), ["open", THREAD, null]);
   assert.equal(calls.length, opened + 1);
+
+  // Pressed twice while the server started: one page.
+  await Promise.all([store.browser.openDevServer(THREAD, 41020), store.browser.openDevServer(THREAD, 41020)]);
+  assert.equal(calls.length, opened + 2);
 
   // Rust's event replaces the view (an agent's action, a page load).
   store.browser.changed({ ...current, agent: { using: true, action: "Clicked e3", at: 5 } });

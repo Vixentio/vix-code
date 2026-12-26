@@ -28,6 +28,8 @@ import { THIS_HOST, type StateWord } from "../model/words.ts";
 import { allPublished } from "../model/publication.ts";
 import { CLOUD_HOST, GONE, laneBranch, laneClock, laneFacts, laneHost, laneRow, requestTitle, stopControl } from "./selectors.ts";
 import { oneAgent } from "../model/coordinator.ts";
+import { asksOf } from "./Asks.tsx";
+import { LanePlan } from "./PlanCard.tsx";
 import { LaneComposer } from "./ThreadView.tsx";
 import { useStore } from "./useStore.ts";
 import { defaultTab, laneView, type OutputTab } from "../terminal/laneView.ts";
@@ -235,7 +237,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
   /** The window's own controls, when this panel is the first of the top row. */
   leading?: ReactNode;
 }) {
-  const [, store] = useStore();
+  const [state, store] = useStore();
   useSyncExternalStore(laneView.subscribe, laneView.version);
   const laneId = laneRef.threadId;
   const gone = !!laneRef.gone;
@@ -264,7 +266,8 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
           {lane.thread.task?.status === "failed" && lane.thread.task.failure?.message && !lane.thread.items.some((item) => item.kind === "notice" && item.text === lane.thread!.task!.failure!.message) && <TaskFailed message={lane.thread.task.failure.message} />}
         </ol>
       </Stream>
-      <div className="shrink-0 px-5 pb-4"><div className={TALK_WIDE}><LaneComposer request={request} followed={laneRef} /></div></div>
+      <div className="shrink-0 px-5 pb-4"><div className={TALK_WIDE}><LaneComposer request={request} followed={laneRef}
+        above={lane.thread.task?.attention === "planApproval" && <LanePlan request={request} lane={laneRef} keys={asksOf(request, state.environments.prompts).length < 2} />} /></div></div>
     </div>
   ) : <OutputBody thread={lane.thread} tab={shown} gone={gone} branch={laneBranch(request, laneRef)} review={review} onReview={onReview} big={big} name={name} />;
   const tabs: PaneTab<OutputTab | "Talk">[] = [
@@ -397,7 +400,7 @@ function OutputBody({ thread, tab, gone, branch, review = false, onReview, big =
   const quote = (title: string, selection: string) => {
     const current = store.get();
     const request = Object.values(current.requests).find((r) => r.lanes.some((l) => l.threadId === thread.id));
-    if (!request) return { error: "This lane has no composer to add it to." };
+    if (!request) return { error: "This agent has no composer to add it to." };
     const added = addQuote(current.drafts[request.id]?.[thread.id] ?? "", selection, title, QUEUED_TEXT_LIMIT);
     if ("error" in added) return added;
     store.editDraft(request.id, thread.id, added.text);
@@ -406,15 +409,15 @@ function OutputBody({ thread, tab, gone, branch, review = false, onReview, big =
   const tools = thread.items.filter((item) => item.kind === "tool");
   const head = <ChangesHead thread={thread} branch={branch} onReview={review ? undefined : onReview} />;
   return (
-    <section className="@container flex h-full min-h-0 flex-col" aria-label="Lane output">
+    <section className="@container flex h-full min-h-0 flex-col" aria-label="Agent output">
       {tab === "Files" ? <FilesPanel key={thread.id} thread={thread} gone={gone} />
         : tab === "Git" ? <GitPanel key={thread.id} thread={thread} gone={gone} active={!!facts.active} />
         : gone && (tab === "Diff" || tab === "Terminal" || tab === "Browser") ? (
-        <Empty>This lane’s copy of the project isn’t on {THIS_HOST.inSentence} any more, so its changes and terminal are gone too.</Empty>
+        <Empty>This agent’s copy of the project isn’t on {THIS_HOST.inSentence} any more, so its changes and terminal are gone too.</Empty>
       ) : tab === "Raw" ? <RawView thread={thread} /> : tab === "Browser" && !thread.cloud ? (
         <ErrorBoundary scope="pane" what="The browser">
           <Suspense fallback={<Empty>Loading the browser…</Empty>}>
-            <BrowserPane thread={thread.id} agent={facts.agent} />
+            <BrowserPane thread={thread.id} agent={facts.agent} working={facts.active} />
           </Suspense>
         </ErrorBoundary>
       ) : tab === "Terminal" && thread.cloud ? (

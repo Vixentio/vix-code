@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { base, version, type Finish } from "../src/model/finish.ts";
-import { needsYouItems, summariseRequest, type Lane, type Request } from "../src/model/request.ts";
+import { changedNothing, needsYouItems, summariseRequest, type Lane, type Request } from "../src/model/request.ts";
 import { requestProgress } from "../src/model/requestProgress.ts";
 import { requestTalk } from "../src/model/requestTalk.ts";
 import { changesByAgent, taskGroups, taskTitle } from "../src/model/requestTasks.ts";
@@ -94,6 +94,47 @@ test("a request's progress is a few stages with real counts, however often its a
   assert.equal(requestProgress(planned([lane("api", "applying")]), undefined, true), null, "one agent's own conversation says it");
 });
 
+test("nothing reads as being built while nobody works", () => {
+  const done = lane("api", "needsReview", {}, [], wrote);
+  const build = (...others: Lane[]) => lines(planned([done, ...others])).slice(1);
+  assert.deepEqual(build(lane("ui", "failed"), lane("note", null, { dependsOnLaneIds: ["ui"], dependsOn: ["UI"] })), [["failed", "Built", "", "1 of 3"]], "and what comes after it isn't promised");
+  assert.deepEqual(build(lane("ui", "stopped")), [["paused", "Built", "", "1 of 2"]]);
+  assert.deepEqual(lines(planned([lane("api", "stopped"), lane("ui", "stopped")])).slice(1), [["paused", "Stopped", "", "0 of 2"]]);
+  assert.deepEqual(lines(planned([lane("api", "failed"), lane("ui", "stopped")])).slice(1), [["failed", "Not built", "", "0 of 2"]]);
+  // One works, may start, is tried again or asks the person: it goes on.
+  for (const other of [lane("ui", "applying"), lane("ui", null), lane("ui", "failed", {}, [], { again: true }), lane("ui", "applying", {}, [], { task: { status: "applying", attention: "permission", files: 0 } as never })]) {
+    assert.equal(build(lane("docs", "failed"), other)[0]![1], "Building");
+  }
+});
+
+test("a request that only asked ends with the answer: of whoever nothing waits for, whole, and once", () => {
+  const read = (id: string, status: string | null, after: string[], ...items: ChatItem[]) => lane(id, status, { writes: false, dependsOnLaneIds: after }, items);
+  const turn = (at: number): ChatItem => ({ kind: "turn", id: `turn${at}`, thread: "t", number: at, at });
+  const answers = (lanes: Lane[]) => requestTalk({ lanes }).flatMap((entry) => (entry.kind === "answer" ? [[entry.name, entry.text]] : []));
+  const parts = [read("api", "needsReview", [], says("a", "The API is slow.", 10)), read("ui", "needsReview", [], says("u", "The page waits for it.", 11))];
+  const whole = "## Why it is slow\n\nOne query runs for every row.\n\nPut them in one.";
+  const sum = read("sum", "needsReview", ["api", "ui"], says("p", "I read both.", 20), turn(21), says("s", whole, 30));
+  assert.deepEqual(answers([...parts, sum]), [["SUM", whole]]);
+  assert.deepEqual(answers(parts), [["API", "The API is slow."], ["UI", "The page waits for it."]]);
+  assert.deepEqual(answers([...parts, read("sum", "applying", ["api", "ui"], says("p", "I read both.", 20), turn(21))]), [], "not before it's done");
+  assert.deepEqual(answers([...parts, { ...sum, leftOut: true }]), [["API", "The API is slow."], ["UI", "The page waits for it."]], "one the person went on without answers nothing");
+  const asked = read("sum", "needsReview", ["api", "ui"], says("s", whole, 30), turn(31), you("y", "Which query?", 40), says("t", "The one for orders.\n\nMore.", 50));
+  assert.deepEqual(answers([...parts, asked]), [["SUM", whole], ["SUM", "The one for orders."]]);
+  assert.deepEqual(answers([lane("w", "needsReview", {}, [], wrote), ...parts]), [], "where one writes, the change says it");
+  const asks = planned([...parts, sum], { proposal: { status: "planned", title: "T", summary: "S", readOnly: true, agents: [] } as never });
+  const progress = requestProgress(asks, undefined, true)!;
+  assert.deepEqual([progress.settled, progress.summary, progress.stages[1]!.label], [true, "Looked into 3 tasks", "Looked into"]);
+  assert.deepEqual(lines(planned([parts[0]!, read("ui", "applying", [])])).slice(1), [["running", "Looking into", "UI", "1 of 2"]]);
+});
+
+test("that no file changed is news only from an agent that was to change some", () => {
+  const nothing = { task: { status: "needsReview", state: "needsReview", files: 0, added: 0, removed: 0 } as never };
+  assert.equal(changedNothing(lane("api", "needsReview", {}, [], nothing)), true);
+  assert.equal(changedNothing(lane("api", "needsReview", { writes: false }, [], nothing)), false);
+  assert.equal(changedNothing(lane("api", "needsReview", {}, [], wrote)), false);
+  assert.equal(changedNothing(lane("api", null)), false);
+});
+
 test("all agents being done isn't a finished request until their work was put together and checked", () => {
   const lanes = [lane("api", "needsReview", {}, [], wrote), lane("ui", "needsReview", {}, [], wrote)];
   const none = requestProgress(planned(lanes), undefined, true)!;
@@ -106,11 +147,18 @@ test("all agents being done isn't a finished request until their work was put to
   assert.deepEqual(lines(finish({ phase: "joining" })).at(-2), ["running", "Putting the work together", "", ""]);
   assert.deepEqual(lines(finish({ phase: "settling", overlaps: ["src/styles.css"] })).at(-2), ["running", "Settling what overlaps", "src/styles.css", ""]);
   const checking = finish({ phase: "checking", server: true, checks: [{ name: "npm test", role: "test", state: "running" }, { name: "tsc", role: "typecheck", state: "passed" }], checked: false });
-  assert.deepEqual(lines(checking).at(-1), ["running", "Checking", "Starting the app and Tests", "1 of 4"]);
+  assert.deepEqual(lines(checking).at(-1), ["running", "Checking", "Starting the app and Tests", "1 of 2"]);
   const ready = requestProgress(finish({ server: true, started: true, page: { opened: true, blank: false, errors: [] }, checks: [{ name: "npm test", role: "test", state: "passed" }] }), undefined, true)!;
-  assert.deepEqual([ready.settled, ready.summary], [true, "Built 2 tasks · put together · 3 checks passed"]);
+  assert.deepEqual([ready.settled, ready.summary], [true, "Built 2 tasks · put together · app starts · 1 check passed"]);
   const unchecked = requestProgress(finish({ server: true, started: true, page: null, checks: null }), undefined, true)!;
-  assert.equal(unchecked.stages.at(-1)!.count, "1 of 2 passed");
+  // That the app starts is no check of the project's, and one that didn't run is said.
+  assert.deepEqual([unchecked.summary, lines(finish({ server: true, started: true, page: null, checks: null })).at(-1)], ["Built 2 tasks · put together · app starts · not checked", ["review", "Not checked", "App starts", ""]]);
+  const half = finish({ server: false, checks: [{ name: "npm test", role: "test", state: "passed" }, { name: "npm run build", role: "build", state: "notRun" }] });
+  assert.deepEqual([requestProgress(half, undefined, true)!.summary, lines(half).at(-1)], ["Built 2 tasks · put together · 1 check passed · 1 not run", ["review", "Checked", "", "1 passed, 1 not run"]]);
+  const neither = finish({ server: false, checks: [{ name: "npm test", role: "test", state: "notRun" }, { name: "npm run build", role: "build", state: "notRun" }] });
+  assert.deepEqual([requestProgress(neither, undefined, true)!.summary, lines(neither).at(-1)], ["Built 2 tasks · put together · not checked", ["review", "Not checked", "", "2 not run"]]);
+  const down = finish({ phase: "needsYou", server: true, started: false, checks: [{ name: "npm test", role: "test", state: "passed" }], why: "x" });
+  assert.deepEqual(lines(down).at(-1), ["needs-you", "Checked", "The app didn’t start", "1 of 1 passed"]);
   const stuck = requestProgress(finish({ phase: "needsYou", overlaps: ["src/styles.css"], why: "x" }), undefined, true)!;
   assert.deepEqual([stuck.settled, stuck.stages.at(-2)!.mark, stuck.stages.at(-2)!.label], [false, "needs-you", "Not put together"]);
 });

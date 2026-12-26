@@ -412,8 +412,9 @@ function NeverAsks() {
   );
 }
 
-/** A thin bar under the work, only while there is something to say: a folder a change is tried in, hosting, what still
- *  runs, a limit that is near, an engine that isn't ready. `sidebar`: the sidebar shows, and says Never asks itself. */
+/** A thin bar under the work, drawn only while there is something to say: a folder a change is tried in, hosting, what
+ *  still runs, a limit that is near, an engine that isn't ready. Its room is always kept, so nothing moves under a pointer
+ *  when it comes or goes. `sidebar`: the sidebar shows, and says Never asks itself. */
 export function StatusBar({ sidebar }: { sidebar: boolean }) {
   const [state, store] = useStore();
   const { engine, account } = state;
@@ -423,7 +424,7 @@ export function StatusBar({ sidebar }: { sidebar: boolean }) {
   const words = ready ? null : engine.message ?? (starting ? "Starting engine…" : "Engine unavailable");
   return <>
     <span role="status" className="sr-only">{words}</span>
-    <footer className="flex h-7 shrink-0 items-center border-t border-hairline bg-surface-chrome px-2 text-xs text-fg-secondary has-[>span:empty]:hidden">
+    <footer className="flex h-7 shrink-0 items-center border-t border-hairline bg-surface-chrome px-2 text-xs text-fg-secondary has-[>span:empty]:invisible">
       <span className="ml-auto flex min-w-0 shrink items-center gap-1">
         {/* The demo build (demo/README.md): its data is the preview's samples, said quietly. */}
         {import.meta.env.VITE_DEMO === "1" && (

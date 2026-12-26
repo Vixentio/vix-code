@@ -243,7 +243,7 @@ pub(crate) fn agent_page(url: &Url, own: &[Url], origins: &Origins) -> Result<St
 
 /// What an agent hears of a server the person stopped, with a navigation or when it asks for a start.
 pub(crate) const SERVER_STOPPED: &str =
-    "The person stopped this lane's dev server, and only they can start it. Go on without it: don't start one \
+    "The person stopped your dev server, and only they can start it. Go on without it: don't start one \
      from the shell, and say in your answer what you couldn't check.";
 
 /// The lane's own dev server, as the agent reads it with each navigation: the address its preview loads and whether
@@ -262,11 +262,11 @@ pub(crate) fn dev_server(port: u16, state: &str) -> Value {
 pub(crate) fn server_note(state: &str) -> Option<&'static str> {
     Some(match state {
         "running" => return None,
-        "starting" => "Vix Code is still starting this lane's dev server. Call vixentio_web_start_server to go on waiting for it.",
+        "starting" => "Vix Code is still starting your dev server. Call vixentio_web_start_server to go on waiting for it.",
         "stoppedByPerson" => SERVER_STOPPED,
         _ => {
-            "This lane's dev server is stopped. vixentio_web_start_server starts it, and vixentio_web_open without an address starts \
-             it and opens it. Don't start one from the shell: it would outlive your run and hold the lane's port."
+            "Your dev server is stopped. vixentio_web_start_server starts it, and vixentio_web_open without an address starts \
+             it and opens it. Don't start one from the shell: it would outlive your run and hold your port."
         }
     })
 }
@@ -292,6 +292,17 @@ pub(crate) fn page_size(size: &str) -> Option<(f64, f64)> {
         "desktop" => Some((1280.0, 820.0)),
         _ => None,
     }
+}
+
+/// `size` as an agent names it: one of those, or `person`, the size the person last had a page at (`seen`), kept to what a
+/// window may be. A desktop's before they had one.
+pub(crate) fn agent_size(size: &str, seen: Option<(f64, f64)>) -> Option<(f64, f64)> {
+    if size != "person" {
+        return page_size(size);
+    }
+    let (least, most) = (f64::from(*PAGE_WIDTHS.start()), f64::from(*PAGE_WIDTHS.end()));
+    let seen = seen.map(|(width, height)| (width.round().clamp(least, most), height.round().clamp(least, most)));
+    seen.or_else(|| page_size("desktop"))
 }
 
 /// The page widths a person may type, in points: from the window's least to a wide screen.
@@ -411,6 +422,7 @@ impl Tool {
             Tool::Tabs => "Read the tabs".into(),
             Tool::SwitchTab(_) => "Switched tabs".into(),
             Tool::CloseTab(_) => "Closed a tab".into(),
+            Tool::PageSize(size) if size == "person" => "Set the page to your width".into(),
             Tool::PageSize(size) => format!("Set the page to {size} width"),
             Tool::Snapshot => "Read the page".into(),
             Tool::Click(target) => format!("Clicked {target}"),
@@ -537,8 +549,8 @@ pub(crate) fn parse_call(params: &Value) -> Result<Call, Failure> {
         }
         "page_size" => Tool::PageSize(
             text("size")
-                .filter(|size| page_size(size).is_some())
-                .ok_or_else(|| invalid("“size” is phone, tablet or desktop."))?
+                .filter(|size| agent_size(size, None).is_some())
+                .ok_or_else(|| invalid("“size” is phone, tablet, desktop or person."))?
                 .to_string(),
         ),
         "reload" => Tool::Reload,
@@ -548,8 +560,8 @@ pub(crate) fn parse_call(params: &Value) -> Result<Call, Failure> {
             None | Some(Value::Null) => None,
             Some(size) => Some(
                 size.as_str()
-                    .filter(|size| page_size(size).is_some())
-                    .ok_or_else(|| invalid("“size” is phone, tablet or desktop."))?
+                    .filter(|size| agent_size(size, None).is_some())
+                    .ok_or_else(|| invalid("“size” is phone, tablet, desktop or person."))?
                     .to_string(),
             ),
         }),
@@ -804,6 +816,95 @@ pub(crate) struct PageCheck {
     pub(crate) blank: bool,
     /// The first errors it had, each once: its console's, and what it asked its own server for and didn't get.
     pub(crate) errors: Vec<String>,
+    /// How its pages fit a phone; None when that wasn't measured.
+    pub(crate) phone: Option<PhoneCheck>,
+}
+
+/// The app's pages measured at a phone's width, and those that scroll sideways there.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub(crate) struct PhoneCheck {
+    pub(crate) pages: usize,
+    pub(crate) wide: Vec<WidePage>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub(crate) struct WidePage {
+    /// Its address in the app: `/budget`.
+    pub(crate) page: String,
+    /// How many points too wide.
+    pub(crate) by: u64,
+    /// The element that reaches out furthest: `table.budget`; empty when none was found.
+    pub(crate) widest: String,
+}
+
+impl PhoneCheck {
+    /// What a page at a phone's width answered (`browser_page.js` › `viewport`). False when it isn't that wide: a window
+    /// that couldn't be made so small says nothing about a phone.
+    pub(crate) fn measured(&mut self, url: &Url, seen: &Value) -> bool {
+        if seen["width"].as_f64().is_none_or(|width| width < 1.0 || width > 480.0) {
+            return false;
+        }
+        self.pages += 1;
+        if let Some(by) = seen["sideways"].as_u64().filter(|by| *by > 0) {
+            let widest = line(seen.get("widest"), 60).unwrap_or_default();
+            let mut page = url.path().to_string();
+            if let Some(place) = url.fragment().filter(|place| place.starts_with('/')) {
+                page.push('#');
+                page.push_str(place);
+            }
+            self.wide.push(WidePage {
+                page: line(Some(&Value::String(page)), 120).unwrap_or_default(),
+                by,
+                widest,
+            });
+        }
+        true
+    }
+}
+
+/// The app's pages among a page's links that weren't seen yet. One of many alike (`/guests/12`) stands for the others, and
+/// neither a file nor an address that signs out, deletes, cancels or resets is opened.
+pub(crate) fn new_pages(links: &Value, origin: &str, seen: &mut std::collections::HashSet<String>) -> Vec<Url> {
+    let alike = |part: &str| {
+        let id = part.len() >= 8 && part.contains(|c: char| c.is_ascii_digit()) && part.chars().all(|c| c.is_ascii_hexdigit() || c == '-');
+        if id || (!part.is_empty() && part.chars().all(|c| c.is_ascii_digit())) {
+            "*".to_string()
+        } else {
+            part.to_lowercase()
+        }
+    };
+    let acts = [
+        "logout",
+        "log-out",
+        "signout",
+        "sign-out",
+        "delete",
+        "remove",
+        "unsubscribe",
+        "cancel",
+        "reset",
+    ];
+    let links = links.as_array().into_iter().flatten().filter_map(Value::as_str);
+    links
+        .filter_map(|link| Url::parse(link).ok())
+        .filter(|url| origin_of(url) == origin)
+        .filter(|url| {
+            let place = format!("{}/{}", url.path(), url.fragment().unwrap_or_default());
+            let key = place
+                .split('/')
+                .filter(|part| !part.is_empty())
+                .map(alike)
+                .collect::<Vec<_>>()
+                .join("/");
+            let file = url
+                .path()
+                .rsplit('/')
+                .next()
+                .and_then(|name| name.rsplit_once('.'))
+                .is_some_and(|(_, kind)| !kind.starts_with("htm"));
+            !file && !acts.iter().any(|word| key.contains(word)) && seen.insert(key)
+        })
+        .collect()
 }
 
 /// The most errors a look at a page tells of, and how much of each.
@@ -833,6 +934,76 @@ pub(crate) fn title(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_page_too_wide_for_a_phone_is_named_with_by_how_much() {
+        let mut phone = PhoneCheck::default();
+        let url = |text: &str| Url::parse(text).unwrap();
+        assert!(phone.measured(
+            &url("http://127.0.0.1:41000/"),
+            &json!({ "width": 390, "sideways": 0, "widest": "" })
+        ));
+        assert!(phone.measured(
+            &url("http://127.0.0.1:41000/budget?month=1#top"),
+            &json!({ "width": 390, "sideways": 193, "widest": "table.budget\u{202e}" })
+        ));
+        assert!(phone.measured(&url("http://127.0.0.1:41000/#/guests"), &json!({ "width": 390, "sideways": 12 })));
+        // The window stayed wide, or nothing answered: that is no measure of a phone.
+        assert!(!phone.measured(&url("http://127.0.0.1:41000/a"), &json!({ "width": 1200, "sideways": 0 })));
+        assert!(!phone.measured(&url("http://127.0.0.1:41000/a"), &json!({})));
+        let wide = |page: &str, by, widest: &str| WidePage {
+            page: page.into(),
+            by,
+            widest: widest.into(),
+        };
+        assert_eq!(
+            phone,
+            PhoneCheck {
+                pages: 3,
+                wide: vec![wide("/budget", 193, "table.budget"), wide("/#/guests", 12, "")]
+            }
+        );
+    }
+
+    #[test]
+    fn an_apps_own_pages_are_each_looked_at_once() {
+        let origin = "http://127.0.0.1:41000";
+        let mut seen = std::collections::HashSet::from([String::new()]);
+        let links = |paths: &[&str]| Value::from(paths.iter().map(|path| format!("{origin}{path}")).collect::<Vec<_>>());
+        let found = |links: &Value, seen: &mut _| {
+            new_pages(links, origin, seen)
+                .iter()
+                .map(|url| url.as_str().replace(origin, ""))
+                .collect::<Vec<_>>()
+        };
+        let first = links(&[
+            "/",
+            "/guests",
+            "/guests/",
+            "/Guests",
+            "/guests/12",
+            "/guests/13",
+            "/tasks/3f2a9c1d-77",
+            "/tasks/9b1c2d3e-01",
+            "/#/budget",
+            "/list.csv",
+            "/logout",
+            "/guests/12/delete",
+            "/orders/12/cancel",
+            "/demo/reset",
+            "/index.html",
+        ]);
+        assert_eq!(
+            found(&first, &mut seen),
+            ["/guests", "/guests/12", "/tasks/3f2a9c1d-77", "/#/budget", "/index.html"]
+        );
+        assert!(found(&first, &mut seen).is_empty());
+        assert!(found(
+            &json!(["https://example.com/", "http://127.0.0.1:41001/x", "javascript:alert(1)", 7]),
+            &mut seen
+        )
+        .is_empty());
+    }
 
     /// What a look at a finished app's page answers: the first five errors, each once, cleaned and cut.
     #[test]
@@ -865,9 +1036,18 @@ mod tests {
             opened: true,
             blank: false,
             errors: vec!["a".into()],
+            phone: Some(PhoneCheck {
+                pages: 2,
+                wide: vec![WidePage {
+                    page: "/a".into(),
+                    by: 9,
+                    widest: "p".into(),
+                }],
+            }),
         })
         .unwrap();
-        assert_eq!(sent, json!({ "opened": true, "blank": false, "errors": ["a"] }));
+        let phone = json!({ "pages": 2, "wide": [{ "page": "/a", "by": 9, "widest": "p" }] });
+        assert_eq!(sent, json!({ "opened": true, "blank": false, "errors": ["a"], "phone": phone }));
     }
     use serde_json::json;
 
@@ -1349,6 +1529,12 @@ mod tests {
         assert_eq!(width_size(390, 500.0), page_size("phone"));
         assert_eq!(width_size(820, 500.0), page_size("tablet"));
         assert_eq!(width_size(1280, 500.0), page_size("desktop"));
+        // The person's own size, in whole points and never past a window's; a desktop's before they had a page.
+        assert_eq!(agent_size("person", Some((1043.6, 733.2))), Some((1044.0, 733.0)));
+        assert_eq!(agent_size("person", Some((200.0, 9000.0))), Some((360.0, 2560.0)));
+        assert_eq!(agent_size("person", None), page_size("desktop"));
+        assert_eq!(agent_size("phone", Some((1043.6, 733.2))), page_size("phone"));
+        assert_eq!(agent_size("wide", Some((1043.6, 733.2))), None);
         assert_eq!(width_size(600, 500.0), Some((600.0, 500.0)));
         assert_eq!(
             (width_size(360, 1.0), width_size(2560, 1.0)),

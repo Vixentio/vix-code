@@ -4,12 +4,13 @@
 // place, fixes what the checks find, and tries what the plan says to try. finishedAppStore.ts moves it along; what is
 // here only reads. Pure.
 
-import type { Environment } from "./environment.ts";
+import { coordinatorActive } from "./coordinator.ts";
+import { failKind, type Environment, type FailKind } from "./environment.ts";
 import { lastWords } from "./oneChange.ts";
 import { neverBegan, reviewable, writers } from "./publication.ts";
 import { delivered } from "./pushOnly.ts";
 import { contenders, racing } from "./race.ts";
-import { isFinalPass, laneStage, setAside, upstreamThreads, type Lane, type Request } from "./request.ts";
+import { cutShort, isFinalPass, laneStage, setAside, summariseRequest, upstreamThreads, type Lane, type Request } from "./request.ts";
 import { requestTasks } from "./requestTasks.ts";
 import type { ChatItem } from "./thread.ts";
 
@@ -31,12 +32,17 @@ export interface FinishCheck {
   name: string;
   role: CheckRole | null;
   state: "running" | "passed" | "failed" | "notRun";
+  /** Why it failed or didn't run, when the engine says. */
+  kind?: FailKind;
   seconds?: number;
   /** Its last lines, cleaned by the engine. */
   lines?: string[];
 }
-/** What the app's page showed when Vix Code opened it: whether there is anything on it, and its console's errors. */
-export interface FinishPage { opened: boolean; blank: boolean; errors: string[] }
+/** What the app's page showed when Vix Code opened it: whether there is anything on it, its console's errors, and how its
+ *  pages fit a phone, when that was measured. */
+export interface FinishPage { opened: boolean; blank: boolean; errors: string[]; phone?: PhoneFit }
+/** `wide`: the pages that scroll sideways at a phone's width, by how many points, and the element that reaches out furthest. */
+export interface PhoneFit { pages: number; wide: { page: string; by: number; widest: string }[] }
 
 export interface Finish {
   /** What the app's server goes by, where a lane has its thread's id. */
@@ -59,6 +65,8 @@ export interface Finish {
   server?: boolean;
   /** Its server answered, or didn't. */
   started?: boolean;
+  /** Why it didn't, when the engine says. */
+  kind?: FailKind;
   /** The project's checks; null when this engine or the request's mode leaves them out. */
   checks: FinishCheck[] | null;
   /** They all ended. */
@@ -82,6 +90,12 @@ type Making = "joining" | "checking";
 type Passing = "settling" | "fixing" | "trying";
 /** Vix Code itself is at it: no agent works. */
 export const making = (finish: Finish | undefined): finish is Finish & { phase: Making } => finish?.phase === "joining" || finish?.phase === "checking";
+/** Whether Stop all has something to stop: an agent at work or still to begin, or the app that is made of their work. */
+export function stoppable(request: Request): boolean {
+  if (request.phase !== "active") return false;
+  const { running, needsYou, waiting, ready } = summariseRequest(request).counts;
+  return running + needsYou + waiting + ready > 0 || making(request.finish);
+}
 /** The final pass is at it. */
 export const passing = (finish: Finish | undefined): finish is Finish & { phase: Passing } =>
   finish?.phase === "settling" || finish?.phase === "fixing" || finish?.phase === "trying";
@@ -111,7 +125,7 @@ export function finishOf(request: Request): Finish | undefined {
 }
 
 /** What was looked at on the app itself, in the order it is said: that it starts, the project's checks, its page. */
-export interface Verdict { id: string; label: string; state: "waiting" | FinishCheck["state"]; detail?: string; seconds?: number; lines?: string[] }
+export interface Verdict { id: string; label: string; state: "waiting" | FinishCheck["state"] | "tooWide"; kind?: FailKind; detail?: string; seconds?: number; lines?: string[] }
 
 const ROLE: Record<CheckRole, string> = { typecheck: "Type check", test: "Tests", build: "Build", lint: "Lint" };
 /** What broken pages say is long; a person needs the first line of each. */
@@ -120,18 +134,19 @@ const plural = (n: number, one: string) => `${n} ${n === 1 ? one : `${one}s`}`;
 export function verdicts(finish: Finish, env?: Pick<Environment, "state" | "lines" | "step">): Verdict[] {
   const list: Verdict[] = [];
   const ended = !making(finish);
+  const kind = finish.kind ? { kind: finish.kind } : {};
   if (finish.server) {
     const state = finish.started === undefined ? (ended ? "notRun" : "running") : finish.started ? "passed" : "failed";
     list.push({ id: "app", label: "App starts", state, ...(state === "running" && env?.step ? { detail: "Installing packages" } : {}),
-      ...(state === "failed" && finish.lines?.length ? { lines: finish.lines } : {}) });
+      ...(state === "failed" ? kind : {}), ...(state === "failed" && finish.lines?.length ? { lines: finish.lines } : {}) });
   } else if (finish.started === false) {
     // With nothing to start, what failed is what comes before the checks: the project's setup, or its packages.
     const packages = finish.lines?.[0]?.includes("packages");
-    list.push({ id: packages ? "packages" : "setup", label: packages ? "Packages install" : "Setup", state: "failed", ...(finish.lines?.length ? { lines: finish.lines } : {}) });
+    list.push({ id: packages ? "packages" : "setup", label: packages ? "Packages install" : "Setup", state: "failed", ...kind, ...(finish.lines?.length ? { lines: finish.lines } : {}) });
   }
   for (const [index, check] of (finish.checks ?? []).entries()) {
     list.push({ id: `check:${index}`, label: check.role ? ROLE[check.role] : check.name, state: ended && check.state === "running" ? "notRun" : check.state,
-      ...(check.role ? { detail: check.name } : {}), ...(check.seconds !== undefined ? { seconds: check.seconds } : {}), ...(check.lines?.length ? { lines: check.lines } : {}) });
+      ...(check.kind ? { kind: check.kind } : {}), ...(check.role ? { detail: check.name } : {}), ...(check.seconds !== undefined ? { seconds: check.seconds } : {}), ...(check.lines?.length ? { lines: check.lines } : {}) });
   }
   if (finish.server) {
     const { page } = finish;
@@ -144,6 +159,8 @@ export function verdicts(finish: Finish, env?: Pick<Environment, "state" | "line
       : !page || !page.opened ? "notRun" : blank || errors.length ? "failed" : none ? "notRun" : "passed";
     const detail = !page?.opened ? "" : blank ? "Nothing on it" : errors.length ? plural(errors.length, "error") : none ? "No page at /" : "";
     list.push({ id: "page", label: "Page opens", state, ...(detail ? { detail } : {}), ...(errors.length ? { lines: errors } : {}) });
+    // Said, and given to a final pass that runs anyway; it holds nothing up. The page may have been like that before.
+    if (page?.phone) list.push({ id: "phone", label: "Fits a phone", state: page.phone.wide.length ? "tooWide" : "passed", detail: page.phone.wide.map(({ page: at }) => at).join(", ") || plural(page.phone.pages, "page") });
   }
   return list;
 }
@@ -156,31 +173,61 @@ export const wrongPackages = (lines: readonly string[] | undefined): boolean =>
 
 const and = new Intl.ListFormat("en", { type: "conjunction" });
 const the = ({ id, label }: Verdict) => (id === "app" ? "the app" : id === "page" ? "its page" : label === "Tests" ? "the tests" : `the ${label[0]!.toLowerCase()}${label.slice(1)}`);
-const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+export const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+
+/** The pages that scroll sideways: "/budget scrolls sideways by 193 points". */
+const tooWide = ({ wide }: PhoneFit) => and.format(wide.slice(0, 4).map(({ page, by }) => `${page} scrolls sideways by ${plural(by, "point")}`)) + (wide.length > 4 ? `, like ${wide.length - 4} more` : "");
+
+/** One of the project's own checks. That the app starts and its page opens is said in words of its own. */
+export const isCheck = ({ id }: Verdict): boolean => id.startsWith("check:");
+
+/** It didn't fail over the code, so no agent can put it right: the person does, or tries again. One that got no answer or took
+ *  too long may be the code's: a port written into it, tests that wait for a key. */
+export const outside = ({ kind }: Verdict): boolean => kind === "refused" || kind === "notStarted" || kind === "portTaken";
+/** Why, in a sentence. */
+function reason(verdict: Verdict): string {
+  const what = cap(the(verdict)), its = verdict.label === "Tests" ? "their" : "its";
+  switch (verdict.kind) {
+    case "refused": return `${what} didn’t run, because ${its} command was refused.`;
+    case "notStarted": return `${what} couldn’t start: ${its} program is missing, or can’t run on this computer.`;
+    default: return `${what} couldn’t start, because another program uses ${its} port.`;
+  }
+}
+
+/** What waits for the person after everything ended: what no agent can put right, then what still fails. `after`: how often
+ *  one tried. */
+export function unsolved(list: readonly Verdict[], after: string): string {
+  const failed = list.filter(({ state }) => state === "failed");
+  const code = failures(failed.filter((each) => !outside(each)));
+  return [...failed.filter(outside).map(reason), ...(code ? [`${cap(code)}${after}.`] : [])].join(" ");
+}
 
 /** What went wrong, as a sentence without its end: "the tests failed and its page has 2 errors". */
 export function failures(list: readonly Verdict[]): string {
   const failed = list.filter(({ state }) => state === "failed");
-  const checks = failed.filter(({ id }) => id.startsWith("check:"));
+  const checks = failed.filter(isCheck);
   const parts = [
-    ...failed.flatMap(({ id }) => (id === "app" ? ["the app didn’t start"] : id === "packages" ? ["the project’s packages didn’t install"] : id === "setup" ? ["the project’s setup failed"] : [])),
+    ...failed.flatMap(({ id, kind }) => (id === "app" ? [kind === "noAnswer" ? "the app started but didn’t answer" : "the app didn’t start"] : id === "packages" ? ["the project’s packages didn’t install"] : id === "setup" ? ["the project’s setup failed"] : [])),
     ...(checks.length ? [`${and.format(checks.map(the))} failed`] : []),
     ...failed.flatMap(({ id, detail }) => (id !== "page" ? [] : detail === "Nothing on it" ? ["its page is blank"] : [`its page has ${detail}`])),
   ];
   return and.format(parts);
 }
 
-/** How many tasks the request was split into, with its verb, and which of them were stopped before they began: those aren't
- *  part of what was done. A task with several agents is done when they are. */
+/** How many tasks the request was split into, with its verb, and which of them were stopped before they began or left out by
+ *  the person: those aren't part of what was done. A task with several agents is done when they are. */
 function said(request: Request): { all: string; left: string[] } {
   const tasks = requestTasks(request);
-  const missing = request.race ? [] : tasks.filter((task) => task.lanes.some(neverBegan));
+  const never = (lane: Lane) => !lane.leftOut && neverBegan(lane);
+  const missing = request.race ? [] : tasks.filter((task) => task.lanes.some((lane) => lane.leftOut || neverBegan(lane)));
   const done = tasks.length - missing.length;
-  const names = missing.flatMap((task) => (task.lanes.every(neverBegan) ? [task.title] : task.lanes.filter(neverBegan).map(({ name }) => name)));
+  const names = missing.flatMap((task) => (task.lanes.every(never) ? [task.title] : task.lanes.filter(never).map(({ name }) => name)));
+  const out = missing.flatMap((task) => task.lanes.filter((lane) => lane.leftOut).map(({ name }) => name));
   return {
     all: racing(request) || tasks.length === 1 ? "Everyone’s work is" : missing.length ? `${done} of ${tasks.length} tasks ${done === 1 ? "is" : "are"}`
       : tasks.length === 2 ? "Both tasks are" : `All ${tasks.length} tasks are`,
-    left: names.length ? [`${and.format(names)} ${names.length === 1 ? "was stopped before it" : "were stopped before they"} began.`] : [],
+    left: [...(names.length ? [`${and.format(names)} ${names.length === 1 ? "was stopped before it" : "were stopped before they"} began.`] : []),
+      ...(out.length ? [`${and.format(out)} ${out.length === 1 ? "was" : "were"} left out.`] : [])],
   };
 }
 
@@ -194,7 +241,7 @@ interface Tried { works: string[]; broken: string[]; not: string[]; words: strin
 /** Read from the last words of the turn it tried them in: a later turn, such as a fix, is about something else. Null when it
  *  didn't try or didn't finish, and once the person asked for more. */
 export function tried(request: Request): Tried | null {
-  const passes = request.lanes.filter((lane) => isFinalPass(lane) && !setAside(lane));
+  const passes = request.lanes.filter((lane) => isFinalPass(lane) && !setAside(lane) && !cutShort(lane));
   const at = passes.findLastIndex(({ thread }) => thread?.items.some(isTry));
   const items = passes[at]?.thread?.items ?? [];
   const since = items.slice(items.findLastIndex(isTry) + 1);
@@ -204,7 +251,7 @@ export function tried(request: Request): Tried | null {
   if (last?.kind !== "agent") return null;
   const lines = last.text.split("\n").flatMap((line) => {
     const [, how, what] = /^(works|doesn['’]t work|not tried):\s*(.+)$/i.exec(line.replace(/\*\*|`/g, "").replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()) ?? [];
-    return how && what ? [{ how: how[0]!.toLowerCase(), what: what.length > 200 ? what.slice(0, 199).trimEnd() + "…" : what.replace(/\.$/, "") }] : [];
+    return how && what ? [{ how: untried(what) ? "n" : how[0]!.toLowerCase(), what: what.length > 200 ? what.slice(0, 199).trimEnd() + "…" : what.replace(/\.$/, "") }] : [];
   });
   const of = (letter: string) => lines.filter(({ how }) => how === letter).map(({ what }) => what);
   const [works, broken, not] = [of("w"), of("d"), of("n")];
@@ -212,6 +259,11 @@ export function tried(request: Request): Tried | null {
   const whole = broken.length > 0 || lines.length >= triesOf(request).length;
   return { works: whole ? works : [], broken, not: whole ? not : [], words: last.text.trim() };
 }
+/** It says itself that it didn't look, and nothing else: that's no failure, and no success either. Anything it saw go wrong
+ *  stays a failure, whatever else it left untried because of it. */
+const untried = (what: string): boolean => UNTRIED.test(what) && !WENT_WRONG.test(what);
+const UNTRIED = /^(?:[^.:;,]*(?:\bnot|n['’]t)(?: been)? (?:checked|verified|tested|tried)\. )?I (?:did not|didn['’]t|have not|haven['’]t) (?:check|try|test|verify|open|look)[^.]*\.?$|^[^.:;,]*(?:\bnot|n['’]t)(?: been)? (?:tested|tried)\.?$/i;
+const WENT_WRONG = /\b(?:errors?|fail(?:s|ed|ing)?|broken?|crash\w*|blank|empty|missing|wrong|nothing|instead|stuck|lost|gone|disappear\w*|shows?|stays?|disabled|gr[ae]yed|unresponsive|hidden|covered|can(?:not|['’]t)|couldn['’]t|won['’]t|doesn['’]t)\b/i;
 const isTry = (item: ChatItem) => item.kind === "you" && item.text.startsWith(TRY);
 const listed = (all: readonly string[]) => all.slice(0, 8).join("; ");
 
@@ -236,38 +288,51 @@ export function passSays(request: Request): string {
   return words ?? lastWords(request, request.finish?.by);
 }
 
+/** That an agent reviewed the work and where its words are. Whether they hold it up isn't read from them. */
+function reviewed(request: Request): string[] {
+  const all = builders(request).filter((lane) => lane.responsibility === "review" && !lane.writes && !lane.leftOut && lastWords(request, lane.threadId)).map(({ name }) => name);
+  return all.length ? [`Its review has notes: ${and.format(all)}, under “What each agent did”.`] : [];
+}
+
 /** Vix Code's last words on finished work, from what really ran. */
 export function report(request: Request): Report {
   const finish = finishOf(request);
   const { all, left } = said(request);
+  const notes = reviewed(request);
   if (!finish) {
-    const made = writers(request).length;
-    const why = !made ? "No files were changed." : made === 1 ? "Only one agent changed files, so there was nothing to put together. Vix Code ran no checks."
+    const made = writers(request).length, cut = request.lanes.findLast(cutShort);
+    const why = !made ? "No files were changed." : made === 1 ? "There was nothing to put together, and I ran no checks."
       : isOver(request) ? "It wasn’t checked together."
+      : cut ? `The last change ${cut.thread?.task?.status === "failed" ? "broke off" : "was stopped"} halfway, so it isn’t checked yet. Try it brings the app up to date and checks it.`
       : request.mode === "alwaysAsk" ? "Nothing was checked together: this request asks before every command. Try it puts the work together and starts the app." : "It wasn’t checked together yet.";
-    return { tone: "done", lead: `${all} done.`, words: [...left, why].join(" ") };
+    return { tone: "done", lead: `${all} done.`, words: [...left, why, ...notes].join(" ") };
   }
   const list = verdicts(finish);
   if (finish.phase === "needsYou") return { tone: "needsYou", lead: "It needs you.", words: finish.why ?? "", ...(finish.by && (finish.rounds || broken(request)) ? { passWords: true as const } : {}) };
   if (finish.phase === "failed") return { tone: "failed", lead: "It couldn’t be checked.", words: finish.why ?? "" };
-  if (finish.phase === "stopped") return { tone: "done", lead: "Stopped.", words: [`${all} done, but not checked together.`, ...left].join(" ") };
-  const passed = list.filter(({ state, id }) => state === "passed" && id !== "app" && id !== "page");
-  const skipped = list.filter(({ state, id }) => state === "notRun" && id !== "app" && id !== "page");
+  if (finish.phase === "stopped") return { tone: "done", lead: "Stopped.", words: [`${all} done, but not checked together.`, ...left, finish.why ?? "", ...notes].filter(Boolean).join(" ") };
+  const checks = list.filter(isCheck);
+  const passed = checks.filter(({ state }) => state === "passed");
+  const unrun = checks.filter(({ state }) => state === "notRun");
+  const skipped = unrun.filter((each) => !outside(each));
   const sentences = [`${all} in one ${finish.server ? "app" : "place"}.`, ...left];
   if (passed.length) sentences.push(`${cap(and.format(passed.map(the)))} passed.`);
   if (skipped.length) sentences.push(`${cap(and.format(skipped.map(the)))} ${skipped.length === 1 && skipped[0]!.label !== "Tests" ? "wasn’t" : "weren’t"} run.`);
+  sentences.push(...unrun.filter(outside).map(reason));
   if (finish.checks === null) sentences.push("The project’s checks weren’t run.");
-  else if (!finish.checks.length) sentences.push("Vix Code found no checks it can run here, so nothing was tested.");
+  else if (!finish.checks.length) sentences.push("I found no checks to run here, so nothing was tested.");
   const page = list.find(({ id }) => id === "page");
   const none = page?.state === "notRun" && !!page.detail;
-  if (page?.state === "notRun") sentences.push(none ? "It runs, but has no page at /." : "Its page wasn’t looked at.");
+  if (page?.state === "notRun") sentences.push(none ? "It runs, but has no page at /." : "I didn’t look at its page.");
+  if (finish.page?.phone?.wide.length) sentences.push(`At a phone’s width ${tooWide(finish.page.phone)}.`);
   // It was stopped while it tried the tasks.
   if (finish.why) sentences.push(finish.why);
   const tries = tried(request);
-  if (tries?.works.length) sentences.push(tries.works.length === 1 ? "The final pass tried one thing, and it works." : `The final pass tried ${tries.works.length} things, and they work.`);
-  if (tries?.not.length) sentences.push(`Not tried: ${listed(tries.not)}.`);
+  if (tries?.works.length) sentences.push(tries.works.length === 1 ? "I tried one thing in it, and it works." : `I tried ${tries.works.length} things in it, and they work.`);
+  if (tries?.not.length) sentences.push(`I didn’t try: ${listed(tries.not)}.`);
+  sentences.push(...notes);
   const free = !!tries && !tries.works.length && !tries.not.length;
-  if (free) sentences.push("The final pass tried the tasks together. This is what it says:");
+  if (free) sentences.push("I tried the tasks together. Here’s how that went:");
   return { tone: "ready", lead: finish.server && !none ? "It’s ready to try." : "It’s ready.", words: sentences.join(" "), ...(free ? { passWords: true as const } : {}) };
 }
 
@@ -299,13 +364,14 @@ export function fixBrief(list: readonly Verdict[]): string {
     "Find why, fix it here, and run what failed again before you finish. Something that already failed before this request isn’t yours to fix: say so and leave it.", END].join("\n\n");
 }
 
-const tryLines = (tries: readonly string[]) => (tries.length
-  ? [`Then try these in the app, the way a person would, in Vix Code’s browser:\n${tries.map((each) => `- ${each}`).join("\n")}\nFix what doesn’t work.`] : []);
+const tryLines = (tries: readonly string[], phone?: PhoneFit) => (tries.length
+  ? [`Then try these in the app, the way a person would, in Vix Code’s browser:\n${tries.map((each) => `- ${each}`).join("\n")}\nLook at the pages the agents made at a phone’s width and at the width the person has (vixentio_web_page_size: phone, then person), and leave it there.\nFix what doesn’t work, is cut off or makes a page scroll sideways.${phone?.wide.length
+    ? ` Vix Code measured the app at a phone’s width, and these pages scroll sideways there:\n${phone.wide.map(({ page, by, widest }) => `- ${page}, by ${plural(by, "point")}${widest ? `: ${widest} reaches out furthest` : ""}`).join("\n")}\nFix those the agents made or changed. Vix Code measures again after you.` : ""}`] : []);
 
 /** What the plan says should work once everyone's work is in one app. */
-export function tryBrief(tries: readonly string[]): string {
-  return [TRY, PASS, "Vix Code already checked it like that, and nothing failed.", ...tryLines(tries), END,
-    "Then end with one line for each thing you were to try, as it is now, and nothing after them. Each line starts with exactly one of these:\nWorks: the thing\nDoesn’t work: the thing, and what happens instead\nNot tried: the thing, and why"].join("\n\n");
+export function tryBrief(tries: readonly string[], phone?: PhoneFit): string {
+  return [TRY, PASS, "Vix Code already checked it like that, and nothing failed.", ...tryLines(tries, phone), END,
+    "Try all of them: before you end, go back for any you haven’t seen through to its last step. Then end with one line for each, as it is now, and nothing after them. Each line starts with exactly one of these:\nWorks: the thing, when you saw it work\nDoesn’t work: the thing, and what happens instead, only when you saw it fail\nNot tried: the thing, and why you couldn’t"].join("\n\n");
 }
 
 /** The person's reply to finished work, for one agent that goes on with all of it. */
@@ -328,6 +394,13 @@ export const isOut = (request: Pick<Request, "publication">): boolean => !!deliv
 
 /** Published, on its way there, or put away: nothing more is made of its work. */
 export const isOver = (request: Pick<Request, "publication" | "archived">): boolean => !!request.archived || isOut(request);
+
+/** Whether the person can go on without an agent (`leftOut`): it failed or was stopped, somebody else's work is left, and
+ *  nobody's was built on this one's (that would be missing its base). */
+export const canGoOnWithout = (request: Request, lane: Lane): boolean =>
+  !request.cloud && !request.race && !coordinatorActive(request) && !isOver(request) && !isFinalPass(lane) && !lane.leftOut && !lane.thread?.again && ["failed", "stopped"].includes(laneStage(lane, request.lanes)) &&
+  !(lane.writes && request.lanes.some((other) => other.started && !other.leftOut && other.dependsOnLaneIds.includes(lane.id))) &&
+  builders(request).some((other) => other !== lane && !other.leftOut);
 
 /** Who a reply goes to by itself. While they work, every agent. Once everyone is done, one agent that has all of their
  *  work: the final pass, or a new one (null). Six agents that each change it in their own copy only make it overlap again. */
@@ -371,14 +444,19 @@ export function parseChecks(value: unknown): FinishCheck[] {
     const name = words(check?.name, 200).trim();
     if (!check || !name || !STATES.has(String(check.state))) return [];
     const lines = strings(check.lines, LINES, 400);
-    return [{ name, role: ROLES.has(String(check.role)) ? check.role as CheckRole : null, state: check.state as FinishCheck["state"],
+    return [{ name, role: ROLES.has(String(check.role)) ? check.role as CheckRole : null, state: check.state as FinishCheck["state"], ...failKind(check.kind),
       ...(typeof check.seconds === "number" && Number.isFinite(check.seconds) && check.seconds >= 0 ? { seconds: check.seconds } : {}), ...(lines.length ? { lines } : {}) }];
   });
 }
 
 export function parsePage(value: unknown): FinishPage | null {
   const page = row(value);
-  return page && typeof page.opened === "boolean" ? { opened: page.opened, blank: page.blank === true, errors: strings(page.errors, 5, 300) } : null;
+  if (!page || typeof page.opened !== "boolean") return null;
+  const phone = row(page.phone), count = (raw: unknown) => (Number.isSafeInteger(raw) && Number(raw) > 0 ? Number(raw) : 0);
+  const word = (raw: unknown, most: number) => (typeof raw === "string" ? raw.slice(0, most) : "");
+  const wide = (Array.isArray(phone?.wide) ? phone.wide : []).slice(0, 10).map(row).flatMap((each) => (each && count(each.by)
+    ? [{ page: word(each.page, 120), by: count(each.by), widest: word(each.widest, 60) }] : []));
+  return { opened: page.opened, blank: page.blank === true, errors: strings(page.errors, 5, 300), ...(count(phone?.pages) ? { phone: { pages: count(phone!.pages), wide } } : {}) };
 }
 
 /** What Diagnostics keeps of a step (src-tauri/src/diagnostics.rs refuses anything else): no words, names or paths. */

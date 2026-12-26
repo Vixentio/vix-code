@@ -20,6 +20,14 @@ export interface Inspection {
   runsError?: string;
 }
 
+/** Why a start or a check didn't work, as far as the engine itself knows. Only `exited` is about the code. */
+export const FAIL_KINDS = ["refused", "notStarted", "portTaken", "noAnswer", "timedOut", "exited"] as const;
+export type FailKind = (typeof FAIL_KINDS)[number];
+export const failKind = (value: unknown): { kind?: FailKind } => {
+  const kind = FAIL_KINDS.find((each) => each === value);
+  return kind ? { kind } : {};
+};
+
 export interface Environment {
   state: "stopped" | "starting" | "running" | "failed";
   port: number;
@@ -28,6 +36,8 @@ export interface Environment {
   lines?: string[];
   /** What a start does now, or did when it failed: the project's packages come first. */
   step?: "installing";
+  /** Why it failed, when the engine says. */
+  kind?: FailKind;
   configured: boolean;
   stopOnIdle?: boolean;
   hibernating?: boolean;
@@ -41,7 +51,7 @@ export function environmentEvent(previous: Environment | undefined, params: Reco
   const { state, lines, copy, port, preview } = params;
   if (state !== "stopped" && state !== "starting" && state !== "running" && state !== "failed") return;
   if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65535) return;
-  const { step: before, ...rest } = previous ?? {};
+  const { step: before, kind: _kind, ...rest } = previous ?? {};
   // A start that failed did so where it was.
   const step = state === "starting" && params.step === "installing" ? "installing" as const : state === "failed" ? before : undefined;
   return {
@@ -51,6 +61,7 @@ export function environmentEvent(previous: Environment | undefined, params: Reco
     preview: typeof preview === "string" ? preview : undefined,
     lines: state === "failed" && Array.isArray(lines) ? lines.filter(line => typeof line === "string") : undefined,
     ...(step ? { step } : {}),
+    ...(state === "failed" ? failKind(params.kind) : {}),
   };
 }
 
@@ -100,4 +111,21 @@ export function environmentLine({ env, pending = false, runs, dependencies, prev
   ].filter(Boolean).join(", ");
   if (!parts && !runs?.error) return null;
   return { name: "Workspace", server, detail: parts ? parts[0]!.toUpperCase() + parts.slice(1) : null, needs };
+}
+
+const ENGINE_SAYS = /^The (?:dev server|dev command|project's|scripts) /;
+const WENT_WRONG = [
+  /^\s*(?:\[[^\]]{1,40}\]\s*)?(?:Uncaught\s+)?(?:[\w.]*(?:Error|Exception)|(?:Internal server )?error|fatal|panic)\b[^:]{0,60}:\s*\S/,
+  /^\s*npm (?:error|ERR!) (?:Missing|Could not|could not|Cannot|Unsupported|Invalid)\b/,
+  /\S: (?:command not found|not found|No such file or directory|[Pp]ermission denied)\s*$/,
+];
+
+/** Why a dev server didn't start, in one line: what the engine found (it never answered, it uses another port), else what
+ *  the program's own last lines say went wrong ("Error: no such file: settings.json"); null when neither does. One that
+ *  never answered can be a watcher sitting on a crash, so its last error comes along. */
+export function whyItFailed(lines: readonly string[] | undefined): string | null {
+  const engine = lines?.findLast((each) => ENGINE_SAYS.test(each))?.trim();
+  const wrong = lines?.findLast((each) => WENT_WRONG.some((said) => said.test(each)))?.trim().replace(/^(?:npm (?:error|ERR!)|(?:Uncaught\s+)?(?:Error|error):)\s*/, "");
+  const why = engine && wrong && /didn.t answer/.test(engine) ? `${engine} Its last error: ${wrong}` : engine ?? wrong;
+  return why ? why.slice(0, 240) : null;
 }

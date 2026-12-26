@@ -22,7 +22,7 @@
 //! payment field. The person sees it happen in the same tab (the title says an agent is using it, a ring marks each
 //! click) and Stop ends the agent's control at once.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::future::Future;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -56,6 +56,13 @@ const READER: &str = "if (origin && new URL(document.URL).origin !== origin) ret
 /// What the hidden look at a finished app's page adds to that page, and how it's asked whether it shows anything.
 const CHECKER: &str = include_str!("browser_check.js");
 const LOOK: &str = include_str!("browser_look.js");
+/// The app's pages it also measures at a phone's width, at most, and how long that may take: it holds up what is said of the
+/// finished work.
+const PHONE_PAGES: usize = 10;
+const PHONE_WAIT: Duration = Duration::from_secs(20);
+const PHONE_LOAD_WAIT: Duration = Duration::from_secs(3);
+/// How often a page is asked for its width until it stays the same.
+const PHONE_LOOKS: usize = 12;
 /// That look, end to end.
 const CHECK_WAIT: Duration = Duration::from_secs(20);
 /// How much of it a page that is there may go on loading before it's looked at.
@@ -159,6 +166,9 @@ struct Agent {
 struct Lane {
     tabs: Vec<Tab>,
     active: Option<u64>,
+    /// The person types in a page here while an agent's call runs: the view stays at their page, or their keys would go to
+    /// the app's own window.
+    typing: bool,
     /// The tab the agent's calls act on: one opened for it, or one it switched to.
     agent_tab: Option<u64>,
     agent: Option<Agent>,
@@ -384,7 +394,7 @@ impl Browsers {
             if lane.tabs.len() >= MAX_TABS {
                 return Err(Failure::new(
                     "browserTooManyTabs",
-                    &format!("A lane's browser has at most {MAX_TABS} tabs. Close one first."),
+                    &format!("An agent's browser has at most {MAX_TABS} tabs. Close one first."),
                 ));
             }
             lane.tabs.push(Tab {
@@ -403,9 +413,15 @@ impl Browsers {
                 pick: None,
                 by_agent,
             });
-            lane.active = Some(id);
+            if !(by_agent && lane.typing) {
+                lane.active = Some(id);
+            }
             Ok(())
         })
+    }
+
+    fn set_typing(&self, thread: Uuid, typing: bool) {
+        self.lane(thread, |lane| lane.typing = typing);
     }
 
     /// A tab's window went: it is forgotten, its pick ends with nothing, and another tab becomes the active one.
@@ -567,6 +583,20 @@ impl Browsers {
         });
     }
 
+    /// WebKit's word on where the page is, also after a step it made in its own code. Such a step never leaves the site, so
+    /// any other address is a load's, which has its own word (`page_started`). False when nothing is new.
+    fn stepped(&self, thread: Uuid, id: u64, url: Option<&Url>, back: bool, forward: bool) -> bool {
+        self.lane(thread, |lane| {
+            let Some(tab) = lane.tab(id) else { return false };
+            let before = (tab.url.clone(), tab.can_back, tab.can_forward);
+            if let Some(url) = url.filter(|url| !tab.failed && Url::parse(&tab.url).is_ok_and(|last| last.origin() == url.origin())) {
+                tab.url = url.to_string();
+            }
+            (tab.can_back, tab.can_forward) = (back, forward);
+            before != (tab.url.clone(), back, forward)
+        })
+    }
+
     /// The page's new width; false when it's the one already known.
     fn set_width(&self, thread: Uuid, id: u64, width: u32) -> bool {
         self.lane(thread, |lane| {
@@ -660,7 +690,9 @@ impl Browsers {
     fn set_agent_tab(&self, thread: Uuid, id: u64) {
         self.lane(thread, |lane| {
             lane.agent_tab = Some(id);
-            lane.active = Some(id);
+            if !lane.typing {
+                lane.active = Some(id);
+            }
         });
     }
 
@@ -689,21 +721,31 @@ impl Browsers {
         })
     }
 
-    /// Whether an agent may close the tab: only one opened for it.
+    /// Whether an agent may close the tab: only one opened for it, and not while the person types in it (the rest of their
+    /// words would land in the app).
     fn agent_may_close(&self, thread: Uuid, id: u64) -> Result<(), Failure> {
-        self.lane(thread, |lane| match lane.tab(id) {
-            None => Err(no_such_tab()),
-            Some(tab) if !tab.by_agent => Err(Failure::new(
-                "browserRefused",
-                "The person opened that tab, so it stays. You can close the tabs you opened.",
-            )),
-            Some(_) => Ok(()),
+        self.lane(thread, |lane| {
+            let typed_in = lane.typing && lane.active == Some(id);
+            match lane.tab(id) {
+                None => Err(no_such_tab()),
+                Some(tab) if !tab.by_agent => Err(Failure::new(
+                    "browserRefused",
+                    "The person opened that tab, so it stays. You can close the tabs you opened.",
+                )),
+                Some(_) if typed_in => Err(Failure::new(
+                    "browserRefused",
+                    "The person is typing in that tab, so it stays for now.",
+                )),
+                Some(_) => Ok(()),
+            }
         })
     }
 
-    /// The lane's tabs to open again: their addresses, and which were an agent's.
-    fn to_reopen(&self, thread: Uuid) -> Vec<(String, bool)> {
-        self.lane(thread, |lane| lane.tabs.iter().map(|tab| (tab.url.clone(), tab.by_agent)).collect())
+    /// The lane's tabs to open again: their addresses, which were an agent's, and which had a window.
+    fn to_reopen(&self, thread: Uuid) -> Vec<(String, bool, bool)> {
+        self.lane(thread, |lane| {
+            lane.tabs.iter().map(|tab| (tab.url.clone(), tab.by_agent, tab.window)).collect()
+        })
     }
 
     fn tab_ids(&self, thread: Uuid) -> Vec<(u64, String)> {
@@ -740,7 +782,7 @@ impl Browsers {
 fn stopped() -> Failure {
     Failure::new(
         "browserStopped",
-        "The person stopped your control of this lane's browser. Don't use the browser again unless they ask you to.",
+        "The person stopped your control of this agent's browser. Don't use the browser again unless they ask you to.",
     )
 }
 
@@ -954,14 +996,15 @@ fn post(webview: &tauri::webview::PlatformWebview, address: &Url, form: &str) {
 #[cfg(not(target_os = "macos"))]
 fn post(_webview: &tauri::webview::PlatformWebview, _address: &Url, _form: &str) {}
 
-/// Whether a new tab gets a window the person sees. Never one opened for an agent, whatever they're doing: its page is in
-/// the lane's Browser view. Nor a tab of the main window's strip (`inside`).
-fn shows_window(inside: bool, by_agent: bool) -> bool {
-    !inside && !by_agent
+/// Whether a new tab gets a window the person sees: only one that is to come forward (`focus`). The others' pages are in the
+/// lane's Browser view, whoever opened them, and one for an agent never gets one. Nor does a tab of the main window's strip
+/// (`inside`).
+fn shows_window(inside: bool, by_agent: bool, focus: bool) -> bool {
+    focus && !inside && !by_agent
 }
 
-/// Opens a tab of the lane's browser at `url`. `focus`: bring its window forward (the person's own tabs). `by_agent`:
-/// opened for an agent, which may close it again; no window shows.
+/// Opens a tab of the lane's browser at `url`. `focus`: in a window of its own that comes forward, else in the lane's
+/// Browser view. `by_agent`: opened for an agent, which may close it again; no window shows.
 fn open_tab(app: &AppHandle, thread: Uuid, url: Url, focus: bool, by_agent: bool) -> Result<u64, Failure> {
     // A machine's own port lets this window in by a one-time address (machine_ports.rs); any other address is as it is.
     let start = app
@@ -994,7 +1037,7 @@ fn build_tab(
     let titles = browsers.clone();
     // A tab of the main window's strip: its page is drawn there, and this window never shows.
     let inside = crate::browser_tabs::is_inside(app, thread);
-    let shown = shows_window(inside, by_agent);
+    let shown = shows_window(inside, by_agent, focus);
     if shown {
         browsers.set_window(thread, id);
     }
@@ -1002,7 +1045,7 @@ fn build_tab(
         .title(native_title("", false))
         .inner_size(OPENS_AT.0, OPENS_AT.1)
         .min_inner_size(360.0, 280.0)
-        .focused(focus && shown)
+        .focused(shown)
         .visible(shown)
         // Nobody sees an agent's window, so it takes no key either.
         .focusable(shown || inside)
@@ -1027,7 +1070,7 @@ fn build_tab(
                 // A page without a window opens none, whoever clicked in it.
                 let unseen = agent.is_some() || !browsers_of(&app).has_window(thread, id);
                 tauri::async_runtime::spawn(async move {
-                    let _ = open_tab(&app, thread, url, !unseen, unseen);
+                    let _ = open_tab(&app, thread, url, !unseen, agent.is_some());
                 });
             }
             tauri::webview::NewWindowResponse::Deny
@@ -1088,10 +1131,18 @@ fn build_tab(
     window.on_window_event(move |event| match event {
         tauri::WindowEvent::Destroyed => {
             closed.tab_closed(thread, id);
+            #[cfg(target_os = "macos")]
+            let _ = events.run_on_main_thread(move || crate::browser_steps::unfollow(thread, id));
             emit(&events, &closed, thread);
         }
         tauri::WindowEvent::Resized(size) => {
-            let width = size.to_logical::<f64>(page.scale_factor().unwrap_or(1.0)).width.round() as u32;
+            #[cfg(target_os = "macos")]
+            let own = page.ns_window().ok().map(|own| macos::content_size(own).0);
+            #[cfg(not(target_os = "macos"))]
+            let own = None::<f64>;
+            let width = own
+                .unwrap_or_else(|| size.to_logical::<f64>(page.scale_factor().unwrap_or(1.0)).width)
+                .round() as u32;
             if closed.set_width(thread, id, width) {
                 emit(&events, &closed, thread);
             }
@@ -1101,7 +1152,14 @@ fn build_tab(
     #[cfg(target_os = "macos")]
     {
         let (app, browsers) = (app.clone(), browsers.clone());
+        let (events, steps) = (app.clone(), browsers.clone());
         let _ = window.with_webview(move |webview| {
+            crate::browser_steps::follow(thread, id, webview.inner(), move |url, back, forward| {
+                let url = url.and_then(|url| Url::parse(&url).ok());
+                if steps.stepped(thread, id, url.as_ref(), back, forward) {
+                    emit(&events, &steps, thread);
+                }
+            });
             crate::browser_files::guard(webview.inner(), move || {
                 let seen = browsers.has_window(thread, id) || crate::browser_tabs::is_shown(&app, thread, id);
                 browsers.may_choose(thread, id, seen)
@@ -1182,7 +1240,8 @@ pub(crate) async fn browser_open(
             preview_window::pinned_address(&format!("http://127.0.0.1:{port}/"), port, &own)?
         }
     };
-    open_tab(&app, thread, url, true, false)?;
+    // It's asked for in the lane's Browser view, which shows it.
+    open_tab(&app, thread, url, false, false)?;
     Ok(browsers(&app).view(thread))
 }
 
@@ -1231,8 +1290,7 @@ pub(crate) async fn browser_show(app: AppHandle, thread: Uuid, tab: u64) -> Resu
 #[tauri::command]
 pub(crate) async fn browser_width(app: AppHandle, thread: Uuid, tab: u64, width: u32) -> Result<LaneView, Failure> {
     let window = tab_window(&app, thread, tab)?;
-    let scale = window.scale_factor().map_err(|_| failed())?;
-    let height = window.inner_size().map_err(|_| failed())?.to_logical::<f64>(scale).height;
+    let (_, height) = page_points(&app, &window).await.ok_or_else(failed)?;
     let (width, height) =
         policy::width_size(width, height).ok_or_else(|| Failure::invalid("A page can be 360 to 2560 points wide here."))?;
     resize(&app, &window, thread, tab, tauri::LogicalSize::new(width, height)).await?;
@@ -1324,7 +1382,68 @@ async fn check_page(app: &AppHandle, browsers: &Arc<Browsers>, lane: Uuid, url: 
         return Ok(policy::PageCheck::default());
     }
     let page = tab_window(app, lane, tab)?;
-    looked(&page, &origin, until).await
+    let mut found = looked(&page, &origin, until).await?;
+    // A page that is blank or broken gets put right first, and looked at again.
+    if !found.blank && found.errors.is_empty() {
+        found.phone = fits_a_phone(app, browsers, lane, tab, &page, &origin).await;
+        let _ = resize(app, &page, lane, tab, tauri::LogicalSize::new(OPENS_AT.0, OPENS_AT.1)).await;
+    }
+    Ok(found)
+}
+
+/// Measures the open page at a phone's width, then the app's own pages it and they link to. It opens them as a person who
+/// follows the links would, and presses nothing.
+async fn fits_a_phone(
+    app: &AppHandle,
+    browsers: &Browsers,
+    lane: Uuid,
+    tab: u64,
+    page: &tauri::WebviewWindow,
+    origin: &str,
+) -> Option<policy::PhoneCheck> {
+    let until = Instant::now() + PHONE_WAIT;
+    let (width, height) = policy::page_size("phone")?;
+    resize(app, page, lane, tab, tauri::LogicalSize::new(width, height)).await.ok()?;
+    let origins = Origins::Listed(Default::default());
+    let app_page = AgentTab {
+        id: tab,
+        page: page.clone(),
+        own: &[],
+        origins: &origins,
+    };
+    let mut found = policy::PhoneCheck::default();
+    let (mut seen, mut next) = (HashSet::from([String::new()]), VecDeque::new());
+    loop {
+        // One that sent whoever opens it to another server is no page of the app.
+        if let Some((url, fit)) = settled_width(&app_page, until).await.filter(|(url, _)| origin_of(url) == origin) {
+            if !found.measured(&url, &fit) {
+                return None;
+            }
+            next.extend(policy::new_pages(&fit["pages"], origin, &mut seen));
+        }
+        let on = next.pop_front().filter(|_| found.pages < PHONE_PAGES && Instant::now() < until);
+        if on.is_none_or(|url| navigate(app, page, lane, tab, url).is_err()) {
+            return (found.pages > 0).then_some(found);
+        }
+        page_there(browsers, lane, tab, PHONE_LOAD_WAIT, until).await;
+    }
+}
+
+/// What a page answers about its width once it answers the same twice; None when it doesn't, or went elsewhere.
+async fn settled_width(tab: &AgentTab<'_, impl Page>, until: Instant) -> Option<(Url, Value)> {
+    let mut last = Value::Null;
+    for _ in 0..PHONE_LOOKS {
+        tokio::time::sleep(CHECK_EVERY).await;
+        let now = tab.read("viewport", &[]).await.unwrap_or_default();
+        if now.is_object() && now == last {
+            return Some((tab.page.address()?, now));
+        }
+        if Instant::now() >= until {
+            break;
+        }
+        last = now;
+    }
+    None
 }
 
 /// Whether the page asked for just now is there, `until` at most. It's waited for to the end of its load, but no longer than
@@ -1343,7 +1462,7 @@ async fn looked(page: &impl Page, origin: &str, until: Instant) -> Result<policy
     let mut found = policy::PageCheck {
         opened: true,
         blank: true,
-        errors: Vec::new(),
+        ..Default::default()
     };
     let mut same = 0;
     loop {
@@ -1358,6 +1477,7 @@ async fn looked(page: &impl Page, origin: &str, until: Instant) -> Result<policy
                     opened: true,
                     blank: shows == "blank",
                     errors: policy::page_errors(&read.entries),
+                    phone: None,
                 })
             }
             _ => None,
@@ -1415,10 +1535,16 @@ async fn reopen(app: &AppHandle, thread: Uuid) {
     let tabs = browsers(app).to_reopen(thread);
     crate::browser_tabs::leave(app, thread, None).await;
     close_lane(app, thread);
-    for (address, by_agent) in tabs {
+    for (address, by_agent, window) in tabs {
         if let Ok(url) = Url::parse(&address) {
             if web_address(&url, &preview_window::own_origins(app)) {
-                let _ = open_tab(app, thread, url, false, by_agent);
+                let opened = open_tab(app, thread, url, window && !by_agent, by_agent);
+                // An agent's page never opens in a window; the person gave this one its own.
+                if let (Ok(id), true) = (opened, window && by_agent) {
+                    if let Ok(page) = tab_window(app, thread, id) {
+                        show_window(app, thread, Some(id), &page);
+                    }
+                }
             }
         }
     }
@@ -1430,11 +1556,13 @@ fn tabs_at(app: &AppHandle, thread: Uuid, address: &Url) -> Vec<u64> {
     tabs.filter(|(_, url)| at(url)).map(|(id, _)| id).collect()
 }
 
-/// Shows a machine's port (machine_ports.rs): in the window it has, taken to `address` when `go`, or in a new one.
+/// Shows a machine's port (machine_ports.rs): in the window it has, taken to `address` when `go`, or in a new one. A page
+/// in the lane's Browser view has no window to bring forward.
 pub(crate) fn show_page(app: &AppHandle, thread: Uuid, address: Url, go: bool) -> Result<(), Failure> {
     let Some(window) = tabs_at(app, thread, &address)
-        .first()
-        .and_then(|&tab| app.get_webview_window(&label(thread, tab)))
+        .into_iter()
+        .find(|&tab| browsers(app).has_window(thread, tab))
+        .and_then(|tab| app.get_webview_window(&label(thread, tab)))
     else {
         return open_tab(app, thread, address, true, false).map(|_| ());
     };
@@ -1493,7 +1621,7 @@ async fn forget_store(app: &AppHandle, thread: Uuid) -> Result<(), Failure> {
         Ok(Ok(true)) => Ok(()),
         _ => Err(Failure::new(
             "browserForgetFailed",
-            "Vix Code couldn't delete this lane's sign-ins yet. Try again in a moment.",
+            "Vix Code couldn't delete this agent's sign-ins yet. Try again in a moment.",
         )),
     }
 }
@@ -1611,6 +1739,27 @@ async fn is_loading(window: &tauri::WebviewWindow) -> Option<bool> {
 #[cfg(not(target_os = "macos"))]
 async fn is_loading(_window: &tauri::WebviewWindow) -> Option<bool> {
     None
+}
+
+/// The size the page has, in points. Tauri measures a window by its web view, and the one the main window draws is smaller
+/// than the page: only the page's own window knows.
+async fn page_points(app: &AppHandle, window: &tauri::WebviewWindow) -> Option<(f64, f64)> {
+    #[cfg(target_os = "macos")]
+    {
+        let own = window.ns_window().ok()? as usize;
+        let (send, answer) = oneshot::channel();
+        app.run_on_main_thread(move || {
+            let _ = send.send(macos::content_size(own as *mut std::ffi::c_void));
+        })
+        .ok()?;
+        answer.await.ok()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        let size = window.inner_size().ok()?.to_logical::<f64>(window.scale_factor().ok()?);
+        Some((size.width, size.height))
+    }
 }
 
 /// Gives the page's window another size; where the main window draws the page, it's drawn at that size there.
@@ -1853,7 +2002,7 @@ pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value,
         .try_state::<Arc<crate::terminal::Terminals>>()
         .is_some_and(|terminals| terminals.lane_copy(call.thread).is_some());
     if !known_to_engine && !has_copy {
-        return Err(Failure::new("browserUnavailable", "Vix Code doesn't know that lane."));
+        return Err(Failure::new("browserUnavailable", "Vix Code doesn't know that agent."));
     }
     let browsers = browsers(app);
     let (turn, stop) = browsers.lane(call.thread, |lane| (lane.turn.clone(), lane.stop.clone()));
@@ -1865,6 +2014,7 @@ pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value,
     emit(app, &browsers, call.thread);
     draw_unseen(app, call.thread, true);
     crate::browser_tabs::hold(app, call.thread).await;
+    browsers.set_typing(call.thread, crate::browser_tabs::typing_in(app, call.thread).await);
     let patience = if call.tool.starts_server() { SERVER_CALL_WAIT } else { CALL_WAIT };
     let answer = tokio::select! {
         answer = tokio::time::timeout(patience, run(app, &browsers, &call)) => {
@@ -1873,6 +2023,7 @@ pub(crate) async fn handle_call(app: &AppHandle, params: Value) -> Result<Value,
         _ = &mut stopping => Err(stopped()),
     };
     crate::browser_tabs::release(app, call.thread).await;
+    browsers.set_typing(call.thread, false);
     drop(acting);
     expire_later(app.clone(), call.thread);
     answer
@@ -2009,6 +2160,8 @@ async fn agent_go(
             patience = OWN_LOAD_WAIT;
         }
     }
+    // Asked again: a server's start takes long enough for the person to begin typing in a page meanwhile.
+    browsers.set_typing(thread, crate::browser_tabs::typing_in(app, thread).await);
     let page = match tab {
         Some(id) => Some(AgentTab {
             id,
@@ -2084,7 +2237,7 @@ async fn lanes_app(app: &AppHandle, thread: Uuid, tab: &AgentTab<'_, tauri::Webv
     } else {
         Err(Failure::new(
             "browserRefused",
-            "Proof is of this lane's own app only. Open it with vixentio_web_open and no address.",
+            "Proof is of this agent's own app only. Open it with vixentio_web_open and no address.",
         ))
     }
 }
@@ -2167,7 +2320,7 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
         }
         Tool::PageSize(size) => {
             let tab = current()?;
-            let (width, height) = policy::page_size(size).ok_or_else(failed)?;
+            let (width, height) = policy::agent_size(size, crate::browser_tabs::seen(app)).ok_or_else(failed)?;
             resize(app, &tab.page, thread, tab.id, tauri::LogicalSize::new(width, height)).await?;
             tokio::time::sleep(SETTLE).await;
             // What the page got, not what was asked for: a small screen may give less height.
@@ -2175,6 +2328,11 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
             let mut answer = page_answer(browsers, call, own, tab.id);
             answer["width"] = seen["width"].clone();
             answer["height"] = seen["height"].clone();
+            // How far the page scrolls sideways at that width, and because of what.
+            answer["sideways"] = seen["sideways"].clone();
+            if seen["sideways"].as_u64().is_some_and(|by| by > 0) {
+                answer["widest"] = seen["widest"].clone();
+            }
             Ok(answer)
         }
         Tool::Back | Tool::Forward | Tool::Reload => {
@@ -2272,8 +2430,9 @@ async fn run(app: &AppHandle, browsers: &Arc<Browsers>, call: &Call) -> Result<V
             lanes_app(app, thread, &tab).await?;
             let earlier = match size {
                 Some(size) => {
-                    let (width, height) = policy::page_size(size).ok_or_else(failed)?;
-                    let earlier = tab.page.inner_size().map_err(|_| failed())?;
+                    let (width, height) = policy::agent_size(size, crate::browser_tabs::seen(app)).ok_or_else(failed)?;
+                    let (wide, tall) = page_points(app, &tab.page).await.ok_or_else(failed)?;
+                    let earlier = tauri::LogicalSize::new(wide, tall);
                     resize(app, &tab.page, thread, tab.id, tauri::LogicalSize::new(width, height)).await?;
                     tokio::time::sleep(SETTLE).await;
                     Some(earlier)
@@ -2513,6 +2672,17 @@ mod macos {
             let _: () = msg_send![window, setCanHide: Bool::NO];
             let _: () = msg_send![window, setTabbingMode: NEVER_A_TAB];
             let _: () = msg_send![window, setCollectionBehavior: STAYS_OUT];
+        }
+    }
+
+    /// How large the window's inside is, whichever window its page is drawn in.
+    pub fn content_size(window: *mut c_void) -> (f64, f64) {
+        // SAFETY: Tauri's live NSWindow on the main thread.
+        unsafe {
+            let window = &*(window as *mut AnyObject);
+            let frame: NSRect = msg_send![window, frame];
+            let inside: NSRect = msg_send![window, contentRectForFrameRect: frame];
+            (inside.size.width, inside.size.height)
         }
     }
 
@@ -3008,6 +3178,20 @@ mod tests {
         assert_eq!(*loads.borrow_and_update(), 1);
         browsers.set_title(thread, 1, "Next\u{202E} page\n");
         browsers.set_history(thread, 1, true, false);
+        // A step the page made itself loads nothing: the address and Back follow it, on this site only.
+        let at = |browsers: &Browsers| browsers.view(thread).tabs[0].url.clone();
+        let url = |url: &str| Url::parse(url).unwrap();
+        assert!(browsers.stepped(thread, 1, Some(&url("http://127.0.0.1:41000/budget")), true, true));
+        assert!(
+            !browsers.stepped(thread, 1, Some(&url("http://127.0.0.1:41000/budget")), true, true),
+            "no news"
+        );
+        assert_eq!(at(&browsers), "http://127.0.0.1:41000/budget");
+        assert!(browsers.stepped(thread, 1, Some(&url("https://elsewhere.example/")), true, false));
+        assert_eq!(at(&browsers), "http://127.0.0.1:41000/budget", "a load says where it went itself");
+        assert!(browsers.stepped(thread, 1, Some(&url("http://127.0.0.1:41000/next")), true, false));
+        assert!(!browsers.stepped(thread, 9, None, true, true));
+        assert_eq!(*loads.borrow_and_update(), 1, "none of it was a load");
         assert_eq!(browsers.view(thread).tabs[0].width, 1200);
         assert!(browsers.set_width(thread, 1, 390));
         assert!(!browsers.set_width(thread, 1, 390), "the same width again is no news");
@@ -3049,17 +3233,19 @@ mod tests {
         &body[..body.find("\n}\n").unwrap()]
     }
 
-    /// Whatever opens a page for an agent, no window shows and none takes the keyboard. The person's own tabs have theirs.
+    /// Whatever opens a page for an agent, no window shows and none takes the keyboard. The person's own page is in the
+    /// Browser view they open it from too, never in a window over the app.
     #[test]
-    fn an_agents_page_never_gets_a_window_to_see() {
-        assert!(shows_window(false, false), "the person's");
-        for (inside, by_agent) in [(false, true), (true, false), (true, true)] {
-            assert!(!shows_window(inside, by_agent), "{inside} {by_agent}");
+    fn a_page_gets_a_window_only_when_it_is_to_come_forward() {
+        assert!(shows_window(false, false, true));
+        for (inside, by_agent, focus) in [(false, false, false), (false, true, true), (true, false, true), (true, true, true)] {
+            assert!(!shows_window(inside, by_agent, focus), "{inside} {by_agent} {focus}");
         }
         let code = code();
         let build = function(&code, "fn build_tab(");
-        assert!(build.contains("let shown = shows_window(inside, by_agent);"));
-        for word in [".focused(focus && shown)", ".visible(shown)", ".focusable(shown || inside)"] {
+        assert!(function(&code, "async fn browser_open(").contains("open_tab(&app, thread, url, false, false)"));
+        assert!(build.contains("let shown = shows_window(inside, by_agent, focus);"));
+        for word in [".focused(shown)", ".visible(shown)", ".focusable(shown || inside)"] {
             assert_eq!(build.matches(word).count(), 1, "{word}");
         }
         assert!(build.contains("background_throttling(tauri::utils::config::BackgroundThrottlingPolicy::Disabled)"));
@@ -3088,8 +3274,44 @@ mod tests {
             (&sent["tabs"][0]["window"], &sent["tabs"][1]["window"]),
             (&json!(false), &json!(true))
         );
+        let again: Vec<_> = browsers
+            .to_reopen(thread)
+            .into_iter()
+            .map(|(_, by_agent, window)| (by_agent, window))
+            .collect();
+        assert_eq!(again, [(true, false), (false, true)], "a window comes back as one");
         browsers.set_window(thread, 1);
         assert!(browsers.unseen(thread).is_empty());
+    }
+
+    /// While the person types in their page, the agent's stays behind it: their next key must not land in the app's window,
+    /// where a letter can answer a question.
+    #[test]
+    fn an_agents_page_waits_behind_the_one_the_person_types_in() {
+        let browsers = Browsers::default();
+        let thread = Uuid::new_v4();
+        browsers.add_tab(thread, 1, APP, false).unwrap();
+        browsers.set_typing(thread, true);
+        browsers.add_tab(thread, 2, APP, true).unwrap();
+        browsers.set_agent_tab(thread, 2);
+        assert_eq!((browsers.view(thread).active, browsers.agent_tab(thread)), (Some(1), Some(2)));
+        browsers.add_tab(thread, 3, APP, false).unwrap();
+        assert_eq!(browsers.view(thread).active, Some(3), "one they open is shown");
+        browsers.set_typing(thread, false);
+        browsers.set_agent_tab(thread, 2);
+        assert_eq!(browsers.view(thread).active, Some(2));
+        browsers.set_typing(thread, true);
+        assert_eq!(
+            browsers.agent_may_close(thread, 2).unwrap_err().reason,
+            "browserRefused",
+            "they type in it"
+        );
+        browsers.set_typing(thread, false);
+        assert!(browsers.agent_may_close(thread, 2).is_ok());
+        let code = code();
+        let call = function(&code, "async fn handle_call(");
+        let at = |word: &str| call.find(word).unwrap_or_else(|| panic!("{word}"));
+        assert!(at("typing_in(app") < at("run(app, &browsers") && at("run(app, &browsers") < at("set_typing(call.thread, false)"));
     }
 
     /// The system's file panel stops the app, so it comes only for the person: from a page they can see, and never because of
@@ -3302,6 +3524,44 @@ mod tests {
         assert!(look(&["blank"], &[], 200).await.blank);
         // It sends whoever opens it to a sign-in page elsewhere.
         assert!(!look(&["moved"], &[], 60_000).await.blank);
+    }
+
+    /// A page that still draws itself has no width to speak of, and one that went elsewhere or never stops has none at all.
+    #[tokio::test]
+    async fn a_pages_width_counts_once_it_stays_the_same() {
+        struct Widths(Mutex<Vec<&'static str>>);
+        impl Page for Widths {
+            fn address(&self) -> Option<Url> {
+                Url::parse(APP).ok()
+            }
+            async fn run(&self, _: World, script: &'static str, arguments: Vec<(&'static str, String)>) -> Result<Option<String>, Failure> {
+                assert!(script == PAGE && arguments[0].1 == "viewport");
+                let mut all = self.0.lock().unwrap();
+                Ok(Some(if all.len() > 1 { all.remove(0) } else { all[0] }.to_string()))
+            }
+        }
+        let width = |answers: &[&'static str]| {
+            let page = Widths(Mutex::new(answers.to_vec()));
+            async move {
+                let origins = Origins::Listed(Default::default());
+                let tab = AgentTab {
+                    id: 1,
+                    page,
+                    own: &[],
+                    origins: &origins,
+                };
+                settled_width(&tab, Instant::now() + Duration::from_secs(60)).await
+            }
+        };
+        let drawn = width(&[
+            r#"{"width":390,"sideways":0}"#,
+            r#"{"error":"moved"}"#,
+            r#"{"width":390,"sideways":193}"#,
+        ])
+        .await
+        .unwrap();
+        assert_eq!((drawn.0.as_str(), drawn.1["sideways"].as_u64()), (APP, Some(193)));
+        assert!(width(&[r#"{"error":"moved"}"#]).await.is_none());
     }
 
     /// The hidden look at a finished app is Vix Code's own: the window hears of no such lane or tab.

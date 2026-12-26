@@ -39,16 +39,16 @@ export function moveError(error: unknown): string {
   const reason = (error as { reason?: unknown } | null)?.reason;
   switch (reason) {
     case "moveBusy": return "A move is already in progress. Wait for it to finish.";
-    case "moveNotRunning": return "This lane is no longer running on this Mac.";
+    case "moveNotRunning": return "This agent is no longer running on this Mac.";
     case "moveUnsafe": return "The change isn’t ready to move. Wait for the agent to finish this step.";
     case "moveUnscannable": return "The change includes binary data that can’t be scanned for secrets. Leave it out before moving.";
-    case "moveProtected": return "The change includes a protected settings file. Remove it before moving this lane.";
-    case "protocolMismatch": return "Update the engine to move lanes to the cloud.";
+    case "moveProtected": return "The change includes a protected settings file. Remove it before moving this agent.";
+    case "protocolMismatch": return "Update the engine to move agents to the cloud.";
     case "notOnWindows": return NOT_ON_WINDOWS.move;
     case "moveFailed": return "The move couldn’t be confirmed. Check Team work before trying again.";
-    case "moveSecrets": return "The safety scan found a possible secret. Remove it before moving this lane.";
+    case "moveSecrets": return "The safety scan found a possible secret. Remove it before moving this agent.";
     case "moveTooLarge": return "The sealed package is too large. Try a smaller change or leave out the conversation.";
-    case "moveUnavailable": return "This lane can’t move right now. Check the project’s cloud settings.";
+    case "moveUnavailable": return "This agent can’t move right now. Check the project’s cloud settings.";
     case "moveUnconfirmed": return "Cloud takeover couldn’t be confirmed. Check Team work before trying again.";
     case "repository_mismatch": return "This project doesn’t match the cloud repository. Ask the owner to check the link.";
     case "not_source": return "This Mac no longer hosts that run. Check Team work for its current host.";

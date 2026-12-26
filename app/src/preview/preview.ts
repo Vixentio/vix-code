@@ -17,7 +17,8 @@
 //                     preview/panel.ts; &tab=terminal&terminals=…
 //                     for the working one's terminals, preview/terminal.ts; &states=1 adds one that
 //                     failed, one stopped and one finished without changes, so the tree shows every state's shape)
-//   ?preview=plan     review a proposal
+//   ?preview=plan     review a proposal (&briefs=long: each agent's part in several sentences)
+//   ?preview=laneplan an agent's own plan waits (&plan=short|refused|stopping|blocked, &several=1, &plans=older: preview/lanePlan.ts)
 //   ?preview=lanes    follow an approved plan (&many=1 for seven agents, &conflict=1 blocks the credit note,
 //                     &tab=raw for the raw view (&raw=dropped|empty|unsupported|older|failed: preview/rawOutput.ts), &tab=terminal for a scripted terminal (&terminals=tabs|split|big|restored|
 //                     ended|menu|command|quote: preview/terminal.ts), &turns=1 for a lane of three
@@ -34,7 +35,8 @@
 //                     &proof=pictures|stale|none|failed|unknown|unsupported|older for proof: preview/proof.ts;
 //                     &walk=… for a walkthrough of the change (also with ?preview=race): preview/walkthrough.ts)
 //                     &app=joining|checking|settling|fixing|ready|settled|asks|broken|offline|stopped for what becomes of the
-//                     agents' work once they are done (preview/finish.ts);
+//                     agents' work once they are done, &app=failed|left for one that failed, and going on without it
+//                     (preview/finish.ts);
 //                     &tools=1 shows a review with two hunks. &tools=stale refuses the confirmation.
 //                     &revert=1|all|kept|old reverts files and hunks, and undoes it (preview/revert.ts).
 //                     &comments=1: the person's own comments from the round before, on their lines (preview/review.ts).
@@ -42,7 +44,7 @@
 //                     &start=pull: the lanes started from the person's own pull request #412, so Publish offers its head
 //                     branch (stacked) or its base; &start=branch: from origin's release/2026-12, the one branch offered;
 //                     &bases=old with either: an engine without publishBaseRefV1 (no choice, no line).
-//   ?preview=refused  without Vixentio's planner: Claude Code on this Mac thinks out loud, then its plan (&mode=auto starts it:
+//   ?preview=refused  without Vixentio's planner: Claude Code on this Mac says what it'll do, then its plan (&mode=auto starts it:
 //                     its tasks go into the panel one by one; &one=1 one agent is enough; &renew=1 the first can't renew its sign-in)
 //   ?preview=team       three viewers and a pending suggestion (&offer=1 to take the wheel)
 //   &long=1             a 40-character team name (work, cloud, cloudplan) and a 40-character bot name (localbots)
@@ -156,7 +158,8 @@ import { botsPreview, seedBots } from "./bots.ts";
 import { handleComfortIpc, seedComfort } from "./comfort.ts";
 import { localBotsOld, localBotsSharing, NORTH_PROJECT, openPreviewCard, previewLocalBots, seedLocalBots } from "./localBots.ts";
 import { previewPages, previewProfile, previewPullStatus, previewScheduled, seedPages } from "./pages.ts";
-import { finalPassPlays, finishRun } from "./finish.ts";
+import { finalPassPlays, finishRun, oneFailed } from "./finish.ts";
+import { lanePlanCommand, seedLanePlan } from "./lanePlan.ts";
 import { previewFolderTry } from "./folderTry.ts";
 import { BASE_COMMANDS, previewBase, previewBaseMerge } from "./baseSync.ts";
 import { previewMergeCommand } from "./mergeRequest.ts";
@@ -360,6 +363,8 @@ function firstRunAgents(word: string | null) {
   return previewAgents(false);
 }
 
+/** `&briefs=long`: close to the 300 characters a planner may write. */
+const longBriefs = (plan: typeof refunds) => ({ ...plan, agents: plan.agents.map((agent) => ({ ...agent, brief: `${agent.brief} Read how a full refund works today before changing it, and keep every call it makes. Amounts are in cents, rounded once at the end. An order already refunded in part offers what is left.` })) });
 const refunds = {
   status: "planned",
   title: "Partial refunds for EU orders",
@@ -476,7 +481,7 @@ const CLOUD_PLAN_PROPOSAL = {
   ],
 };
 
-/** Claude Code on this Mac working out a plan: it says what it thinks as it writes it (`plan.hereActivity`), then answers. */
+/** Claude Code on this Mac working out a plan: it says what it’s going to do as it writes it (`plan.hereActivity`), then answers. */
 async function thinkAloud(plan: string, planned: unknown) {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const say = (params: Record<string, unknown>) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan, at: Date.now(), ...params } });
@@ -487,13 +492,13 @@ async function thinkAloud(plan: string, planned: unknown) {
   };
   await wait(1_400);
   if (!planned) {
-    await write("This is one connected change: the amount, its VAT and the email all come from the same function. Splitting it would have agents waiting on each other, so one agent does all of it.");
+    await write("I’ll add partial refunds where full ones are made today, so the amount, its VAT and the email stay in step, and cover it with tests.");
     return { succeeded: true, proposal: { status: "one_agent", summary: "One agent can handle this request.", agents: [] }, costUSD: 0.01 };
   }
-  await write("I see four parts in this: the refund itself, the dialog support uses, the VAT sums and the email. Let me check where refunds are made today, so nobody ends up changing the same place.");
+  await write("Let me look at how refunds are made today first.");
   say({ kind: "progress", reads: 2 });
   await wait(900);
-  await write("Full refunds go through one server function, and both the dialog and the VAT sums call it. So the server part goes first and the other two build on it. The email only needs the final amounts, so it comes last. That’s four agents.");
+  await write("I’ll start with the refund itself on the server. Then the dialog for support and the VAT sums get built on top of it side by side, and the email follows once the amounts are final.");
   await wait(500);
   return { succeeded: true, proposal: planned, costUSD: 0.01 };
 }
@@ -1361,6 +1366,8 @@ export function installPreview(): string {
       // `&coordinate=older`: an engine without coordinateV1 (New request offers no Coordinate; preview/coordinator.ts).
       coordinate: search.get("coordinate") === "older" ? "engine" : "available",
       planHere: "available",
+      // `&plans=older`: an engine without plansV2, stopTaskV1 and retryFailedV1 (a waiting plan takes no words).
+      ...(search.get("plans") === "older" ? { plans2: "engine", stopTask: "engine", retryFailed: "engine" } : { plans2: "available", stopTask: "available", retryFailed: "available" }),
       sessionSearch: search.has("older") ? "engine" : "available",
       // `&coordinate=single`: an engine that coordinates one project only, without planAcrossV1.
       planAcross: ["older", "single"].includes(search.get("coordinate") ?? "") ? "engine" : "available",
@@ -1716,6 +1723,8 @@ export function installPreview(): string {
       if (BASE_COMMANDS.includes(command)) return previewBase(command, a.threads as string[], reviewChanges.map(({ file }) => file.path));
       if (LANE_CONFLICT_COMMANDS.includes(command)) return previewLaneConflicts(command, a, reviewChanges.map(({ file }) => file.path));
       if (command === "requests_search") return previewDiskSearch(String(a.query ?? ""));
+      const planned = scenario === "laneplan" ? lanePlanCommand(command, a, play, task) : null;
+      if (planned) return planned;
       switch (command) {
         case "attention_report":
           if (search.get("hostrun") === "quit") {
@@ -1869,8 +1878,9 @@ export function installPreview(): string {
           const proposal = scenario === "demo" ? demoPlan(String(a.instruction)) ?? refunds : reviewing ? {
             ...refunds,
             summary: "Support can refund part of an EU order by line item or amount. The customer gets a credit note and full refunds still work as before.",
-            agents: refunds.agents.slice(0, reviewChanges.length),
-          } : scenario === "plan" || scenario === "needsyou" || scenario === "lanes" || scenario === "agents" || environment ? refunds :
+            // `&app=failed|left`: the one that waits for the API too.
+            agents: ["failed", "left"].includes(search.get("app") ?? "") ? refunds.agents : refunds.agents.slice(0, reviewChanges.length),
+          } : scenario === "plan" || scenario === "needsyou" || scenario === "lanes" || scenario === "agents" || scenario === "laneplan" || environment ? search.get("briefs") === "long" ? longBriefs(refunds) : refunds :
             { status: "one_agent", summary: "One agent can handle this request.", agents: [] };
           return { interactionId: "preview-plan", proposal, model: null, promptVersion: null, redactedSecrets: 0 };
         }
@@ -1996,7 +2006,7 @@ export function installPreview(): string {
             ]);
             return { thread: a.thread, task: a.thread };
           }
-          const index = refunds.agents.findIndex((agent) => String(a.instruction).includes("Your lane: " + agent.name + "."));
+          const index = refunds.agents.findIndex((agent) => String(a.instruction).includes("Your part: " + agent.name + "."));
           if (environment) {
             const thread = String(a.thread);
             const lane = {
@@ -2026,7 +2036,7 @@ export function installPreview(): string {
             ] : plainSteps(task));
             return { thread: a.thread, task: a.thread };
           }
-          if (reviewing && String(a.instruction).includes("Your lane: Final pass")) {
+          if (reviewing && String(a.instruction).includes("Your part: Final pass")) {
             finalPassPlays(search.get("app"), String(a.thread), task, play);
             return { thread: a.thread, task: a.thread };
           }
@@ -2553,6 +2563,7 @@ async function seedScenario(store: Store, scenario: string) {
     return;
   }
   const web = projects[0]!;
+  if (scenario === "laneplan") return seedLanePlan(store, web, REFUNDS_ASK, play, task);
   if (scenario === "agents") {
     const params = new URLSearchParams(location.search);
     const stage = params.get("stage");
@@ -2603,6 +2614,7 @@ async function seedScenario(store: Store, scenario: string) {
     }
     if (scenario === "review") {
       await store.approveRequest(id);
+      if (await oneFailed(store, id, search0.get("app"), task)) return;
       const lanes = store.get().requests[id]!.lanes;
       const threads = lanes.map((lane) => lane.threadId);
       if (revertScene()) seedReverts(threads, toolChanges);

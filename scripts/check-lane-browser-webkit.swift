@@ -385,6 +385,25 @@ func lines(_ snapshot: [String: Any], _ words: String, _ count: Int = 1) -> Stri
   }
   snapshot = await op("snapshot")
   check(ref(in: snapshot, "combobox \"Plan\"") != nil, "the snapshot still reads the page at that size")
+
+  // How far it scrolls sideways at a phone's width, and because of what. A box that scrolls by itself and what the page cuts
+  // off at its edge are no reason.
+  window.setContentSize(NSSize(width: 390, height: 780))
+  let body = "document.body.innerHTML = `<a href='/budget'>Budget</a><a href='#top'>Top</a><a href='/#/guests'>Guests</a><a href='https://example.com/'>Out</a><a href='/list.csv' download>List</a>"
+  for (what, html, by, widest) in [
+    ("a page that fits", "<p>Hello</p>", 0, ""),
+    ("a table wider than the page", "<main><table class='budget wide'><tr><td style='padding:0'><div style='width:583px'>Total</div></td></tr></table></main>", -1, "table.budget"),
+    ("a table in a box that scrolls by itself", "<div style='overflow-x:auto'><table><tr><td><div style='width:583px'>Total</div></td></tr></table></div>", 0, ""),
+    ("a decoration the page cuts off", "<style>body{overflow-x:hidden}</style><div style='position:absolute;left:300px;width:400px;height:9px'></div>", 0, ""),
+  ] {
+    _ = try? await web.evaluateJavaScript(body + html + "`; document.body.style.margin = '0'")
+    try? await Task.sleep(nanoseconds: 300_000_000)
+    let seen = await op("viewport")
+    let sideways = seen["sideways"] as? Int ?? -9
+    check((by < 0 ? (190...215).contains(sideways) : sideways == by) && seen["widest"] as? String == widest, "\(what) at a phone's width", "\(seen)")
+    let linked = (seen["pages"] as? [String] ?? []).map { $0.replacingOccurrences(of: "vixcheck://app", with: "") }
+    check(linked.contains("/budget") && linked.contains("/#/guests") && linked.count == 3 && !linked.contains { $0.contains("top") }, "it links to the app's own pages", "\(linked)")
+  }
 }
 
 Task { @MainActor in

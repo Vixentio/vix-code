@@ -1,7 +1,7 @@
 import { Button, DIALOG, FIELD, SCRIM, SHEET_ACTIONS, SHEET_TEXT, SHEET_TITLE } from "@vixentio/ui";
 import { useRef, useState } from "react";
 
-import { followUpsHere } from "../model/engineFeatures.ts";
+import { followUpsHere, laneFeature } from "../model/engineFeatures.ts";
 import { messageAll } from "../model/messageAll.ts";
 import type { Request } from "../model/request.ts";
 import { useDialogFocus } from "./dialogFocus.ts";
@@ -24,7 +24,7 @@ function Sheet({ request }: { request: Request }) {
   const trap = useDialogFocus(box);
   const [text, setText] = useState("");
   const { busy, failed } = state.messaging!;
-  const { gets, not } = messageAll(request, followUpsHere(state.engine));
+  const { gets, not } = messageAll(request, followUpsHere(state.engine), laneFeature(state.engine, "plans2"));
   // After a send that reached only some, another try goes to the ones it missed.
   const to = failed ? gets.filter((lane) => failed.includes(lane.threadId)) : gets;
   const ready = !busy && !!text.trim() && to.length > 0;

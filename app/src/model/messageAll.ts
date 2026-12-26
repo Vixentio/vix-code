@@ -12,8 +12,12 @@ export interface MessageAll {
   not: { lane: Lane; why: string }[];
 }
 
-/** `followUps`: the engine adds rounds to a published pull request (`followUpsHere`). */
-export function messageAll(request: Request, followUps: boolean): MessageAll {
+/** One that hasn't begun gets the words by itself: in its first ones (`Lane.told`), or after its first turn when those are
+ *  on their way already. */
+export const hearsLater = (lane: Lane): boolean => !lane.cloud && !lane.cancelled && !lane.gone && (!lane.started || !!lane.thread?.creating);
+
+/** `followUps`: the engine adds rounds to a published pull request (`followUpsHere`). `plans`: it takes a change to a plan. */
+export function messageAll(request: Request, followUps: boolean, plans = false): MessageAll {
   const result: MessageAll = { gets: [], not: [] };
   const publication = request.publication;
   // A race that was decided goes on as its winner's alone.
@@ -23,8 +27,8 @@ export function messageAll(request: Request, followUps: boolean): MessageAll {
     const cloud = !!lane.cloud || !!lane.thread?.cloud;
     const held = cloud ? null : publication?.status === "publishing" ? `${lane.name}’s change is being published.`
       : delivered(publication) && !followUp ? `${lane.name}’s change is published.` : null;
-    if (!held && canSteer(lane, followUp)) result.gets.push(lane);
-    else result.not.push({ lane, why: held ?? steerBlocked(lane, followUp) ?? "" });
+    if (!held && canSteer(lane, followUp, plans)) result.gets.push(lane);
+    else result.not.push({ lane, why: held ?? (hearsLater(lane) ? `${lane.name} gets it ${lane.started ? "after its first turn" : "when it starts"}.` : null) ?? steerBlocked(lane, followUp, plans) ?? "" });
   }
   return result;
 }

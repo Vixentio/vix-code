@@ -66,7 +66,7 @@ export interface AgentChanges { lane: Lane; files: string[]; added: number; remo
 /** The files each agent changed, by agent. `count`: how many they are together, or null when an agent changed more than it
  *  named. */
 export function changesByAgent(request: Pick<Request, "lanes">): { agents: AgentChanges[]; count: number | null } {
-  const agents = request.lanes.flatMap((lane) => {
+  const agents = request.lanes.filter((lane) => !lane.leftOut).flatMap((lane) => {
     const files = [...new Set(lane.thread?.written ?? [])];
     const task = lane.thread?.task;
     return files.length || task?.files ? [{ lane, files, added: task?.added ?? 0, removed: task?.removed ?? 0 }] : [];

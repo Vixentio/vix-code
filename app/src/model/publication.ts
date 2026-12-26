@@ -2,7 +2,7 @@ import { cloudReviewable } from "./cloudReview.ts";
 import { changedFiles, type ChangedFile } from "./diff.ts";
 import { parsePublishPreflight, type PublishPreflight } from "./host.ts";
 import { parseBases } from "./publishBase.ts";
-import { instructionTitle, type Lane, type Request } from "./request.ts";
+import { cutShort, instructionTitle, type Lane, type Request } from "./request.ts";
 import { openQuestions } from "./thread.ts";
 import { withCloses } from "./issues.ts";
 import { pullName } from "./mergeRequest.ts";
@@ -90,8 +90,11 @@ export const neverBegan = ({ cancelled, thread }: Pick<Lane, "cancelled" | "thre
 export function reviewable(request: Request): boolean {
   return !request.cloud && request.phase === "active" && writers(request).length > 0 &&
     // One that never began doesn't hold the others back.
-    contenders(request).every(({ thread, cancelled, cloud, gone }) => neverBegan({ cancelled, thread }) || (!cloud && !cancelled && !gone && thread?.task &&
-      ["needsReview", "complete"].includes(thread.task.status) && !openQuestions(thread).length));
+    contenders(request).every((lane) => {
+      const { thread, cancelled, cloud, gone } = lane;
+      return neverBegan({ cancelled, thread }) || cutShort(lane) || (!cloud && !cancelled && !gone && thread?.task &&
+        ["needsReview", "complete"].includes(thread.task.status) && !openQuestions(thread).length);
+    });
 }
 
 /**

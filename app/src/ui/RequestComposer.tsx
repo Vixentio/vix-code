@@ -25,7 +25,7 @@ export function RequestComposer({ request }: { request: Request }) {
   const [to, setTo] = useState(PICKS);
   // After a send that reached only some, the next one goes to those it missed.
   const [missed, setMissed] = useState<string[]>([]);
-  const { gets } = messageAll(request, followUpsHere(engine));
+  const { gets } = messageAll(request, followUpsHere(engine), laneFeature(engine, "plans2"));
   const picks = replyTo(request, laneFeature(engine, "finishedApp"));
   // While they work, a reply is for every agent, unless the person says whom.
   const chosen = to === PICKS && picks === "all" ? EVERY : to;
@@ -35,6 +35,7 @@ export function RequestComposer({ request }: { request: Request }) {
   const target: Lane[] = picked ? [picked] : one === null ? [] : left.length ? left : gets;
   const cloud = target.some((lane) => lane.thread?.cloud);
   const off = target.map((lane) => attachOff({ cloud: false, engine: engine.features?.attachments, resumable: resumable(lane) })).find(Boolean) ?? null;
+  const atPlan = target.length > 0 && target.every((lane) => lane.thread?.task?.attention === "planApproval");
   const word = one !== undefined ? "Vix Code" : picked?.name ?? (left.length ? nameList.format(left.map((lane) => lane.name)) : "Every agent");
   return (
     <>
@@ -46,7 +47,7 @@ export function RequestComposer({ request }: { request: Request }) {
         onTyping={(typing) => store.typing(request.cloud?.work ?? request.id, typing)}
         draft={{ text: drafts[request.id]?.[request.id] ?? "", edit: (text) => store.editDraft(request.id, request.id, text) }}
         runOn={null}
-        placeholder={gets.length ? "Reply, or ask for a change" : "No agent takes a message now"}
+        placeholder={atPlan ? `Ask for a change to ${target.length === 1 ? "the plan" : "their plans"}` : gets.length ? "Reply, or ask for a change" : "No agent takes a message now"}
         disabled={!gets.length}
         mode={request.cloud ? undefined : request.mode}
         attach={cloud ? { off: null, pictures: GUIDANCE_PICTURES } : { off, text: textOff(engine.features?.attachmentSecrets) }}
@@ -57,8 +58,10 @@ export function RequestComposer({ request }: { request: Request }) {
         )}
         onSend={async (text, attachments) => {
           if (one === null) return store.apps.goOn(request.id, text, attachments);
-          const sent = await Promise.all(target.map((lane) => store.steer(lane.threadId, text, attachments)));
-          const failed = target.filter((_, index) => !sent[index]).map((lane) => lane.threadId);
+          const threads = target.map((lane) => lane.threadId);
+          // What every agent is told, the ones that haven't started read when they do.
+          const failed = target === gets ? await store.tellAll(request.id, text, threads, attachments)
+            : (await Promise.all(threads.map(async (thread) => await store.steer(thread, text, attachments) ? [] : [thread]))).flat();
           setMissed(failed.length < target.length ? failed : []);
           return !failed.length;
         }}

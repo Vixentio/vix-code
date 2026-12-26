@@ -67,7 +67,7 @@ test("this Mac's asks join the same list, and an ask without its details can't b
   ];
   const items = inboxItems(state({}, { incoming, tasks }, [{ id: "m1", task: "t2", author: "Jun", declineRevision: null }]));
   assert.deepEqual(items.map((item) => [item.id, item.action, item.asked]), [
-    ["move:m1", "Review move", "Jun asks to move this lane to the cloud"],
+    ["move:m1", "Review move", "Jun asks to move this agent to the cloud"],
     ["incoming:h1", "Accept", "Mira Patel asks this Mac to run in Auto"],
     ["incoming:h2", "Accept", "A teammate asks this Mac to run"],
     ["hosted:t1", "Open", "Publish held up"],

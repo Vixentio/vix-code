@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { laneStateWord } from "../src/model/request.ts";
+import { canGoOnWithout } from "../src/model/finish.ts";
+import { laneStateWord, needsYouItems, orderLanes } from "../src/model/request.ts";
+import { requestProgress } from "../src/model/requestProgress.ts";
 import { orphanRequest, parseListed, parseSaved, QUIT, reconcileLane, RESTARTED, resumable, snapshotOf, type Snapshot } from "../src/model/restore.ts";
+import { THIS_HOST } from "../src/model/words.ts";
 import { createStore, type Ports } from "../src/store.ts";
 
 const project = { id: "p1", name: "acme", root: "/work/acme" };
@@ -263,6 +266,39 @@ test("only requests this window could have written are read back", () => {
   assert.equal(request.followed, null);
   assert.equal(request.lanes[0]!.thread!.stopping, false);
   assert.deepEqual(request.lanes[0]!.thread!.items.map((item) => item.id), ["a"]);
+});
+
+test("an agent left out, and one tried again by itself, stay so; a request saved without those marks reads as before", async () => {
+  const saved = parseSaved((await savedWindow()).requests[0], 6000)!;
+  const marked = (marks: object) => {
+    const { leftOut, retried, thread } = parseSaved({ ...saved, lanes: saved.lanes.map((lane) => ({ ...lane, ...marks, thread: { ...lane.thread, again: true } })) }, 6000)!.lanes[0]!;
+    return [leftOut, retried, thread!.again];
+  };
+  assert.deepEqual(marked({ leftOut: true, retried: true }), [true, true, undefined]);
+  const told = (value: unknown) => parseSaved({ ...saved, lanes: [{ ...saved.lanes[0], told: value }] }, 6000)!.lanes[0]!.told;
+  assert.deepEqual([told(["Use tabs", 7]), told([]), told("x")], [["Use tabs"], undefined, undefined]);
+  assert.deepEqual(marked({ leftOut: "yes", retried: 1 }), [undefined, undefined, undefined]);
+  assert.deepEqual(Object.keys(saved.lanes[0]!).filter((key) => ["leftOut", "retried"].includes(key)), []);
+});
+
+test("an agent whose copy is gone has failed those that wait for its work: they don't wait forever, nor start on what isn't there", async () => {
+  const saved = parseSaved((await savedWindow()).requests[0], 6000)!;
+  const lane = saved.lanes[0]!;
+  for (const status of ["applying", "needsReview"]) {
+    const first = { ...lane, id: "core", name: "Core", gone: "copy" as const, thread: { ...lane.thread!, task: { ...lane.thread!.task!, status, state: status, files: 1 }, items: [] } };
+    const mail = { ...lane, id: "mail", name: "Mail", threadId: T2, thread: { ...first.thread, id: T2, task: { ...first.thread.task, status: "needsReview" } } };
+    const request = { ...saved, lanes: [first, mail, { ...lane, id: "page", name: "Page", threadId: "p", started: false, thread: null, dependsOnLaneIds: ["core"] }] };
+    const { readyToStart, blocked } = orderLanes(request.lanes);
+    assert.deepEqual([readyToStart, blocked.map(({ lane, blockedBy }) => [lane.name, blockedBy])], [[], [["Page", ["Core"]]]], status);
+    assert.deepEqual(needsYouItems(request).filter(({ kind }) => kind === "failed").map((item) => [item.laneName, "summary" in item && item.summary]), [["Core", `Its copy isn’t on ${THIS_HOST.inSentence} any more.`]]);
+    assert.deepEqual(requestProgress(request, undefined, true)!.stuck.map(({ name }) => name), ["Core"]);
+    assert.equal(canGoOnWithout(request, first), true);
+    assert.deepEqual(requestProgress({ ...request, lanes: [first, mail] }, undefined, true)!.stuck.map(({ name }) => name), status === "applying" ? ["Core"] : [], "nor does it build on");
+    const without = { ...request, lanes: request.lanes.map((each) => (each === first ? { ...first, leftOut: true as const } : each)) };
+    assert.deepEqual(orderLanes(without.lanes).readyToStart.map(({ name }) => name), ["Page"]);
+    assert.deepEqual(needsYouItems(without).filter(({ kind }) => kind === "failed"), []);
+    assert.deepEqual(needsYouItems({ ...request, archived: {} as never }).filter(({ kind }) => kind === "failed"), []);
+  }
 });
 
 test("the restored preview shows a lane stopped by the restart, one to review and one gone", async () => {

@@ -42,8 +42,8 @@ test("limits are whole numbers in their ranges, and the agents are the engine's 
   assert.equal(clampLimit("minutes", "soon"), 60);
   assert.deepEqual(coordinatorAgents(["codex", "cursor", "codex", "claudeCode"]), ["codex", "claudeCode"]);
   assert.deepEqual(coordinatorAgents([]), ["claudeCode"]);
-  assert.equal(limitsLine(DEFAULT_LIMITS), "Up to 4 lanes, 20 messages to its lanes and 60 minutes.");
-  assert.equal(limitsLine({ lanes: 1, messages: 1, minutes: 5 }), "Up to 1 lane, 1 message to its lanes and 5 minutes.");
+  assert.equal(limitsLine(DEFAULT_LIMITS), "Up to 4 agents, 20 messages to its agents and 60 minutes.");
+  assert.equal(limitsLine({ lanes: 1, messages: 1, minutes: 5 }), "Up to 1 agent, 1 message to its agents and 5 minutes.");
 });
 
 test("it starts, then runs with what the engine took", () => {
@@ -145,8 +145,8 @@ test("its messages reach the lane's conversation, or its queue, as from the coor
   assert.equal(request.lanes[0]!.queued!.items.length, 5);
   request = fold(request, { kind: "sent", lane: SCHEMA, text: "Sixth", delivery: "queued", deliver: "Sixth" }, T0 + 4000);
   assert.equal(request.lanes[0]!.queued!.items.length, 5);
-  assert.match((request.lanes[0]!.thread!.items.at(-1) as { text: string }).text, /couldn’t wait in this lane’s queue/);
-  assert.equal(entryWords(request.coordinator!.entries.at(-1)!, request.lanes), "Messaged Schema, but the lane couldn’t keep it");
+  assert.match((request.lanes[0]!.thread!.items.at(-1) as { text: string }).text, /couldn’t wait in this agent’s queue/);
+  assert.equal(entryWords(request.coordinator!.entries.at(-1)!, request.lanes), "Messaged Schema, but the agent couldn’t keep it");
   assert.equal(entryWords(request.coordinator!.entries[1]!, request.lanes), "Messaged Schema while it worked");
 
   // Send all now keeps "from the coordinator" only when every message is.
@@ -167,11 +167,11 @@ test("tool rows say what it did, the budget counts used against allowed, and its
     { tool: "wait", ok: true, seconds: 45 },
     { tool: "wait", ok: true, seconds: 150 },
     { tool: "stop_lane", lane: SCHEMA, ok: false, note: "That lane isn’t running." },
-    { tool: "start_lane", ok: false, note: "It reached its limit of lanes." },
+    { tool: "start_lane", ok: false, note: "It reached its limit of agents." },
   ]) request = fold(request, { kind: "tool", ...tool });
   assert.deepEqual(request.coordinator!.entries.slice(1).map((e) => entryWords(e, request.lanes)), [
-    "Read Schema", "Waited 45 s for its lanes", "Waited 3 min for its lanes", "Couldn’t stop Schema: That lane isn’t running.",
-    "Couldn’t start a lane: It reached its limit of lanes.",
+    "Read Schema", "Waited 45 s for its agents", "Waited 3 min for its agents", "Couldn’t stop Schema: That lane isn’t running.",
+    "Couldn’t start an agent: It reached its limit of agents.",
   ]);
   const c = request.coordinator!;
   assert.deepEqual(budget(c, c.startedAt + 12 * 60_000 + 59_000).minutes, { used: 12, allowed: 60 });
@@ -196,7 +196,7 @@ test("Stop keeps its lanes unless asked to stop them, and each end reads plainly
   let request: Request = { ...running, coordinator: stopping(running.coordinator!, "stop") };
   assert.deepEqual(coordinatorState(request.coordinator!), { word: "Stopping", tone: "waiting" });
   request = fold(request, { kind: "end", succeeded: false, reason: "stopped" });
-  assert.equal(endWords(request.coordinator!), "Stopped by you, with its lanes. Their changes are kept.");
+  assert.equal(endWords(request.coordinator!), "Stopped by you, with its agents. Their changes are kept.");
   assert.equal(request.coordinator!.stopping, undefined);
   assert.equal(stopAnswered(request.coordinator!, "stop", T0), request.coordinator, "the end came first");
 
@@ -219,12 +219,12 @@ test("Stop keeps its lanes unless asked to stop them, and each end reads plainly
     assert.equal(coordinatorState(ended).tone, "failed", reason);
   }
   const done = fold(running, { kind: "end", succeeded: true, summary: "Both lanes are ready for review." }).coordinator!;
-  assert.equal(endWords(done), "Finished. Its lanes keep their work for you to review.");
+  assert.equal(endWords(done), "Finished. Its agents keep their work for you to review.");
   assert.equal(done.end?.summary, "Both lanes are ready for review.");
   assert.deepEqual(coordinatorState(done), { word: "Done", tone: "done" });
 
   const restarted = stoppedByRestart(running.coordinator!, T0 + 9);
-  assert.equal(endWords(restarted), "Stopped when the engine restarted. Its lanes are kept.");
+  assert.equal(endWords(restarted), "Stopped when the engine restarted. Its agents are kept.");
   assert.equal(stoppedByRestart(restarted, T0 + 99), restarted);
 });
 

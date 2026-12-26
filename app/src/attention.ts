@@ -73,11 +73,13 @@ function signature(event: NoticeEvent | null, ids: string[]) {
 
 export function requestSignal(request: Request, rewindBlocked: (thread: string) => boolean = () => false,
   ships: readonly Ship[] = []): Signal {
-  const items = needsYouItems(request);
+  // One that is being tried again by itself has neither failed nor finished.
+  const again = request.lanes.some((lane) => lane.thread?.again);
+  const items = needsYouItems(request).filter((item) => item.kind !== "failed" || !request.lanes.some((lane) => lane.threadId === item.threadId && lane.thread?.again));
   const urgent = items.filter((item) => URGENT.has(item.kind)).map((item) => item.id);
   if (visiblePublication(request)?.status === "blocked") urgent.push(`${request.id}:publish`);
   const finish = finishOf(request);
-  if (finish?.phase === "needsYou" && !request.publication) urgent.push(`${request.id}:finish:${finish.of}`);
+  if (finish?.phase === "needsYou" && !request.publication && !again) urgent.push(`${request.id}:finish:${finish.of}`);
   for (const lane of request.lanes) if (lane.started && rewindBlocked(lane.threadId)) urgent.push(`${lane.threadId}:rewind`);
   for (const ship of ships) {
     if (ship.request === request.id && (ship.phase === "stopped" || ship.phase === "paused")) urgent.push(`${ship.url}:${ship.phase}:${ship.rounds}`);
@@ -87,7 +89,7 @@ export function requestSignal(request: Request, rewindBlocked: (thread: string) 
   const coordinating = coordinatorActive(request);
   const working = coordinating || stages.some((stage) => stage === "running") || making(request.finish);
   // A lane that hasn't started yet but will (or the planner still at work) means the request isn't finished.
-  const unfinished = working || request.phase === "planning" || stages.some((stage) => stage === "waiting" || stage === "ready");
+  const unfinished = working || again || request.phase === "planning" || stages.some((stage) => stage === "waiting" || stage === "ready");
   // A fork waiting for its first message has no agent on this computer yet, and a plan waiting for approval is kept as it
   // is: quitting stops nothing of them.
   const atRest = (thread: Thread | null) => !!thread && ((thread.forkWaiting && !thread.task) || (thread.task?.attention === "planApproval" && !openQuestions(thread).length));

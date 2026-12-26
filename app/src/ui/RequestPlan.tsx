@@ -1,7 +1,7 @@
 import { useWindow } from "@vixentio/ui/window";
 import { Button, OBJECT, PICKER_SM, Segmented, Select, StateGlyph, StatusDot, type Tone } from "@vixentio/ui";
-import { ArrowUpRight, ChevronDown, Cloud, Laptop } from "lucide-react";
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { ArrowUpRight, ChevronDown, ChevronRight, Cloud, Laptop } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   CAP_RANGE, CREDIT_NAME, formatVix, modelLabel, modelsForBackend, PLAN_BACKENDS, planAddsIntegration,
@@ -18,7 +18,7 @@ import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
 import { PlanThinking, Said } from "./PlanThinking.tsx";
 import { Tries } from "./RunProgress.tsx";
-import { byTask, planReason } from "../model/plan.ts";
+import { byTask, planReason, type PlannedAgent } from "../model/plan.ts";
 import { useAppeared } from "./motion.ts";
 import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
@@ -58,10 +58,37 @@ export function useActionKeys(enabled: boolean) {
   return actions;
 }
 
+/** Who goes first and who then works at the same time, from who waits for whom. */
+export function wavesOf<A extends Pick<PlannedAgent, "name" | "dependsOn">>(agents: readonly A[]): { label: string; agents: A[] }[] {
+  const waves: A[][] = [];
+  for (let left = [...agents]; left.length;) {
+    const ready = left.filter(({ dependsOn }) => !left.some(({ name }) => dependsOn.includes(name)));
+    // Agents that wait for each other would never come up.
+    waves.push(ready.length ? ready : left);
+    left = ready.length ? left.filter((agent) => !ready.includes(agent)) : [];
+  }
+  return waves.map((wave, index) => ({ agents: wave, label: waves.length === 1 ? "All at the same time" : `${index ? "Then" : "First"}${wave.length > 1 ? ", at the same time" : ""}` }));
+}
+
+/** A brief longer than this takes more than two lines. */
+const BRIEF = 140;
+
+/** What a long plan folds away, one press away. */
+export function WholePlan({ open, toggle, controls }: { open: boolean; toggle: () => void; controls: string }) {
+  return (
+    <button type="button" aria-expanded={open} aria-controls={controls} onClick={toggle} className="-ml-1 flex h-6 shrink-0 items-center gap-1 rounded-control pr-1.5 pl-1 text-xs text-fg-secondary hover:bg-hover hover:text-fg">
+      <ChevronRight size={14} aria-hidden className={`shrink-0 text-fg-tertiary transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />
+      {open ? "Show less" : "Show the whole plan"}
+    </button>
+  );
+}
+
 export function RequestPlan({ request }: { request: Request }) {
   const [state, store] = useStore();
   const { proposal, phase, id } = request;
   const actions = useActionKeys(phase === "awaitingApproval");
+  const [whole, setWhole] = useState(false);
+  const list = useId();
   useAgents(phase === "awaitingApproval");
   // The plan moves in once when it arrives, not when the request opens.
   const planArrived = useAppeared(!!proposal);
@@ -132,7 +159,12 @@ export function RequestPlan({ request }: { request: Request }) {
     access: accessForSelected,
   });
 
-  if (phase === "cancelled") return <li className="message text-fg-secondary">Plan cancelled.</li>;
+  if (phase === "cancelled") return (
+    <li className="message">
+      <p className="text-fg-secondary">Plan cancelled.</p>
+      {!request.cloud && <Button className="mt-3" onClick={() => void store.retryPlan(id)}>Try again</Button>}
+    </li>
+  );
   if (phase === "failed") return (
     <li className="message">
       <p role="status" className="text-fg-secondary">{request.planError?.message}</p>
@@ -146,6 +178,7 @@ export function RequestPlan({ request }: { request: Request }) {
   const isCloudApproval = phase === "awaitingApproval" && host === "cloud";
   const isLocalApproval = phase === "awaitingApproval" && host === "local";
   const plannedAgents = proposal?.status === "planned" ? proposal.agents : [];
+  const folds = plannedAgents.some(({ brief }) => brief.length > BRIEF), folded = folds && !whole;
   const addsIntegration = isCloudApproval && planAddsIntegration(plannedAgents);
   const writerNames = plannedAgents.filter((a) => a.writes).map((a) => a.name);
   const defaultCapVix = Math.round((accessForSelected?.defaultCapMilli ?? CAP_RANGE.default * 1000) / 1000);
@@ -156,9 +189,10 @@ export function RequestPlan({ request }: { request: Request }) {
   const agentCountLabel = isCloudApproval && addsIntegration ? plannedAgents.length + 1 : plannedAgents.length;
   const hasCustomCaps = Object.values(agentSettings).some((entry) => Boolean(entry.cap?.trim()));
   const unusableRow = isLocalApproval && plannedAgents.some((agent) => !agentState(laneAgentChoice(request, agent.slug).agent, state.agents, request.mode).usable);
-  const approveDisabled = host === "cloud"
-    ? (state.startingCloud || !runOn.cloud.enabled || !!capResult.problem)
-    : !runOn.local.enabled || unusableRow;
+  const onItsWay = state.startingCloud?.request === id;
+  const approveDisabled = onItsWay || (host === "cloud"
+    ? (!!state.startingCloud || !runOn.cloud.enabled || !!capResult.problem)
+    : !runOn.local.enabled || unusableRow);
 
   const updateAgentSetting = (slug: string, patch: Partial<PlanAgentCloudSettings>) => {
     store.clearCloudApprovalError(id);
@@ -209,9 +243,10 @@ export function RequestPlan({ request }: { request: Request }) {
             {phase === "awaitingApproval" && <PlanHeading title="Plan" count={`${agentCountLabel} ${agentCountLabel === 1 ? "agent" : "agents"}`}><PlanCost request={request} /></PlanHeading>}
             {phase === "awaitingApproval" ? (
               // The proposal waiting for Approve is one object: its agents as rows, then where it runs and the buttons.
-              <div className={`${OBJECT} mt-1 px-4 pb-3`}>
-                <ol className="divide-y divide-hairline">
-                  {byTask(proposal.agents).flatMap(({ task, agents }) => agents.map((agent, index) => ({ agent, task, on: agents.length, index }))).map(({ agent, task, on, index }) => {
+              <div className={`${OBJECT} mt-1 px-4`}>
+                <ol id={list} className="divide-y divide-hairline **:scroll-mb-16">
+                  {wavesOf(proposal.agents).flatMap(({ label, agents: wave }, at, waves) => byTask(wave).flatMap(({ task, agents }) =>
+                    agents.map((agent, index) => ({ agent, task, on: agents.length, index, label: agent === wave[0] && label, before: waves[at - 1]?.agents ?? [] })))).map(({ agent, task, on, index, label, before }) => {
                     const setting = agentSettings[agent.slug] ?? {};
                     const backend: PlanBackend = setting.backend ?? "claude-code";
                     const availableModels = modelsForBackend(backend, accessForSelected);
@@ -221,6 +256,7 @@ export function RequestPlan({ request }: { request: Request }) {
                     const localState = agentState(local.agent, state.agents, request.mode);
                     return (
                       <Fragment key={agent.slug}>
+                      {label && <li className="border-b-0 pt-3 text-xs text-fg-secondary">{label}</li>}
                       {on > 1 && index === 0 && <li className="flex items-baseline gap-2 border-b-0 pt-3">
                         <strong className="min-w-0 flex-1 font-semibold">{task}</strong>
                         <span className="shrink-0 text-xs text-fg-secondary">{on} agents</span>
@@ -232,9 +268,11 @@ export function RequestPlan({ request }: { request: Request }) {
                             <strong className="font-medium">{agent.name}</strong>
                             <span className="ml-auto shrink-0 text-xs text-fg-secondary">{agent.writes ? "Writes" : "Read only"}</span>
                           </div>
-                          <Markdown text={agent.brief} />
-                          <p className="mt-0.5 text-xs text-fg-secondary">
-                            {[agent.dependsOn.length ? "Waits for " + agent.dependsOn.join(", ") : "", ...agent.areas].filter(Boolean).join(" · ")}
+                          <div className={folded ? "line-clamp-2" : undefined}><Markdown text={agent.brief} /></div>
+                          <p className="mt-0.5 text-xs text-fg-secondary empty:hidden">
+                            {/* Said only where the heading over it doesn't: it waits for some of those before it, or for earlier ones. */}
+                            {[agent.dependsOn.length && (agent.dependsOn.length !== before.length || before.some(({ name }) => !agent.dependsOn.includes(name))) ? "Waits for " + agent.dependsOn.join(", ") : "",
+                              ...(folded ? [] : agent.areas)].filter(Boolean).join(" · ")}
                           </p>
                           {isLocalApproval && (
                             <div className="mt-1.5 -ml-1.5 flex flex-wrap items-center gap-1 text-xs text-fg-secondary">
@@ -306,6 +344,7 @@ export function RequestPlan({ request }: { request: Request }) {
                     </li>
                   )}
                 </ol>
+                {folds && <div className="border-t border-hairline py-2"><WholePlan open={whole} toggle={() => setWhole(!whole)} controls={list} /></div>}
                 {isCloudApproval && (
                   <div className="mt-3 border-t border-hairline pt-3 text-xs">
                     {checkingAccess ? (
@@ -325,7 +364,8 @@ export function RequestPlan({ request }: { request: Request }) {
                   </div>
                 )}
                 {host === "local" && !!proposal.tries?.length && <div className="border-t border-hairline pt-2 pb-3 text-xs text-fg-secondary"><Tries request={request} /></div>}
-                <div className="-mx-4 flex flex-wrap items-center justify-end gap-2 border-t border-hairline px-4 pt-3" ref={actions}>
+                {/* However long the plan is, its answers stay in view under it. */}
+                <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 rounded-b-card border-t border-hairline bg-surface-raised px-4 py-3" ref={actions}>
                   <div className="mr-auto flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
                     <Segmented label="Run plan on" value={host} onChange={(next) => { setHostChoice(next); store.clearCloudApprovalError(id); }}
                       options={[
@@ -348,7 +388,7 @@ export function RequestPlan({ request }: { request: Request }) {
                       </span>
                     )}
                   </div>
-                  <Button variant="plain" disabled={state.startingCloud} onClick={() => store.cancelRequest(id)}>Cancel</Button>
+                  <Button variant="plain" disabled={onItsWay} onClick={() => store.cancelRequest(id)}>Cancel</Button>
                   <Button
                     variant="primary"
                     data-key="a"
@@ -363,12 +403,12 @@ export function RequestPlan({ request }: { request: Request }) {
                       }
                     }}
                   >
-                    {state.startingCloud && host === "cloud" ? "Starting…" : <>Approve <kbd>A</kbd></>}
+                    {onItsWay ? "Starting…" : <>Approve <kbd>A</kbd></>}
                   </Button>
                 </div>
-                {isLocalApproval && engineBlocked && <p role="status" className="mt-3 text-xs text-fg-secondary">{engineBlocked}</p>}
+                {isLocalApproval && engineBlocked && <p role="status" className="pb-3 text-xs text-fg-secondary">{engineBlocked}</p>}
                 {host === "cloud" && request.cloudApprovalError && (
-                  <div role="alert" className="mt-3 flex flex-wrap items-center gap-3 text-xs text-danger">
+                  <div role="alert" className="flex flex-wrap items-center gap-3 pb-3 text-xs text-danger">
                     <p className="min-w-0 flex-1">{request.cloudApprovalError.message}</p>
                     {hasCustomCaps && CAP_REFUSAL_REASONS.has(request.cloudApprovalError.reason) && (
                       <Button variant="quiet" onClick={resetCaps}>Use default caps</Button>

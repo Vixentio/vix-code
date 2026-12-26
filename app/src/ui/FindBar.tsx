@@ -299,7 +299,7 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
   if (!open) return <span ref={anchor} hidden />;
   const count = findCount(query, matches.length, shown);
   return (
-    <search ref={bar} aria-label="Find in this lane"
+    <search ref={bar} aria-label="Find in this agent"
       className="absolute top-2 right-4 z-10 flex items-center gap-0.5 rounded-panel border border-edge bg-surface-raised py-1 pr-1 pl-2.5 shadow-raised"
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
@@ -307,7 +307,7 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
       }}>
       <span ref={anchor} hidden />
       <Search size={14} className="shrink-0 text-fg-tertiary" aria-hidden />
-      <input ref={input} type="search" value={text} aria-label="Find in this lane" placeholder="Find in this lane"
+      <input ref={input} type="search" value={text} aria-label="Find in this agent" placeholder="Find in this agent"
         title="Finds in the conversation. Diffs have their own tab." spellCheck={false} autoComplete="off"
         className="h-7 w-48 bg-transparent px-2 text-[13px] text-fg outline-none placeholder:text-fg-tertiary"
         onChange={(event) => setText(event.target.value)}

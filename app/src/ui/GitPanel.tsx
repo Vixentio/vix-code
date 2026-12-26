@@ -200,7 +200,7 @@ export function GitPanel({ thread, gone, active }: { thread: Thread; gone: boole
         })}</ul>
         {entries.length > limit && <Button size="sm" variant="plain" className="mx-3 mt-1" onClick={() => more(limit + 100)}>Show more</Button>}
       </section>}
-      {status && !gone && <section aria-label="Lane copy" className="mx-4 mt-4 space-y-2 border-t border-hairline pt-4 text-xs text-fg-secondary">
+      {status && !gone && <section aria-label="Agent’s copy" className="mx-4 mt-4 space-y-2 border-t border-hairline pt-4 text-xs text-fg-secondary">
         <h3 className={TITLE}>The agent’s copy</h3>
         {request && page?.state === "merged" ? <>
           <p>Pull request #{page.number} merged.</p><ArchiveOffer request={request.id} number={page.number} />
@@ -209,7 +209,7 @@ export function GitPanel({ thread, gone, active }: { thread: Thread; gone: boole
           {active && <p>Wait for the agent to finish before updating its copy.</p>}
           {confirm === "sync" ? <>
             <p>Fast-forward this copy from origin. Overlapping edits or diverged history can block the update.</p>
-            <Button size="sm" disabled={locked || active} onClick={() => change({ kind: "sync", lane: thread.id, base: current }, "Updated the lane copy.")}>Update copy</Button>
+            <Button size="sm" disabled={locked || active} onClick={() => change({ kind: "sync", lane: thread.id, base: current }, "Updated the agent’s copy.")}>Update copy</Button>
             <Button size="sm" variant="quiet" onClick={() => ask(null)}>Cancel</Button>
           </> : <Button size="sm" variant="quiet" disabled={locked || active} onClick={() => ask("sync")}>Bring in the latest base</Button>}
         </> : <p>Base branch unavailable.</p>}

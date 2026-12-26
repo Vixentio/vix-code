@@ -66,7 +66,7 @@ test("a review that didn't finish says why in plain words, and invents no findin
   assert.deepEqual(empty.findings, []);
   assert.equal(reviewActivity(reviewing, end({ reason: "usageLimited" })).problem, "Claude Code’s usage limit was reached. Review again later.");
   assert.equal(reviewActivity(reviewing, end({ reason: "somethingNew" })).problem, "The review couldn’t finish.");
-  assert.equal(reviewRefused(reviewStarting("agent", null), "aiReviewUnavailable", "x").problem, "AI review works with Claude Code lanes.");
+  assert.equal(reviewRefused(reviewStarting("agent", null), "aiReviewUnavailable", "x").problem, "AI review works with Claude Code agents.");
   assert.equal(reviewRefused(reviewStarting("agent", null), "reviewPreferencesSecret", "x").problem?.startsWith("Your review preferences look like"), true);
   assert.equal(reviewRefused(reviewStarting("agent", null), "other", "The engine said this.").problem, "The engine said this.");
   assert.equal(reviewEngineStopped(reviewing).status, "failed");
@@ -227,7 +227,7 @@ test("a refused review says why, and a review on its way ends when the engine st
     },
   });
   await refusing.store.aiReviews.start(refusing.thread, { scope: "agent" });
-  assert.equal(refusing.store.get().aiReviews[refusing.thread]?.problem, "AI review works with Claude Code lanes.");
+  assert.equal(refusing.store.get().aiReviews[refusing.thread]?.problem, "AI review works with Claude Code agents.");
 
   const { store, thread } = await started();
   await store.aiReviews.start(thread, { scope: "agent" });

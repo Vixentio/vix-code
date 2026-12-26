@@ -352,7 +352,7 @@ interface WatchOptions extends WatchTimers {
   newID(): string;
 }
 
-const TERMINAL_RUN_STATES = new Set(["finished", "failed", "lost", "stopped"]);
+export const TERMINAL_RUN_STATES = new Set(["finished", "failed", "lost", "stopped"]);
 
 /** Picks the active (or latest) cloud run for a planned agent from `runSnapshot.runs`. */
 export function findAgentRun(runs: readonly unknown[], agentId: string): Row | null {

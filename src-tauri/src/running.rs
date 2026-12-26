@@ -290,7 +290,7 @@ pub(crate) async fn running_open(terminals: State<'_, Arc<Terminals>>, lane: Uui
         .iter()
         .any(|row| row.lane == lane && row.ports.contains(&port))
     {
-        return Err(Failure::new("portClosed", "Nothing in this lane listens on that port any more."));
+        return Err(Failure::new("portClosed", "Nothing this agent runs listens on that port any more."));
     }
     if crate::publish::system_open(&format!("http://localhost:{port}/")).await {
         Ok(())

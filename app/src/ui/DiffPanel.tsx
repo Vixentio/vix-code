@@ -405,7 +405,7 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
       store.checkpoints.reverted(thread, { ...edit, turn: number });
       setViewed(all => { const next = { ...all }; delete next[key]; return next; });
       setRevertedIn(thread);
-      if (!follows) setResult({ key, message: hunk === null ? "File reverted in the lane’s copy." : "Hunk reverted in the lane’s copy.", error: false });
+      if (!follows) setResult({ key, message: hunk === null ? "File reverted in the agent’s copy." : "Hunk reverted in the agent’s copy.", error: false });
       if (comparing || follows) setRefresh(value => value + 1);
     } catch (error) {
       store.checkpoints.reverting(thread, false);
@@ -496,7 +496,7 @@ export function DiffPanel({ thread, requestId, integration, cloud, whole, commen
     {scope === "turn" && !turn && (
       <p className={`py-3 text-xs text-fg-secondary ${open ? "px-3" : "px-5"}`}>
         {checkpoints?.unsupported ? "This engine doesn’t keep checkpoints. Update Vix Code to see one turn’s changes."
-          : checkpoints?.turns?.reason === "checkpointsUnavailable" ? "Checkpoints aren’t available for this lane, so its turns can’t be shown apart."
+          : checkpoints?.turns?.reason === "checkpointsUnavailable" ? "Checkpoints aren’t available for this agent, so its turns can’t be shown apart."
           : "No checkpoint yet. A turn’s changes show here once it ends."}
       </p>
     )}

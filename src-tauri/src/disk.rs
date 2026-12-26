@@ -57,7 +57,7 @@ pub(crate) struct CopyDisk {
 }
 
 fn unavailable() -> Failure {
-    Failure::new("copyUnavailable", "This lane's copy isn't available.")
+    Failure::new("copyUnavailable", "This agent's copy isn't available.")
 }
 
 /// A full commit id, as git and GitHub write one.

@@ -19,7 +19,7 @@ export const withheldHere = (status: Status, feature: EngineFeature) => unavaila
 export const NOT_ON_WINDOWS: Record<EngineFeature, string> = {
   hosting: "Hosting isn’t available on Windows yet.",
   publish: "Publish isn’t available on Windows yet.",
-  move: "Moving a lane to the cloud isn’t available on Windows yet.",
+  move: "Moving an agent to the cloud isn’t available on Windows yet.",
   publishFollowUp: "Adding to a pull request isn’t available on Windows yet.",
   publishBaseRef: "Choosing where a pull request goes isn’t available on Windows yet.",
   updateBranch: "Updating a pull request’s branch here isn’t available on Windows yet.",

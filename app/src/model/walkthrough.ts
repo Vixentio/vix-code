@@ -354,9 +354,9 @@ const END_WORDS: Record<string, string> = {
 /** Why a walkthrough couldn't start, in plain words. */
 export function refusalWords(reason: string, message: string): string {
   switch (reason) {
-    case "aiReviewUnavailable": return "Walkthroughs work with Claude Code lanes.";
-    case "aiReviewBusy": return "A review is already running in this lane. Stop it or wait for it to finish.";
-    case "threadNotFound": return "This lane isn’t running in the engine any more, so its change can’t be explained.";
+    case "aiReviewUnavailable": return "Walkthroughs work with Claude Code agents.";
+    case "aiReviewBusy": return "A review is already running here. Stop it or wait for it to finish.";
+    case "threadNotFound": return "This agent isn’t running in the engine any more, so its change can’t be explained.";
     case "emptyChange": return NOTHING_TO_EXPLAIN;
     case "protocolMismatch": return "Update the engine to have your agent explain a change.";
     default: return message || "The walkthrough couldn’t start.";

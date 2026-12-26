@@ -156,7 +156,7 @@ export function Suggestions({ steering, thread, request, notes = [] }: { steerin
         <CardState word={statusWords.received} context={who} />
         <p className="selectable mt-2.5 text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere">{item.body}</p>
         {steering.canDecide && <div className="mt-3 flex flex-wrap items-center gap-2">
-          {item.body === moveText ? <span className="text-xs text-fg-secondary">Only the person hosting this lane can move it.</span> :
+          {item.body === moveText ? <span className="text-xs text-fg-secondary">Only the person hosting this agent can move it.</span> :
             <Button variant="primary" disabled={busy || team?.busy} onClick={() => void decide(item.id, item.revision, true)}>Accept</Button>}
           <Button variant="quiet" disabled={busy || team?.busy} onClick={() => void decide(item.id, item.revision, false)}>Dismiss</Button>
         </div>}

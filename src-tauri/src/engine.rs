@@ -479,7 +479,7 @@ fn check_request(method: &str, params: &Value, lane_base: bool) -> Result<(), Fa
     if method == "thread.start" && params.get("after").is_some() && !lane_base {
         return Err(Failure::new(
             "protocolMismatch",
-            "Update the engine to start a lane with earlier changes.",
+            "Update the engine to start an agent with earlier changes.",
         ));
     }
     Ok(())
@@ -1590,6 +1590,8 @@ sleep 300
         engine.lanes_changed(1);
         let (first, second) = tokio::join!(engine.restart(), engine.restart());
         assert!(first.is_ok() && second.is_ok(), "{first:?} {second:?}");
+        // The new one first: until it's there, "ready" may still be the old one's.
+        fake::wait_until(|| fake.starts() == 2).await;
         fake::wait_for(&engine, |s| s.state == "ready").await;
         tokio::time::sleep(Duration::from_millis(300)).await;
         assert_eq!(fake.starts(), 2, "one new engine, not two");
@@ -1666,7 +1668,7 @@ sleep 300
                 // Lane controls are never withheld by platform: missing is an older engine everywhere.
                 "sideChat":"available","fork":"engine","pause":"available","usage":"engine","bots":"engine","connectors":"engine",
                 "attachments":"engine","attachmentSecrets":"engine","publishFollowUp":missing,"baseRef":"engine","publishBaseRef":missing,"updateBranch":missing,"syncBase":missing,"laneConflicts":missing,"macReview":missing,"projectRuns":"engine","startProgress":"engine","restorePatch":"engine",
-                "agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","lineAuthors":"engine","laneFolders":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":missing,"pushOnlyPublish":missing,"ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"
+                "agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":missing,"pushOnlyPublish":missing,"ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"
             })
         );
         engine.restart().await.unwrap();

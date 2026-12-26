@@ -131,9 +131,9 @@ export function sideActivity(chat: SideChat, activity: SideActivity): SideChat {
 /** Why a side chat couldn't start, in plain words. */
 export function sideRefusalWords(refusal: Refusal): string {
   switch (refusal.reason) {
-    case "sideChatUnavailable": return "Side chats work with Claude Code lanes.";
-    case "sideChatBusy": return "A side chat is already answering in this lane. Stop it or wait for its answer.";
-    case "threadNotFound": return "This lane isn’t running in the engine any more, so it can’t answer a side chat.";
+    case "sideChatUnavailable": return "Side chats work with Claude Code agents.";
+    case "sideChatBusy": return "A side chat is already answering here. Stop it or wait for its answer.";
+    case "threadNotFound": return "This agent isn’t running in the engine any more, so it can’t answer a side chat.";
     case "invalidInput":
     case "invalidParams": return `Ask in ${SIDE_QUESTION_LIMIT.toLocaleString("en-US")} characters or fewer.`;
     default: return refusal.message || "The side chat couldn’t start.";
@@ -146,8 +146,8 @@ export function sideEndWords(reason: string | null): string {
     case "timedOut": return "The answer took too long, so it stopped. Ask something narrower.";
     case "notSignedIn": return "Claude Code isn’t signed in on this computer. Check its sign-in in Settings › AI accounts, then ask again.";
     case "usageLimited": return "Claude Code reached its usage limit. Ask again when it resets.";
-    case "modelUnavailable": return "The lane’s model isn’t available to Claude Code right now.";
-    case "guardViolation": return "The answer stopped: a side chat may only read the lane’s copy.";
+    case "modelUnavailable": return "The agent’s model isn’t available to Claude Code right now.";
+    case "guardViolation": return "The answer stopped: a side chat may only read the agent’s copy.";
     case "agentUnavailable": return "Claude Code couldn’t start for the side chat.";
     default: return "The side chat couldn’t finish.";
   }
@@ -192,7 +192,7 @@ export function pauseRefusalWords(refusal: Refusal): string {
   switch (refusal.reason) {
     case "notRunning":
     case "wrongState": return "The agent isn’t working, so there’s nothing to pause.";
-    default: return refusal.message || "The lane couldn’t be paused.";
+    default: return refusal.message || "The agent couldn’t be paused.";
   }
 }
 
@@ -263,10 +263,10 @@ export function forkRefusalWords(refusal: Refusal, agent: AgentKind): string {
   switch (refusal.reason) {
     case "teamLane": return "A team request can’t be forked here: its review is the team’s.";
     case "checkpointNotFound": return "That turn’s checkpoint isn’t kept any more. Choose a later turn.";
-    case "checkpointsUnavailable": return "This lane has no checkpoints to fork from.";
+    case "checkpointsUnavailable": return "This agent has no checkpoints to fork from.";
     case "forkTooLarge": return "That turn changed too much to start a new request from.";
-    case "copyFailed": return "Vix Code couldn’t make a copy of the lane for the fork.";
-    case "threadNotFound": return "This lane isn’t running in the engine any more.";
+    case "copyFailed": return "Vix Code couldn’t copy the agent’s files for the fork.";
+    case "threadNotFound": return "This agent isn’t running in the engine any more.";
     case "agentNotInstalled":
     case "agentNeedsUpdate":
     case "agentNeverAsks":

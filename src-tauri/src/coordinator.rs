@@ -76,7 +76,7 @@ pub(crate) fn agent_words(agents: Option<&[String]>) -> Result<Vec<String>, Fail
 /// The limits as the engine takes them, every one said: absent ones are the defaults, present ones whole numbers within
 /// their range. Anything else (another key, a fraction, a word) is refused.
 pub(crate) fn limit_words(limits: Option<&Value>) -> Result<Value, Failure> {
-    let refused = || Failure::invalid("Choose up to 8 lanes, up to 50 messages and 5 to 240 minutes.");
+    let refused = || Failure::invalid("Choose up to 8 agents, up to 50 messages and 5 to 240 minutes.");
     let given = match limits {
         None | Some(Value::Null) => Map::new(),
         Some(Value::Object(given)) => given.clone(),
@@ -128,7 +128,7 @@ pub(crate) fn stop_params(coordinator: Uuid, lanes: Option<&str>) -> Result<Valu
     let lanes = match lanes {
         None => "keep",
         Some(word @ ("keep" | "stop")) => word,
-        Some(_) => return Err(Failure::invalid("Choose whether its lanes keep working.")),
+        Some(_) => return Err(Failure::invalid("Choose whether its agents keep working.")),
     };
     Ok(json!({ "coordinator": coordinator, "lanes": lanes }))
 }
@@ -551,7 +551,7 @@ mod tests {
             .coordinate(&nowhere(), coordinator, record, json!({}), None)
             .await
             .unwrap_err();
-        assert_eq!(refused, Failure::new("protocolMismatch", "Update the engine to coordinate lanes."));
+        assert_eq!(refused, Failure::new("protocolMismatch", "Update the engine to coordinate agents."));
         let refused = session.coordinator_stop(stop_params(coordinator, None).unwrap()).await.unwrap_err();
         assert_eq!(refused.reason, "protocolMismatch");
         assert!(requests.lock().unwrap().is_empty());

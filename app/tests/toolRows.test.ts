@@ -47,6 +47,11 @@ test("a line of steps says what was done in plain words, never a command", () =>
   assert.equal(stepsWords(steps("Run git status", "Use mcp__supabase__query_logs", "Use mcp__supabase__list_tables")), "Ran a command, used Supabase 2 times");
   assert.equal(stepsWords(steps("Use WebSearch", "Use WebSearch", "Update its plan")), "Searched the web 2 times, updated its to-do list");
   assert.equal(stepNow(steps("Read a.ts", "Edit src/b.ts").rows.at(-1)!), "Editing b.ts");
+  assert.equal(stepsWords(steps("Edit a.css", "Open a page in the browser")), "Edited a.css, opened a page in the browser");
+  assert.equal(stepsWords(steps("Go to a page in the browser", "Look at the page", "Edit a.css", "Click on the page", "Click on the page", "Take a picture of the page")),
+    "Tried it in the browser, edited a.css", "many steps in the browser are one thing it did");
+  assert.equal(stepsWords(steps("Open a page in the browser", "Change the page’s width", "Take a picture of the page")), "Looked at it in the browser");
+  assert.equal(stepNow(steps("Click on the page").rows.at(-1)!), "Clicking on the page");
 });
 
 test("a command is said by what it was for: the agent's own words first, then what the program does", () => {
@@ -85,7 +90,9 @@ test("the verb says only what happened", () => {
   assert.equal(toolVerb("Edit", "Failed"), "Edit");
   assert.equal(toolVerb("Run", "Failed"), "Ran");
   assert.equal(toolVerb("Run", "Denied"), "Run");
-  assert.equal(toolVerb("Look at the page", "Done"), "Look at the page");
+  assert.equal(toolVerb("Look at the page", "Done"), "Looked at the page");
+  assert.equal(toolVerb("Look at the page", "Running"), "Looking at the page");
+  assert.equal(toolVerb("Look at the page", "Denied"), "Look at the page");
   assert.equal(sharedOutcome(["Done", "Failed"]), "Done");
   assert.equal(sharedOutcome(["Denied", "Denied"]), "Denied");
   assert.equal(troubles(["Done", "Failed", "Denied"]), "1 failed, 1 denied");

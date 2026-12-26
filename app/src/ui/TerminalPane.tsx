@@ -197,7 +197,7 @@ export default function TerminalPane({ lane, name, agentWorking, agents = null, 
               onChange={(event) => setCommand({ text: event.target.value, error: null })}
               onKeyDown={(event: KeyboardEvent) => { if (event.key === "Escape") { event.preventDefault(); setCommand(null); } }} />
             <p className={`mt-1 text-xs ${command.error ? "text-danger" : "text-fg-tertiary"}`} role={command.error ? "alert" : undefined}>
-              {command.error ?? "Runs in its own tab in this lane’s copy, as you. Words aren’t expanded and nothing is piped."}
+              {command.error ?? "Runs in its own tab in this agent’s copy, as you. Words aren’t expanded and nothing is piped."}
             </p>
           </div>
           <Button size="sm" variant="primary" type="submit" disabled={!command.text.trim()}>Run</Button>
@@ -210,7 +210,7 @@ export default function TerminalPane({ lane, name, agentWorking, agents = null, 
         <Said owner={lane} terminals={terminals} note={said} />
         <div className="border-t border-hairline px-6 py-4 text-[13px]">
           <p className="max-w-[56ch] text-fg-secondary">
-            Open your own shell in this lane’s copy of the project. Commands you type run as you on {THIS_HOST.inSentence}.
+            Open your own shell in this agent’s copy of the project. Commands you type run as you on {THIS_HOST.inSentence}.
             Vix Code never types here for you.
           </p>
           <Button className="mt-3.5" disabled={terminals.opening} onClick={wheel}>

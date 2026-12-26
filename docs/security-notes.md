@@ -641,9 +641,14 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
   - `diagnostics_preview` and `diagnostics_export` take nothing from the webview. Both emit the same plain-text report
     from allowlisted fields only: app, engine and OS versions, engine state/reaper/restart/capabilities, sanitized
     agent names and versions from `agents.list`, and recent fixed error codes with UTC timestamps (a bounded in-memory
-    ring buffer that rejects paths, spaces, emails, URLs, secret prefixes and high-digit strings). Project names,
-    paths, prompts, messages, code, emails, tokens and addresses never enter the report. `diagnostics_export` writes
-    the text to the path chosen in the native Save dialog and returns only whether it saved, never the path.
+    ring buffer that rejects paths, spaces, emails, URLs, secret prefixes and high-digit strings), and each request's steps
+    (below). Project names, paths, prompts, messages, code, emails, tokens and addresses never enter the report.
+    `diagnostics_export` writes the text to the path chosen in the native Save dialog and returns only whether it saved,
+    never the path.
+  - `request_note` and `diagnostics_finish` note a request's steps in `runs.log` in the app's settings folder
+    (`run_log.rs`: owner-only, at most 800 lines, never sent): how it was planned, when each agent started, waited, ended
+    or failed, and how the finished work came together. A line is a time, eight characters of a random id, code words that
+    pass the check above, and numbers.
   - `github_recover` takes only `"installCli"` or `"signIn"`, re-checks `gh auth status` first, and launches the fixed
     Terminal recovery script (`host/platform.rs`) only when `gh` is still missing or signed out.
 
@@ -1053,9 +1058,10 @@ window (*A browser tab in the window* below), and so is a page an agent opened (
   90 seconds after the agent's last call it goes off the list. The lane's Browser view draws the page as a browser tab's
   is drawn (below), at the size it has and only smaller (`fitted`), so what the agent sees doesn't depend on whether
   someone looks. Another view, or a hidden main window, gives it back to its own window. The person can click and type in
-  it there, as in any of the lane's tabs. Only their button gives it a window to see (`browser_page_pop_out`). Its page
+  it there, as in any of the lane's tabs. Only their button gives it a window to see (`browser_page_pop_out`). A page the
+  person opens in the Browser view, or with Try it, is drawn there the same way; the agent can't close it. The page
   can draw anything in its area; the address row over it is the window's own. Archiving the lane closes it.
-- **Agents.** The engine lists the `vixentio_web_*` tools only on Claude Code lanes in their execute phases and decides
+- **Agents.** The engine lists the `vixentio_web_*` tools only on Claude Code and Codex lanes in their execute phases and decides
   each call with the guard in the lane's permission mode (the engine's `LaneBrowser.swift`): Auto runs reads, actions
   and loopback addresses and asks once per other origin (Always allow is a project rule); Always Ask asks every
   navigation and action; Bypass Permissions asks nothing. Every mode refuses non-web addresses, Vixentio's sign-in
@@ -1096,9 +1102,12 @@ window (*A browser tab in the window* below), and so is a page an agent opened (
   port that app's server has. The page is one hidden tab for each app, in a lane with a random id that no agent's call and
   no command of the window can name, with storage in memory; it closes when the app stops. Only that page has a second
   script (`browser_check.js`): what the page asks its own address for and doesn't get joins its console's errors, and
-  the page itself is asked for once more, since WebKit doesn't say what it was answered with. The window gets two
-  yes-or-no words and at most five errors of 300 characters, cleaned as the console's lines are: the page's words, shown
-  as text.
+  the page itself is asked for once more, since WebKit doesn't say what it was answered with. A page that shows
+  something without an error is then measured at a phone's width (390 points), and so are at most nine more of the app's own
+  pages it links to, for at most 20 seconds: opened by their address and never clicked, never an address of another server,
+  a file, or one that signs out or deletes. The window gets two yes-or-no words, at most five errors of 300 characters, and
+  for each page that scrolls sideways its path, by how much and one element's name, cleaned as the console's lines are: the
+  page's words, shown as text.
 - **A cloud result's change, taken here** (`cloud_change.rs`). The window names the project, the request, its run and the
   digest of the kept copy; Rust asks the server (`changeTake`, a `RUST_SHARING_ACTIONS` action the page can't send), which
   checks the person's role, the request's audience and the feature switch on every call. The page gets an id and how many

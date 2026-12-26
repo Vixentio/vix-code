@@ -46,8 +46,8 @@ function Sheet() {
         <p className="truncate text-xs text-fg-tertiary">{requestTitle(source)}</p>
         <h2 id="fork-title" className={`mt-1 ${SHEET_TITLE}`}>{title}</h2>
         <p id="fork-body" className={`mt-1.5 ${SHEET_TEXT}`}>
-          A new request with its own copy of the project, as {sheet.turn === null ? "the lane is now" : `it was at ${where}`}, on {THIS_HOST.inSentence}.
-          {" "}The agent starts fresh from those files and your message; this lane stays as it is.
+          A new request with its own copy of the project, as {sheet.turn === null ? "it is now" : `it was at ${where}`}, on {THIS_HOST.inSentence}.
+          {" "}The agent starts fresh from those files and your message; this agent stays as it is.
         </p>
         <div className="mt-5">
           <Composer

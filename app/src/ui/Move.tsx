@@ -12,7 +12,7 @@ export function MoveMenu({ task }: { task: string }) {
   const [{ moves, host }, { moving }] = useStore();
   if (!moves.options[task]) return null;
   return (
-    <Menu label="Lane menu" triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width="w-48">
+    <Menu label="Agent menu" triggerClassName={ICON_TRIGGER} trigger={<Ellipsis size={16} />} place="below-right" width="w-48">
       <MenuItem disabled={!!host.pending} onClick={() => moving.open(task)}>
         <CloudUpload size={14} />Move to cloud
       </MenuItem>
@@ -29,7 +29,7 @@ export function MoveRequests({ only }: { only?: string } = {}) {
     return (
       <article key={ask.id} className={`${OBJECT} p-4 wrap-anywhere`}>
         {/* Its state line first: who asks to move it, then the lane and where it runs now. */}
-        <CardState context={`${ask.author || "A teammate"} asks to move this lane to the cloud`} />
+        <CardState context={`${ask.author || "A teammate"} asks to move this agent to the cloud`} />
         <h2 className="mt-2.5 text-[15px] leading-[22px] font-medium">{run.title || "Hosted run"}</h2>
         <p className="mt-1 flex flex-wrap items-center gap-x-1.5 text-xs text-fg-secondary">
           {run.project && <><code className="font-mono text-[11px]">{run.project}</code><span aria-hidden className="text-fg-tertiary">·</span></>}
@@ -42,7 +42,7 @@ export function MoveRequests({ only }: { only?: string } = {}) {
         {moves.errors[ask.id] && <p role="alert" className="mt-2 text-warning">{moves.errors[ask.id]}</p>}
         <div className="mt-3.5 flex flex-wrap gap-2">
           <Button disabled={!!host.pending} onClick={() => store.moving.open(ask.task)}>Review move</Button>
-          <Button variant="plain" onClick={() => store.show({ kind: "hosted", id: ask.task })}>Open lane</Button>
+          <Button variant="plain" onClick={() => store.show({ kind: "hosted", id: ask.task })}>Open agent</Button>
           <Button variant="plain" className="ml-auto" onClick={() => void store.moving.dismiss(ask.id)}>{ask.declineRevision ? "Decline" : "Dismiss"}</Button>
         </div>
       </article>
@@ -95,7 +95,7 @@ export function MoveConsent() {
           The package is scanned for secrets, then sealed on {THIS_HOST.inSentence} so only the receiving cloud host can open it.
         </p>
       </div>
-      {!available && !pending && <p role="alert" className="mb-3 text-warning">This lane is no longer available to move.</p>}
+      {!available && !pending && <p role="alert" className="mb-3 text-warning">This agent is no longer available to move.</p>}
       <div className="flex justify-end gap-2">
         <Button data-cancel disabled={pending} onClick={moving.close}>Cancel</Button>
         <Button variant="primary" disabled={!available || pending} onClick={() => void moving.confirm(history)}>

@@ -67,11 +67,14 @@ struct Lane {
     output: Vec<String>,
     /// The person stopped it: their agent doesn't start it until they have. Kept while the app runs.
     stopped_by_person: bool,
+    /// Its agent started it, so it goes when that agent is stopped.
+    by_agent: bool,
     /// A finished app (`run_app`): the engine makes one for as long as it takes, and stops it whenever it's told to.
     app: bool,
     /// The engine may still have the app that ran here: it's stopped before the next one.
     left: bool,
-    /// How often it was stopped: a finished app being made knows by it that a Stop came for it (`Making`).
+    /// How often it was stopped, or its agent was: a finished app being made (`Making`) and a start an agent asked for know by
+    /// it that a Stop came for them.
     stops: u64,
     // Serialize lifecycle commands for this lane only. Notifications never take this lock.
     gate: Arc<AsyncMutex<()>>,
@@ -158,6 +161,7 @@ impl Environments {
                 server: Server::Stopped,
                 output: vec![],
                 stopped_by_person: false,
+                by_agent: false,
                 app: false,
                 left: false,
                 stops: 0,
@@ -256,6 +260,7 @@ impl Environments {
                         server: Server::Stopped,
                         output: vec![],
                         stopped_by_person: false,
+                        by_agent: false,
                         app: false,
                         left: false,
                         stops: 0,
@@ -306,6 +311,7 @@ impl Environments {
                 server: Server::Stopped,
                 output: vec![],
                 stopped_by_person: false,
+                by_agent: false,
                 app: false,
                 left: false,
                 stops: 0,
@@ -325,6 +331,21 @@ impl Environments {
             lane.stopped_by_person = true;
             lane.stops += 1;
         }
+    }
+
+    /// The person starts or looks at this agent's server while it runs: whoever started it, it's theirs now. False when
+    /// there's none running.
+    pub(crate) fn taken_over(&self, thread: Uuid) -> bool {
+        let mut lanes = self.lanes.lock().unwrap();
+        let Some(lane) = lanes.get_mut(&thread).filter(|lane| lane.server != Server::Stopped) else {
+            return false;
+        };
+        lane.by_agent = false;
+        true
+    }
+
+    fn stops(&self, thread: Uuid) -> u64 {
+        self.lanes.lock().unwrap().get(&thread).map_or(0, |lane| lane.stops)
     }
 
     /// A finished app is asked for: it has its lane from now on, so a Stop finds it before the engine has heard of it.
@@ -558,14 +579,17 @@ impl Session {
             let lane = lanes.get(&thread).filter(|l| Arc::ptr_eq(&l.gate, &gate)).ok_or_else(missing)?;
             (lane.project, lane.port, lane.server)
         };
-        let agent = matches!(action, Action::AgentStart(_));
+        let agent = match action {
+            Action::AgentStart(_, stops) => Some(stops),
+            _ => None,
+        };
         let accepted = match &action {
             Action::AcceptedStart(_, accepted) => Some(accepted.clone()),
             _ => None,
         };
         match action {
-            Action::Start(given) | Action::AgentStart(given) | Action::AcceptedStart(given, _) => {
-                if agent && env.stopped_by_person(thread) {
+            Action::Start(given) | Action::AgentStart(given, _) | Action::AcceptedStart(given, _) => {
+                if agent.is_some() && env.stopped_by_person(thread) {
                     return Err(stopped_by_person());
                 }
                 registered(registry, project).await?;
@@ -576,7 +600,14 @@ impl Session {
                     Some(registry.approved_file(project).ok_or_else(changed)?)
                 };
                 if server != Server::Stopped {
+                    if let (None, Some(lane)) = (agent, env.lanes.lock().unwrap().get_mut(&thread)) {
+                        lane.by_agent = false;
+                    }
                     return Ok(());
+                }
+                // The agent was stopped while this start waited.
+                if agent.is_some_and(|stops| stops != env.stops(thread)) {
+                    return Err(stopped_by_person());
                 }
                 if !free_settled(port).await {
                     return Err(Failure::new("portBusy", "The environment's dev port is in use."));
@@ -588,6 +619,7 @@ impl Session {
                     lane.server = Server::Starting;
                     lane.output.clear();
                     lane.stopped_by_person = false;
+                    lane.by_agent = agent.is_some();
                 }
                 let mut params = json!({"thread":thread,"trustedSha256":digest});
                 // Only an engine that takes them gets them (an older one never sees the field).
@@ -645,11 +677,12 @@ impl Session {
         let no_server = || {
             Failure::new(
                 "browserNoServer",
-                "This lane has no dev server Vix Code can start: the project's file (.vixentio/project.json) names no dev command. \
+                "You have no dev server Vix Code can start here: the project's file (.vixentio/project.json) names no dev command. \
                  Open an address instead.",
             )
         };
         let project = env.project(thread).ok_or_else(no_server)?;
+        let stops = env.stops(thread);
         if env.stopped_by_person(thread) {
             return Err(stopped_by_person());
         }
@@ -668,7 +701,7 @@ impl Session {
                 ));
             }
             let given = if found { Given::found() } else { given };
-            self.control(registry, thread, Action::AgentStart(given)).await?;
+            self.control(registry, thread, Action::AgentStart(given, stops)).await?;
         }
         self.wait_for_agent(thread, patience).await
     }
@@ -804,7 +837,7 @@ impl Session {
             .iter()
             .map(|&thread| {
                 let session = self.clone();
-                tauri::async_runtime::spawn(async move { session.stand_down(thread).await })
+                tauri::async_runtime::spawn(async move { session.stand_down(thread, false).await })
             })
             .collect();
         let _ = tokio::time::timeout(MAKE_WAY, async {
@@ -815,15 +848,30 @@ impl Session {
         .await;
     }
 
-    /// An agent's own server makes way for the finished app's. Not the person's Stop: the agent may start it again when
-    /// it goes on.
-    async fn stand_down(&self, thread: Uuid) {
+    /// The person stopped the lane's agent: the server it started goes with it, and one it had just asked for doesn't start any
+    /// more. One the person started stays.
+    pub(crate) async fn agent_stopped(&self, thread: Uuid) {
+        if let Some(lane) = self.environments.lanes.lock().unwrap().get_mut(&thread) {
+            lane.stops += 1;
+        }
+        self.stand_down(thread, true).await;
+    }
+
+    /// An agent's own server makes way for the finished app's, or goes with its agent (`agents`: only one it started). Not
+    /// the person's Stop: the agent may start it again when it goes on.
+    async fn stand_down(&self, thread: Uuid, agents: bool) {
         let env = &self.environments;
         let Some(gate) = env.lanes.lock().unwrap().get(&thread).map(|lane| lane.gate.clone()) else {
             return;
         };
         let _changing = gate.lock().await;
-        if env.server(thread).is_some_and(|(_, word)| word != "stopped") {
+        let started = env
+            .lanes
+            .lock()
+            .unwrap()
+            .get(&thread)
+            .is_some_and(|lane| lane.server != Server::Stopped && (lane.by_agent || !agents));
+        if started {
             env.disable(thread);
             let _ = self.request("environment.stop", json!({"thread":thread}), QUICK).await;
         }
@@ -910,8 +958,8 @@ enum Action {
     Start(Given),
     /// The same once the person said yes to what the engine's `startNeedsYou` showed.
     AcceptedStart(Given, String),
-    /// The same asked for by the lane's agent: refused after the person's Stop.
-    AgentStart(Given),
+    /// The same asked for by the lane's agent, when it had been stopped this often: refused after the person's Stop.
+    AgentStart(Given, u64),
     /// The person's Stop.
     Stop,
     Archive,
@@ -1013,10 +1061,10 @@ fn trust_summary(root: &std::path::Path, file: &Value) -> Result<String, Failure
         n => format!("Runs {n} commands:"),
     });
     if let Some(setup) = setup {
-        lines.push(format!("  Setup, in each new lane: {setup}"));
+        lines.push(format!("  Setup, in each new agent’s copy: {setup}"));
     }
     if let Some(teardown) = teardown {
-        lines.push(format!("  Teardown, before a lane's copy is removed: {teardown}"));
+        lines.push(format!("  Teardown, before an agent's copy is removed: {teardown}"));
     }
     if let Some(dev) = dev {
         match port {
@@ -1030,8 +1078,8 @@ fn trust_summary(root: &std::path::Path, file: &Value) -> Result<String, Failure
     lines.push(String::new());
     lines.push(match files.len() {
         0 => "Copies no local files.".to_string(),
-        1 => "Copies 1 local file into each lane:".to_string(),
-        n => format!("Copies {n} local files into each lane:"),
+        1 => "Copies 1 local file into each agent’s copy:".to_string(),
+        n => format!("Copies {n} local files into each agent’s copy:"),
     });
     lines.extend(files.iter().map(|name| format!("  {name}")));
     if let Some(runs) = runs {
@@ -1156,6 +1204,7 @@ pub(crate) async fn agent_start(
     patience: Duration,
 ) -> Result<(u16, &'static str, Vec<String>), Failure> {
     let session = state.engine.session().await?;
+    let stops = session.environments.stops(thread);
     let stopped =
         session.environments.server(thread).is_some_and(|(_, word)| word == "stopped") && !session.environments.stopped_by_person(thread);
     let given = if stopped {
@@ -1163,6 +1212,10 @@ pub(crate) async fn agent_start(
     } else {
         Given::default()
     };
+    // Looking the variables up can take the person's fingerprint; the agent may have been stopped meanwhile.
+    if stops != session.environments.stops(thread) {
+        return Err(stopped_by_person());
+    }
     session.start_for_agent(&state.projects, thread, given, patience).await
 }
 
@@ -1174,6 +1227,10 @@ pub(crate) async fn environment_start(
     thread: Uuid,
 ) -> Result<(), Failure> {
     let session = state.engine.session().await?;
+    // One that runs needs no variables looked up, which can ask for a fingerprint.
+    if session.environments.taken_over(thread) {
+        return Ok(());
+    }
     let given = given(&state, &variables, &session, thread).await?;
     session.start_server(&state.projects, &confirmations, thread, given).await
 }
@@ -1632,7 +1689,7 @@ mod tests {
         );
         // Both in one dialog.
         approve(s, r, p, Some(&digest), Some(&runs), async |prompt| {
-            assert!(prompt.contains("Setup, in each new lane: npm ci") && prompt.contains("  Tests: npm test"));
+            assert!(prompt.contains("Setup, in each new agent’s copy: npm ci") && prompt.contains("  Tests: npm test"));
             true
         })
         .await
@@ -1696,8 +1753,8 @@ mod tests {
         assert_eq!(result["runsTrusted"], false);
         // The webview asks with the run actions' digest: the dialog is the project file's, run actions included.
         approve(s, r, p, None, Some(&digest), async |prompt| {
-            assert!(prompt.contains("Setup, in each new lane: npm ci"));
-            assert!(prompt.contains("2 run actions, each started from a lane in a terminal:"));
+            assert!(prompt.contains("Setup, in each new agent’s copy: npm ci"));
+            assert!(prompt.contains("2 run actions, each started from an agent’s terminal:"));
             assert!(prompt.contains("  Storybook: npm run storybook (can run several at once)"));
             assert!(!prompt.contains("npm run old"));
             true
@@ -1752,11 +1809,11 @@ mod tests {
                 "Project: /work/acme",
                 "",
                 "Runs 2 commands:",
-                "  Setup, in each new lane: npm ci",
+                "  Setup, in each new agent’s copy: npm ci",
                 "  Dev server, on port 5173: npm run dev",
                 "  Checks it runs: typecheck, test",
                 "",
-                "Copies 2 local files into each lane:",
+                "Copies 2 local files into each agent’s copy:",
                 "  .env.local",
                 "  config/dev.json",
             ]
@@ -1769,7 +1826,7 @@ mod tests {
             &json!({"sha256":"a".repeat(64),"runs":[{"name":"Tests","command":"npm test","mode":"exclusive"}]}),
         )
         .unwrap();
-        assert!(runs.ends_with("\n\n1 run action, started from a lane in a terminal:\n  Tests: npm test"));
+        assert!(runs.ends_with("\n\n1 run action, started from an agent’s terminal:\n  Tests: npm test"));
         for bad in [
             json!([{"name":"Tests","command":"npm test | tee log","mode":"exclusive"}]),
             json!({"name":"Tests"}),
@@ -1808,7 +1865,7 @@ mod tests {
         // `teardownV1`: shown whole like the others, or the file isn't offered.
         let teardown = trust_summary(root, &json!({"sha256":"a","setup":"npm ci","teardown":"docker compose down"})).unwrap();
         assert!(teardown.contains(
-            "Runs 2 commands:\n  Setup, in each new lane: npm ci\n  Teardown, before a lane's copy is removed: docker compose down\n"
+            "Runs 2 commands:\n  Setup, in each new agent’s copy: npm ci\n  Teardown, before an agent's copy is removed: docker compose down\n"
         ));
         for hidden in [
             json!("down\nup"),
@@ -2227,6 +2284,45 @@ mod tests {
         *f.file.lock().unwrap() = json!({"file":{"sha256":"e".repeat(64),"devCommand":"npm run dev"}});
         let refused = s.start_for_agent(r, thread, given(), quick).await.unwrap_err();
         assert_eq!(refused.reason, "browserServerNotApproved");
+    }
+
+    /// A stopped agent leaves no server behind: neither the one it started nor one it had just asked for. The person's stays,
+    /// and the agent may start its own again when it goes on.
+    #[tokio::test]
+    async fn an_agents_server_goes_when_the_agent_is_stopped() {
+        let mut f = Fixture::new(true).await;
+        f.session.found_server_v1 = true;
+        let (s, r, env) = (&f.session, &f.registry, &f.session.environments);
+        let (thread, quick) = (Uuid::new_v4(), Duration::from_millis(50));
+        let last = || f.requests.lock().unwrap().last().unwrap()["method"].clone();
+        s.start_lane(r, thread, f.project.id, json!({}), None).await.unwrap();
+        *f.file.lock().unwrap() = json!({});
+        for _ in 0..2 {
+            assert_eq!(s.start_for_agent(r, thread, Given::found(), quick).await.unwrap().1, "starting");
+            s.agent_stopped(thread).await;
+            assert_eq!((last(), env.server(thread).unwrap().1), (json!("environment.stop"), "stopped"));
+            assert!(!env.stopped_by_person(thread), "it may start it again");
+        }
+        // Asked for before the Stop, and only now its turn.
+        let asked = env.stops(thread);
+        s.agent_stopped(thread).await;
+        assert!(s.control(r, thread, Action::AgentStart(Given::found(), asked)).await.is_err());
+        assert_eq!(env.server(thread).unwrap().1, "stopped");
+        // The person's own stays, also when the agent used it; and one they started themselves meanwhile is theirs.
+        for agent_first in [false, true] {
+            if agent_first {
+                s.start_for_agent(r, thread, Given::found(), quick).await.unwrap();
+            }
+            s.control(r, thread, Action::Start(Given::found())).await.unwrap();
+            s.agent_stopped(thread).await;
+            assert_ne!(env.server(thread).unwrap().1, "stopped", "{agent_first}");
+            s.stand_down(thread, false).await;
+        }
+        // So is one whose page they opened (Try it).
+        s.start_for_agent(r, thread, Given::found(), quick).await.unwrap();
+        assert!(env.taken_over(thread) && !env.taken_over(Uuid::new_v4()));
+        s.agent_stopped(thread).await;
+        assert_ne!(env.server(thread).unwrap().1, "stopped");
     }
 
     #[tokio::test]

@@ -56,7 +56,7 @@ import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/
 import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
 import { createFinishedApps } from "./finishedAppStore.ts";
-import { making, parsePage, settleFirst } from "./model/finish.ts";
+import { canGoOnWithout, isOver, making, parsePage, settleFirst } from "./model/finish.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
 import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
@@ -87,6 +87,7 @@ import { heldForFiles } from "./model/cloudFiles.ts";
 import type { AssignedNote, AssignRole } from "./model/assign.ts";
 import { pictureRefusal, PICTURE_WORDS, uploadGuidancePictures, type PicturePorts } from "./model/guidancePictures.ts";
 import { runHintOf } from "./model/runHints.ts";
+import { laneNotes, planFailure, planOutcome, type RunNote } from "./model/runNotes.ts";
 import type { Focus, PresenceEvent, AccountSummary, EngineStatus, Failure, PlanContext, PlanGatewayResponse, Project } from "./ipc.ts";
 import {
   addPlanAgents, CAP_RANGE, cloudPlanningPhase, createWork, optionProblem, planCapSummary, queuePlanAgents, readAccess,
@@ -96,23 +97,24 @@ import {
 } from "./model/cloud.ts";
 import { nextRunThread,
   cloudThread, findAgentRun, watchCloud, watchCloudPlanning, watchCloudPlanRuns,
-  type CloudAnswer, type WatchTimers,
+  type CloudAnswer, type WatchTimers, TERMINAL_RUN_STATES,
 } from "./model/cloudWatch.ts";
 import { followUpAsk, followUpOffer } from "./model/cloudRounds.ts";
 import { cloudWords } from "./model/cloudWords.ts";
 import { ASKS_KEY, parseAsks, withAsk, type ButtonAsk, type ButtonAsks } from "./model/buttonAsks.ts";
 import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across.ts";
-import { buildPlanContext, PLAN_WORDS, parsePlanProposal, plainProposal, type PlanProposal } from "./model/plan.ts";
+import { asksForPlan, buildPlanContext, PLAN_WORDS, parsePlanProposal, plainProposal, type PlanProposal } from "./model/plan.ts";
 import { planMemoryLines } from "./model/teamMemory.ts";
 import {
-  approvePlan, chooseLaneAgent, coordinatorTeam, isFinalPass, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, renamedRequest, startLane, startsWith, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
-  requestAgentChoice, updateLaneThread, upstreamThreads, visiblePublication, withPlanError, withPlanProposal, type Request,
+  approvePlan, chooseLaneAgent, coordinatorTeam, isFinalPass, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, planAtStart, renamedRequest, startLane, startsWith, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
+  canRevisePlan, planSoFar, planWords, serverPlan, requestAgentChoice, hasRoomFor, TOLD_KEPT, updateLaneThread, upstreamThreads, visiblePublication, withPlanError, withPlanProposal, type Request,
   type Lane,
   contextOf,
 } from "./model/request.ts";
 import type { ChangeCounts, StartPoint } from "./model/startPoint.ts";
 import type { IssueRef } from "./model/issues.ts";
-import { canWin, raceComparable, raceCount, raceLanes, racing } from "./model/race.ts";
+import { hearsLater } from "./model/messageAll.ts";
+import { canWin, contenders, raceComparable, raceCount, raceLanes, racing } from "./model/race.ts";
 import {
   coordinatorActive, coordinatorRefused, coordinatorStarted, foldActivity, newCoordinator, parseActivity, stopAnswered, stopFailed,
   stoppedByRestart, stopping, type Coordinator, type CoordinatorChoice,
@@ -120,8 +122,8 @@ import {
 import type { ArchivedLane } from "./model/workspaces.ts";
 import { agentWords } from "./model/agentWords.ts";
 import { replies } from "./model/replies.ts";
-import { apply, copyBranch, idOf, isRunning, newThread, notice, said, withEarlier, type Sender, type Thread } from "./model/thread.ts";
-import { refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
+import { answeredTask, apply, copyBranch, idOf, isRunning, newThread, notice, said, stopSettled, withEarlier, type Sender, type Thread } from "./model/thread.ts";
+import { ATTACHMENT_LIMITS, refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
 import {
   orphanRequest, parseEarlier, parseListed, parseSaved, parseStatuses, reconcileRequest, removalSummary, resumable, snapshotOf, stoppedWithEngine, holdIfStopped, type LaneStatus, type Snapshot,
 } from "./model/restore.ts";
@@ -158,7 +160,7 @@ import { goalState } from "./model/goals.ts";
 import { forFile } from "./model/goalShare.ts";
 import { requestColumn } from "./ui/board.ts";
 import { createRunning, EMPTY_RUNNING, type RunningState } from "./runningStore.ts";
-import { laneUnread, moveBefore, moveRequest, startFailed, startStepOf, withoutCreating } from "./model/workspaces.ts";
+import { canTryAgain, laneUnread, moveBefore, moveRequest, startFailed, startStepOf, triesAgain, withoutCreating } from "./model/workspaces.ts";
 import { createNewProject, type NewProjectPort, type NewProjectSheet } from "./newProjectStore.ts";
 import { forgetFiles } from "./fileStore.ts";
 import { createProfile, EMPTY_PROFILE, type ProfilePort, type ProfileState } from "./profileStore.ts";
@@ -313,7 +315,8 @@ export interface State {
   teamProjects: TeamProject[];
   shareRequests: Record<string, boolean>;
   teamError: string | null;
-  startingCloud: boolean;
+  /** The one start in the cloud under way: of a waiting plan (its request), or of something new. */
+  startingCloud: { request: string | null } | null;
   requests: Record<string, Request>;
   /** Index of the same snapshots as request.lanes[].thread, by engine thread id. */
   threads: Record<string, Thread>;
@@ -508,7 +511,7 @@ export interface Ports {
   planRequest(project: string, instruction: string, context?: PlanContext): Promise<PlanGatewayResponse>;
   openCopy?: typeof import("./ipc.ts").threads.openCopy;
   start(thread: string, project: string, instruction: string, mode: string, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, choice?: LaneAgentChoice,
-    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[], settle?: boolean): Promise<unknown>;
+    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean): Promise<unknown>;
   /** Which agents this computer has (engine 1.9, `agents.list`). */
   listAgents?(): Promise<unknown>;
   /** The models an agent's own CLI offers a lane's sign-in, or a new lane's (`agentModelsV1`, `agents.models`). */
@@ -538,7 +541,7 @@ export interface Ports {
   /** Never ask as a default (Rust keeps it; turning it on is a native yes). */
   runWithoutAsking?: typeof import("./ipc.ts").runWithoutAsking;
   answer(question: string, answer: "allowOnce" | "alwaysAllow" | "deny"): Promise<unknown>;
-  approvePlan(thread: string): Promise<unknown>;
+  approvePlan(thread: string, read?: import("./ipc.ts").PlanRead): Promise<unknown>;
   /** A message to a lane, with what the person attached (references to Rust's copies; model/attachments.ts). */
   steer(thread: string, text: string, attachments?: AttachmentRef[]): Promise<unknown>;
   stop(thread: string): Promise<unknown>;
@@ -647,7 +650,7 @@ export function createStore(ports: Ports) {
     teamProjects: [],
     shareRequests: {},
     teamError: null,
-    startingCloud: false,
+    startingCloud: null,
     requests: {},
     threads: {},
     order: [],
@@ -765,7 +768,12 @@ export function createStore(ports: Ports) {
     rememberModels(agentModels);
     set({ agentModels });
   };
+  /** For Export diagnostics and the log on this computer: ids, numbers and fixed words (model/runNotes.ts). An app without it notes nothing. */
+  const noteRun = (note: RunNote) => void ports.diagnostics?.note?.(note).catch(() => undefined);
   function save(request: Request) {
+    const before = state.requests[request.id];
+    // What a restart reads back in was noted when it happened.
+    if (before || restored || !ports.restoreRequests) for (const note of laneNotes(before, request)) noteRun(note);
     const threads = { ...state.threads };
     for (const lane of request.lanes) {
       if (!lane.thread) {
@@ -874,6 +882,8 @@ export function createStore(ports: Ports) {
     planOp: string;
     workSaved: boolean;
     added: AddedCloudPlan | null;
+    /** The server was asked to start its agents: they may run even when no answer came. */
+    asked?: true;
     agentsSignature: string;
   }>();
   let retry: { link: TeamProject; instruction: string; plan: boolean; work: string; create: string; start: string; saved: boolean } | null = null;
@@ -947,6 +957,12 @@ export function createStore(ports: Ports) {
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   /** Scheduled resumes at a usage limit's reset, by thread (`resumeAtReset`). */
   const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Lanes whose Approve is on its way, and those the engine took it for that are still at their plan. */
+  const approving = new Set<string>(), approved = new Set<string>();
+  /** Lanes the engine was asked to take up again and hasn't answered for, and whether the person stopped them since. */
+  const resuming = new Map<string, "wanted" | "stopped">();
+  /** Failed lanes the person's Try again is on its way for. */
+  const trying = new Set<string>();
   function persist() {
     if (!restored || !ports.saveRequests || persistTimer) return;
     const { requests, order, view } = state;
@@ -1000,6 +1016,24 @@ export function createStore(ports: Ports) {
     const request = state.requests[requestId];
     return Boolean(request?.phase === "active" && request.lanes.some((lane) => !lane.started && !lane.cancelled && lane.cloud));
   }
+
+  /** A waiting plan goes another way: what a start of it in the cloud, whose answer never came, may have begun there ends. */
+  function leaveCloudStart(id: string) {
+    const attempt = cloudPlanRetries.get(id);
+    const call = ports.sharing;
+    cloudPlanRetries.delete(id);
+    if (!attempt?.asked || !attempt.added || !call) return;
+    const { work, added: { agents } } = attempt;
+    void (async () => {
+      await queuePlanAgents(call, work, [], { cap: "", model: "" });
+      const snapshot = await call("runSnapshot", { work }) as { runs?: unknown[] } | null;
+      const runs = Array.isArray(snapshot?.runs) ? snapshot.runs : [];
+      await Promise.all(agents.map((agent) => findAgentRun(runs, agent.id)).filter((run) => run && !TERMINAL_RUN_STATES.has(String(run.state)))
+        .map((run) => call("cloudRunStop", { run: run!.id })));
+    })().catch((error) => set({ banner: `Agents of the plan before may still run in the cloud. ${cloudWords(error)}` }));
+  }
+
+  const sameAccount = (account: AccountSummary | null) => state.account?.userId === account?.userId;
 
   function foldPlanRuns(requestId: string, runs: readonly unknown[], call: Sharing): boolean {
     let request = state.requests[requestId];
@@ -1309,6 +1343,9 @@ export function createStore(ports: Ports) {
     await environment.prepare(request.id);
   }
 
+  /** How often a lane's start was asked for again while the engine still had an earlier agent open. */
+  const early = new Map<string, number>();
+
   async function startReady(id: string, inspection: Inspection, failure?: Failure) {
     let request = state.requests[id];
     if (!request || request.cloud) return;
@@ -1324,7 +1361,7 @@ export function createStore(ports: Ports) {
       try {
         if (failure) throw failure;
         environment.configure(lane.threadId, inspection);
-        const after = upstreamThreads(batch, lane);
+        const after = upstreamThreads(batch, lane), plan = planAtStart(batch, lane);
         // Only the agent the request started with: one added later starts from the commit, or after another.
         const changes = lane.id === batch.lanes[0]?.id ? batch.changes : undefined;
         // The lane shows at once, with a progress row and Cancel, while its copy is made (model/workspaces.ts).
@@ -1333,7 +1370,9 @@ export function createStore(ports: Ports) {
           after.length ? after : undefined, lane.name, inspection.trusted ? inspection.file?.sha256 : undefined, teamStart(batch, lane),
           { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, startsWith(batch, lane)?.length ? refsOf(startsWith(batch, lane)!) : undefined, batch.startPoint, undefined, changes,
           // An agent that changes files settles what those before it overlap in, then builds on that.
-          lane.writes && after.length > 1 && laneFeature(state.engine, "settles") ? true : undefined);
+          lane.writes && after.length > 1 && laneFeature(state.engine, "settles") ? true : undefined,
+          plan === "first" || undefined, plan === "approved" || undefined);
+        early.delete(lane.threadId);
         const overlaps = (started as { conflicts?: unknown } | null)?.conflicts;
         if (!isFinalPass(lane) && Array.isArray(overlaps) && overlaps.length) {
           updateThread(lane.threadId, (t) => notice(t, "info", `Starts by settling ${overlaps.length === 1 ? String(overlaps[0]) : `${overlaps.length} files`}, which earlier agents changed at the same place.`, ports.now()));
@@ -1373,6 +1412,17 @@ export function createStore(ports: Ports) {
           return void apps.settled(id);
         }
         if (failure.reason !== "engineTimeout") environment.forget(lane.threadId);
+        const asked = early.get(lane.threadId) ?? 0;
+        early.delete(lane.threadId);
+        if (failure.reason === "upstreamUnfinished" && current && asked < 6) {
+          // It waits again, and the earlier agent's end starts it. One whose turn did end is closed by the engine a moment later.
+          save({ ...current, lanes: current.lanes.map((other) => other.id === lane.id ? { ...other, started: false, thread: null, cancelled: !!other.thread?.stopping } : other) });
+          if (orderLanes(state.requests[id]!.lanes).readyToStart.some((other) => other.id === lane.id)) {
+            early.set(lane.threadId, asked + 1);
+            (ports.watchTimers?.schedule ?? setTimeout)(() => { const waiting = state.requests[id]; if (waiting && !isOver(waiting)) void launch(waiting); }, 500);
+          }
+          return void apps.settled(id);
+        }
         if (failure.reason === "projectFileChanged" && current && inspection.trusted) {
           const lanes = current.lanes.map(other => other.id === lane.id
             ? { ...other, started: false, thread: null, cancelled: !!other.thread?.stopping } : other);
@@ -1486,17 +1536,31 @@ export function createStore(ports: Ports) {
   /** The request while its plan is still being made: cancelled, removed or started meanwhile, a late answer is nobody's. */
   const planningNow = (id: string) => (state.requests[id]?.phase === "planning" ? state.requests[id]! : null);
 
+  const planRuns = new Map<string, symbol>();
+
   interface PlanAnswer { proposal: PlanProposal; interactionId: string | null }
+
+  /** Notes how a planner answered, and how long it took. */
+  function planNote(request: string, source: "here" | "server") {
+    const asked = ports.now();
+    return (outcome: ReturnType<typeof planOutcome>) => noteRun({ step: "plan", request, source, ...outcome, seconds: Math.max(0, Math.round((ports.now() - asked) / 1000)) });
+  }
 
   /** Vixentio's planner (`work.plan`: the words, never code), or null whenever it has no answer Vix Code can use: no
    *  connection, no Pro or team seat, a limit, a plan that isn't one. */
   async function planOnServer(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
     if (state.localOnly || state.account?.signedIn === false) return null;
+    const note = planNote(request.id, "server");
     try {
-      const result = await ports.planRequest(request.projectId, request.instruction, context);
+      const asked = serverPlan(request, context);
+      const result = await ports.planRequest(request.projectId, asked.words, asked.context);
       if (result.redactedSecrets > 0) prompts.forget(request.projectId, wordsOf(request));
-      return { proposal: parsePlanProposal(result.proposal), interactionId: result.interactionId };
-    } catch {
+      const read = parsePlanProposal(result.proposal), knows = "plan_first" in (result.proposal as object);
+      const proposal = read.status !== "unclear" && !knows && asksForPlan(request.instruction) ? { ...read, planFirst: true as const } : read;
+      note(planOutcome(proposal));
+      return { proposal, interactionId: result.interactionId };
+    } catch (error) {
+      note(planFailure(error));
       return null;
     }
   }
@@ -1507,21 +1571,24 @@ export function createStore(ports: Ports) {
     if (!ports.herePlan || state.engine.features?.planHere !== "available" || requestAgentChoice(request).agent !== DEFAULT_AGENT) return null;
     const id = ports.newID();
     const started = ports.now();
+    const note = planNote(request.id, "here");
     save({ ...request, herePlan: { id } });
     try {
-      const answer = await ports.herePlan.make(id, request.projectId, request.instruction, context?.text ?? null);
+      const answer = await ports.herePlan.make(id, request.projectId, planWords(request), context?.text ?? null);
       // Whatever became of the request meanwhile, the run cost what it cost.
       const current = state.requests[request.id];
       if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
       const proposal = answer.succeeded ? parsePlanProposal(plainProposal(answer.proposal)) : null;
+      note(proposal ? planOutcome(proposal) : planFailure(answer));
       if (proposal) {
         herePlanSaid(id, { text: replies.end(id) });
         const planned = planningNow(request.id);
         if (planned?.herePlan?.id === id) save({ ...planned, herePlan: { ...planned.herePlan, seconds: Math.max(1, Math.round((ports.now() - started) / 1000)) } });
         return { proposal, interactionId: null };
       }
-    } catch {
+    } catch (error) {
       // Below: as without an answer.
+      note(planFailure(error));
     }
     // Another planner answers instead: what this one was thinking isn't about that plan.
     replies.end(id);
@@ -1548,26 +1615,36 @@ export function createStore(ports: Ports) {
    * Send: works out whether the request is one agent's or several's, and starts them. The planner on this computer is asked
    * first: it can read the project, and it says what it thinks while it does. Vixentio's answers when that one can't, and
    * without either one agent takes the request as written: planning
-   * never keeps work from starting. Always Ask shows a plan of several first; a question waits for the person in it and
-   * in Auto. Never ask starts nothing before the person's native yes, and its question goes to one agent.
+   * never keeps work from starting. Always Ask shows a plan of several first, and so does every mode when the person asked
+   * to see one; a question waits for the person in it and
+   * in Auto. Never ask starts nothing before the person's native yes, and its question goes to one agent, unless it is
+   * about a change to a plan they asked to see.
    */
   async function askPlanner({ id }: Request) {
+    // Cancelled and tried again meanwhile, the plan it asked for now is another one.
+    const run = Symbol(id);
+    planRuns.set(id, run);
+    const asking = () => (planRuns.get(id) === run ? planningNow(id) : null);
     const context = await planContext(state.requests[id]!).catch(() => undefined);
-    let request = planningNow(id);
+    let request = asking();
     let answer = request && await planHere(request, context);
-    request = planningNow(id);
+    request = asking();
     if (request && !answer) answer = await planOnServer(request, context);
-    request = planningNow(id);
+    request = asking();
     if (!request) return;
-    const planned = answer ? withPlanProposal(request, answer.proposal, answer.interactionId, ports.now()) : null;
-    const several = planned?.proposal?.status === "planned", unclear = planned?.phase === "unclear";
-    if (planned && ((several && planned.mode === "alwaysAsk") || (unclear && planned.mode !== "bypassPermissions"))) return save(planned);
+    // They asked for a change to see what comes of it: without a new plan nothing starts, and a new one waits for them.
+    if (!answer && request.planBefore) return save(withPlanError(request, { reason: "local", message: "The plan couldn’t be changed, and nothing started." }, ports.now()));
+    if (!answer) noteRun({ step: "plan", request: id, source: "none", outcome: "one" });
+    const proposal = answer && (request.planBefore && answer.proposal.status !== "unclear" ? { ...answer.proposal, planFirst: true as const } : answer.proposal);
+    const planned = answer && proposal ? withPlanProposal(request, proposal, answer.interactionId, ports.now()) : null;
+    const split = planned?.proposal?.status === "planned" ? planned.proposal : null, several = !!split, unclear = planned?.phase === "unclear";
+    if (planned && ((split && (planned.mode === "alwaysAsk" || split.planFirst)) || (unclear && (planned.mode !== "bypassPermissions" || request.planBefore)))) return save(planned);
     const starting = planned ?? request;
     if (starting.mode === "bypassPermissions" && planned?.proposal?.status !== "one_agent") {
       // A no leaves what there is: the plan to approve, the question, or one agent to start.
       if (planned) save(planned);
       if (!(await bypassConfirmed(starting))) {
-        if (!planned && planningNow(id)) save(withPlanError(starting, { reason: "local", message: "Never ask wasn’t confirmed, so nothing started." }, ports.now()));
+        if (!planned && asking()) save(withPlanError(starting, { reason: "local", message: "Never ask wasn’t confirmed, so nothing started." }, ports.now()));
         return;
       }
     }
@@ -1681,6 +1758,22 @@ export function createStore(ports: Ports) {
   const hostGuidance = createHostGuidance(ports, () => state, change => set({ hostGuidance: { ...state.hostGuidance, ...change } }), hosting.refresh);
   listeners.add(hostGuidance.sync);
 
+  /** The work is about to change: what Review read of it is old, so it's read again before anything is published. */
+  function readAnew(request: Request) {
+    const publication = request.publication!;
+    checks.delete(request.id);
+    save(delivered(publication) ? { ...request, publication: {
+      ...publication, followUp: true, status: "published", error: undefined, conflicts: undefined,
+      files: undefined, truncated: undefined, preflight: undefined, merge: undefined,
+    } } : { ...request, publication: undefined, described: request.described ?? textOf(publication) });
+  }
+
+  /** The follow-up never began: the published request is as it was. */
+  function unfollow(owner: string | undefined, before: Publication | undefined) {
+    const now = owner ? state.requests[owner] : undefined;
+    if (before && now?.publication?.followUp && now.publication.status === "published") save({ ...now, publication: before });
+  }
+
   function updatePublication(id: string, change: Partial<Publication>) {
     const request = state.requests[id];
     if (request?.publication) save({ ...request, publication: { ...request.publication, ...change } });
@@ -1712,7 +1805,9 @@ export function createStore(ports: Ports) {
   function changeMoved(thread: string) {
     const owner = owners.get(thread);
     const publication = owner ? state.requests[owner]?.publication : undefined;
-    if (publication && !delivered(publication) && (publication.status !== "unavailable" || publication.reason)) void checkPublish(owner!);
+    if (!publication || (publication.status === "unavailable" && !publication.reason)) return;
+    // Of a published request, only what a follow-up's check already read.
+    if (!delivered(publication) || (publication.followUp && publication.status !== "published")) void checkPublish(owner!);
   }
 
   // Ignore an old preflight if a follow-up turn invalidated its review while it was running.
@@ -1797,6 +1892,11 @@ export function createStore(ports: Ports) {
     async function send(thread: string, message: QueuedMessage) {
       if (await store.steer(thread, message.text, undefined, message.from)) return;
       put(thread, sendFailed(laneOf(thread)?.lane.queued, message));
+      // Nothing is on its way to it after all: what waited for its work goes on.
+      const request = laneOf(thread)?.request;
+      if (!request) return;
+      void apps.settled(request.id);
+      void launch(state.requests[request.id]!);
     }
     return {
       /** After a notification: a turn that ended sends the first queued message, or holds the queue. True when it sent. */
@@ -1863,8 +1963,66 @@ export function createStore(ports: Ports) {
     };
   })();
 
-  /** Puts a place in the work area with Back's and Forward's own
-   * record when they moved it. */
+  /** Says that a plan was approved once the engine took it and the agent went on, whichever it told first. */
+  function planLeft(id: string) {
+    const thread = state.threads[id];
+    // A draft that goes back to work is making its plan anew: nobody approved that.
+    if (!approved.has(id) || thread?.task?.attention === "planApproval" || thread?.task?.isDraft) return;
+    approved.delete(id);
+    if (thread?.task && isRunning(thread)) updateThread(id, (t) => notice(t, "info", "Plan approved. The agent is making the changes.", ports.now()));
+  }
+
+  /** Asks the engine to take a lane up again. A Stop pressed before it answered counts for what it then started. */
+  async function takeUp(thread: string, words?: string) {
+    resuming.set(thread, "wanted");
+    try {
+      await ports.resume!(thread, words);
+      if (resuming.get(thread) === "stopped") void endRun(thread);
+    } finally {
+      resuming.delete(thread);
+    }
+  }
+
+  /** Why the engine didn't take a turn, in its conversation. One the person stopped before it began isn't a failure. */
+  function refusedTurn(thread: Thread, error: unknown): Thread {
+    const { reason, message } = failureOf(error);
+    return notice(thread, reason === "turnStopped" ? "info" : "failed", message, ports.now());
+  }
+
+  /** Asks the engine to stop a lane, which says where it stands then. */
+  async function endRun(thread: string) {
+    updateThread(thread, ({ again: _again, ...t }) => ({ ...t, stopping: true }));
+    try {
+      const task = answeredTask(await ports.stop(thread));
+      if (!task) return;
+      store.notification("thread.task", { ...task, thread });
+      updateThread(thread, stopSettled);
+    } catch (error) {
+      updateThread(thread, (t) => notice({ ...t, stopping: false }, "failed", failureOf(error).message, ports.now()));
+    }
+  }
+
+  /** A run that broke off is tried again by itself. That it was is on disk before the engine is asked, so a restart in between
+   *  doesn't try it a second time. */
+  async function tryOnceMore(thread: string) {
+    try {
+      await persistNow();
+      // Stopped meanwhile.
+      if (state.threads[thread]?.again) await takeUp(thread);
+    } catch (error) {
+      updateThread(thread, ({ again: _again, ...t }) => refusedTurn(t, error));
+      void apps.settled(owners.get(thread) ?? "");
+    }
+  }
+
+  /** An agent the person went on without works again because they asked it to: what it makes counts like the others'. */
+  function countAgain(thread: string) {
+    const request = state.requests[owners.get(thread) ?? ""];
+    if (request?.lanes.some((lane) => lane.threadId === thread && lane.leftOut)) {
+      save({ ...request, lanes: request.lanes.map(({ leftOut, ...lane }) => (lane.threadId === thread || !leftOut ? lane : { ...lane, leftOut })) });
+    }
+  }
+
   /** The person has seen a request's news: on opening it and on leaving it. Only written when something was unread. */
   function markSeen(id: string) {
     const request = state.requests[id];
@@ -1904,7 +2062,7 @@ export function createStore(ports: Ports) {
     stopAgent: (thread) => void store.stop(thread),
     adopt: (app) => environment.adopt(app),
     // Not the server row's Stop: while the app is made there is no server yet.
-    stop: async (app) => { await ports.environments?.stop(app).catch(() => undefined); },
+    stop: async (app) => { await ports.environments?.stop(app); },
     archive: (app) => environment.archive(app),
     openPage: async (app, port, fresh, front) => {
       if (state.browser.support?.available !== true) return environment.open(app);
@@ -2306,8 +2464,29 @@ export function createStore(ports: Ports) {
       const request = owner ? state.requests[owner] : undefined;
       const lane = request?.lanes.find((each) => each.threadId === thread);
       if (!request || !lane || !startFailed(lane)) return;
-      save({ ...request, lanes: request.lanes.map((each) => each === lane ? { ...each, started: false, thread: null } : each), updatedAt: ports.now() });
+      save({ ...request, lanes: request.lanes.map((each) => each === lane ? { ...each, started: false, thread: null, leftOut: undefined } : each), updatedAt: ports.now() });
       await environment.prepare(request.id);
+    },
+
+    /** The person's Try again on an agent that failed (`canTryAgain`). Who waits for it starts once it is done. */
+    async tryAgain(id: string, laneID: string) {
+      const lane = state.requests[id]?.lanes.find((each) => each.id === laneID);
+      if (!lane || trying.has(lane.threadId) || !canTryAgain(lane, laneFeature(state.engine, "retryFailed"))) return;
+      trying.add(lane.threadId);
+      if (startFailed(lane)) await store.retryLane(lane.threadId);
+      else await store.resume(lane.threadId);
+      trying.delete(lane.threadId);
+    },
+
+    /** The person goes on without an agent that failed or was stopped (`leftOut`): who waited for it starts, and the others'
+     *  work is put together. */
+    goOnWithout(id: string, laneID: string) {
+      const request = state.requests[id];
+      const lane = request?.lanes.find((each) => each.id === laneID);
+      if (!request || !lane || trying.has(lane.threadId) || !canGoOnWithout(request, lane)) return;
+      save({ ...request, lanes: request.lanes.map((each) => (each === lane ? { ...each, leftOut: true } : each)), updatedAt: ports.now() });
+      void apps.settled(id);
+      void launch(state.requests[id]!);
     },
 
     /** Pin a request to the top of its project, or unpin it. */
@@ -2347,10 +2526,31 @@ export function createStore(ports: Ports) {
       const words = text.trim();
       if (!words || state.messaging?.id !== id || state.messaging.busy) return;
       set({ messaging: { id, busy: true, failed: null } });
-      const failed: string[] = [];
-      // One after the other: each may take the request's publication back first.
-      for (const thread of threads) if (!await store.steer(thread, words)) failed.push(thread);
+      const failed = await store.tellAll(id, words, threads);
       set({ messaging: failed.length ? { id, busy: false, failed } : null });
+    },
+
+    /** What `messageAll` sends: to the agents in `threads` now, and for the others to read when they start, once each. The
+     *  threads that weren't reached. */
+    async tellAll(id: string, text: string, threads: string[], attached?: Attachment[]): Promise<string[]> {
+      const words = text.trim();
+      const request = state.requests[id];
+      if (!words || !request) return [];
+      const later = contenders(request).filter((lane) => hearsLater(lane) && !threads.includes(lane.threadId));
+      const full = later.filter((lane) => !lane.started && !hasRoomFor(request, lane, words));
+      const reads = later.filter((lane) => !lane.started && !full.includes(lane) && lane.told?.at(-1) !== words);
+      if (reads.length) {
+        save({ ...request, lanes: request.lanes.map((lane) => {
+          if (!reads.includes(lane)) return lane;
+          const files = [...(lane.attached ?? []), ...(attached ?? [])];
+          return { ...lane, told: [...(lane.told ?? []), words].slice(-TOLD_KEPT), ...(files.length && (startsWith(request, { attached: files })?.length ?? 0) <= ATTACHMENT_LIMITS.count ? { attached: files } : {}) };
+        }) });
+      }
+      for (const lane of later) if (lane.started && lane.queued?.items.at(-1)?.text !== words) queueing.add(lane.threadId, words);
+      const failed = full.map((lane) => lane.threadId);
+      // One after the other: each may take the request's publication back first.
+      for (const thread of threads) if (!await store.steer(thread, words, attached)) failed.push(thread);
+      return failed;
     },
 
     /** Pin a lane to the top of its request's lanes, or unpin it. */
@@ -2443,13 +2643,25 @@ export function createStore(ports: Ports) {
     /** Continue a lane that stopped mid-turn, with the person's follow-up or, without one, where it stopped. */
     async resume(thread: string, text?: string, from?: Sender): Promise<boolean> {
       if (!ports.resume) return false;
-      const words = text?.trim();
+      const words = text?.trim(), owner = owners.get(thread), request = owner && state.requests[owner];
+      // A published request's publication as it was, for a turn the engine refused.
+      const before = request && delivered(request.publication) && !request.publication!.followUp ? request.publication : undefined;
+      if (request) {
+        if (request.publication?.status === "publishing") return false;
+        // As for a message (`steer`): what is being checked, and what Review read, is of the work before this turn.
+        if (making(request.finish)) void apps.stop(request.id);
+        const lane = request.lanes.find((each) => each.threadId === thread);
+        if (request.publication && (!before || (lane && takesFollowUp(request, lane, followUpsHere(state.engine))))) readAnew(state.requests[request.id]!);
+      }
       if (words) updateThread(thread, (t) => said(t, words, ports.now(), undefined, from));
+      if (state.threads[thread]?.task?.status === "failed") updateThread(thread, (t) => ({ ...t, again: true }));
       try {
-        await ports.resume(thread, words || undefined);
+        await takeUp(thread, words || undefined);
+        countAgain(thread);
         return true;
       } catch (error) {
-        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+        updateThread(thread, ({ again: _again, ...t }) => refusedTurn(t, error));
+        unfollow(owner, before);
         return false;
       }
     },
@@ -2506,7 +2718,7 @@ export function createStore(ports: Ports) {
       // A connect being watched stops with the account.
       localBots.cancelConnect();
       set({ requests, threads, order: state.order.filter((id) => requests[id]), view: { kind: "new" }, history: EMPTY_HISTORY,
-        host: emptyHost, computers: emptyComputers, computerNotes: { ...state.computerNotes, own: null, failure: null }, bots: emptyBots, glance: {}, teamLive: EMPTY_TEAM_LIVE, assigned: [], teamInbox: EMPTY_TEAM_INBOX, follows: EMPTY_FOLLOWS, teamMemory: emptyTeamMemory, teamPages: EMPTY_TEAM_PAGES, shares: EMPTY_SHARES, teamSetup: emptyTeamSetup, cloudEnvironment: emptyCloudEnvironment, routineTriggers: emptyRoutineTriggers, teamPeople: emptyTeamPeople, slack: emptySlack, teamProjects: [], shareRequests: {}, teamError: null, startingCloud: false, banner: null, profile: EMPTY_PROFILE, account: { signedIn: false, userId: null, email: null }, localOnly: false, work: { loading: false, items: [], failure: null, loadedAt: null },
+        host: emptyHost, computers: emptyComputers, computerNotes: { ...state.computerNotes, own: null, failure: null }, bots: emptyBots, glance: {}, teamLive: EMPTY_TEAM_LIVE, assigned: [], teamInbox: EMPTY_TEAM_INBOX, follows: EMPTY_FOLLOWS, teamMemory: emptyTeamMemory, teamPages: EMPTY_TEAM_PAGES, shares: EMPTY_SHARES, teamSetup: emptyTeamSetup, cloudEnvironment: emptyCloudEnvironment, routineTriggers: emptyRoutineTriggers, teamPeople: emptyTeamPeople, slack: emptySlack, teamProjects: [], shareRequests: {}, teamError: null, startingCloud: null, banner: null, profile: EMPTY_PROFILE, account: { signedIn: false, userId: null, email: null }, localOnly: false, work: { loading: false, items: [], failure: null, loadedAt: null },
         // The connected accounts belong to the account that signed out.
         localBots: { ...state.localBots, accounts: emptyAccounts } });
       goals.team.account();
@@ -2700,7 +2912,7 @@ export function createStore(ports: Ports) {
         throw { reason: "updateUnavailable", message: "This branch can’t be updated here now. Wait for its agents to finish, then try again." };
       }
       const answer = branchUpdate(await ports.publishing.updateBranch(writers(request).map((lane) => lane.threadId), base));
-      if (!answer) throw { reason: "updateUnavailable", message: "Couldn’t read the engine’s answer. Check the lane’s copy." };
+      if (!answer) throw { reason: "updateUnavailable", message: "Couldn’t read the engine’s answer. Check the agent’s copy." };
       if (answer.state === "merged") {
         // Ready to publish like any follow-up; its preflight says what the merge adds and which files are left.
         checks.delete(id);
@@ -3172,33 +3384,35 @@ export function createStore(ports: Ports) {
       if (!account?.signedIn || !ports.sharing) return "Sign in to use Cloud.";
       const call = ports.sharing;
       const instruction = text.trim();
-      set({ startingCloud: true });
+      const plan = options.plan || asksForPlan(instruction);
+      const starting = { request: null };
+      set({ startingCloud: starting });
       try {
         const access = await store.cloudAccess(link);
-        if (access.blocked || state.account !== account) return access.blocked;
+        if (access.blocked || !sameAccount(account)) return access.blocked;
         // A timeout can mean the server committed the write. Repeat both operations with their original ids.
         if (
           !retry ||
           retry.link.share !== link.share ||
           retry.link.project !== link.project ||
           retry.instruction !== instruction ||
-          retry.plan !== options.plan
+          retry.plan !== plan
         ) {
-          retry = { link, instruction, plan: options.plan, work: ports.newID(), create: ports.newID(), start: ports.newID(), saved: false };
+          retry = { link, instruction, plan, work: ports.newID(), create: ports.newID(), start: ports.newID(), saved: false };
         }
         const attempt = retry;
         const { work } = attempt;
         if (!attempt.saved) {
-          await createWork(call, link, work, attempt.create, instruction, options.plan);
-          if (state.account !== account) return null;
+          await createWork(call, link, work, attempt.create, instruction, plan);
+          if (!sameAccount(account)) return null;
           attempt.saved = true;
           goals.started(goal, teamRequest(work, link.share, instruction));
           void store.loadWork();
         }
-        const run = await startRun(call, work, attempt.start, options);
-        if (state.account !== account) return null;
+        const run = await startRun(call, work, attempt.start, { ...options, plan });
+        if (!sameAccount(account)) return null;
         const base = newRequest(work, link.project, link.name, instruction, ports.now());
-        if (options.plan) {
+        if (plan) {
           const runId = typeof run.id === "string" ? run.id.toLowerCase() : null;
           const planningRequest: Request = {
             ...base,
@@ -3241,10 +3455,10 @@ export function createStore(ports: Ports) {
         return null;
       } catch (error) {
         const message = (retry?.saved ? "Team request saved. " : "") + cloudWords(error);
-        if (state.account === account && state.view !== view) set({ banner: message });
+        if (sameAccount(account) && state.view !== view) set({ banner: message });
         return message;
       } finally {
-        if (state.account === account) set({ startingCloud: false });
+        if (state.startingCloud === starting) set({ startingCloud: null });
       }
     },
 
@@ -3272,17 +3486,18 @@ export function createStore(ports: Ports) {
 
       const recordError = (reason: string, message: string) => {
         const current = state.requests[id];
-        if (state.account === account && current && current.phase === "awaitingApproval") {
+        if (sameAccount(account) && current && current.phase === "awaitingApproval") {
           save({ ...current, cloudApprovalError: { reason, message }, updatedAt: ports.now() });
         }
         return { error: message, reason };
       };
 
       save({ ...initial, cloudApprovalError: null });
-      set({ startingCloud: true });
+      const starting = { request: id };
+      set({ startingCloud: starting });
       try {
         const access = await store.cloudAccess(link);
-        if (state.account !== account) return { error: null, reason: null };
+        if (!sameAccount(account)) return { error: null, reason: null };
         if (access.blocked) return recordError("cloud_not_enabled", access.blocked);
 
         const capBounds = {
@@ -3317,6 +3532,7 @@ export function createStore(ports: Ports) {
         let attempt = cloudPlanRetries.get(id);
         const existingWork = initial.cloud?.work ?? null;
         if (!attempt || attempt.link.share !== link.share || attempt.link.project !== link.project) {
+          leaveCloudStart(id);
           attempt = {
             link,
             work: existingWork ?? ports.newID(),
@@ -3334,14 +3550,14 @@ export function createStore(ports: Ports) {
 
         if (!attempt.workSaved) {
           await createWork(call, link, attempt.work, attempt.createOp, initial.instruction, false, proposal.title || undefined);
-          if (state.account !== account) return { error: null, reason: null };
+          if (!sameAccount(account)) return { error: null, reason: null };
           attempt.workSaved = true;
           void store.loadWork();
         }
 
         if (!attempt.added) {
           attempt.added = await addPlanAgents(call, attempt.work, attempt.planOp, draftAgents);
-          if (state.account !== account) return { error: null, reason: null };
+          if (!sameAccount(account)) return { error: null, reason: null };
         }
 
         const added = attempt.added;
@@ -3377,6 +3593,8 @@ export function createStore(ports: Ports) {
           }
         }
 
+        // From here on its agents may run there, whatever comes back.
+        attempt.asked = true;
         const queued = await queuePlanAgents(
           call,
           attempt.work,
@@ -3384,7 +3602,7 @@ export function createStore(ports: Ports) {
           { cap: access.modelAccess === "credits" ? defaultCap : "", model: defaultModel },
           added.revision,
         );
-        if (state.account !== account) return { error: null, reason: null };
+        if (!sameAccount(account)) return { error: null, reason: null };
 
         const current = state.requests[id];
         if (!current) return { error: null, reason: null };
@@ -3432,7 +3650,7 @@ export function createStore(ports: Ports) {
         const message = cloudWords(error);
         return recordError(reason, message);
       } finally {
-        if (state.account === account) set({ startingCloud: false });
+        if (state.startingCloud === starting) set({ startingCloud: null });
       }
     },
 
@@ -3877,8 +4095,17 @@ export function createStore(ports: Ports) {
       const coordinator = state.requests[id]?.coordinator;
       if (!coordinator || coordinator.state === "ended" || coordinator.stopping || !ports.coordinator) return;
       updateCoordinator(id, (current) => stopping(current, lanes));
+      const all = state.requests[id]!.lanes;
+      const working = lanes === "stop" ? all.filter((lane) => !lane.cloud && ["running", "needs-you"].includes(laneStage(lane, all))) : [];
       try {
         await ports.coordinator.stop(coordinator.id, lanes);
+        // The engine ended them; each one's Stop also ends the dev server its agent started. Not one at work again: the
+        // person has gone on with it meanwhile.
+        const after = state.requests[id]?.lanes ?? [];
+        for (const { threadId } of working) {
+          const lane = after.find((each) => each.threadId === threadId);
+          if (lane && laneStage(lane, after) !== "running") void ports.stop(threadId).catch(() => undefined);
+        }
         updateCoordinator(id, (current) => stopAnswered(current, lanes, ports.now()));
       } catch (error) {
         const failure = failureOf(error);
@@ -3896,7 +4123,7 @@ export function createStore(ports: Ports) {
     async pickRaceWinner(id: string, laneId: string): Promise<string | null> {
       const request = state.requests[id];
       const winner = request?.lanes.find((lane) => lane.id === laneId);
-      if (!request || !racing(request) || !winner || !canWin(winner)) return "Choose a lane that finished with changes.";
+      if (!request || !racing(request) || !winner || !canWin(winner)) return "Choose an agent that finished with changes.";
       const others = request.lanes.filter((lane) => lane.id !== laneId && lane.started && lane.thread && !lane.gone && !lane.cloud);
       const working = others.filter((lane) => lane.thread && (isRunning(lane.thread) || lane.thread.creating)).map((lane) => lane.name);
       if (working.length) return `Stop ${working.join(", ")} first: an agent is still working.`;
@@ -3932,8 +4159,8 @@ export function createStore(ports: Ports) {
 
     async retryPlan(id: string) {
       const request = state.requests[id];
-      if (request?.phase !== "failed" || request.cloud || request.acrossPlan) return;
-      const next = { ...request, phase: "planning" as const, planError: null, herePlan: undefined, updatedAt: ports.now() };
+      if ((request?.phase !== "failed" && request?.phase !== "cancelled") || request.cloud || request.acrossPlan) return;
+      const next = { ...request, phase: "planning" as const, proposal: null, planError: null, herePlan: undefined, updatedAt: ports.now() };
       save(next);
       await askPlanner(next);
     },
@@ -3947,14 +4174,27 @@ export function createStore(ports: Ports) {
       await askPlanner(next);
     },
 
+    /** The person asks for a change to a plan of several agents that waits here: a new plan, which waits as well. */
+    async revisePlan(id: string, words: string) {
+      const request = state.requests[id];
+      // A plan on its way to the cloud is approved: what starts there is that plan, not the next one.
+      if (!request || state.startingCloud?.request === id || !canRevisePlan(request) || request.proposal?.status !== "planned" || !words.trim()) return;
+      leaveCloudStart(id);
+      const next = { ...request, instruction: [request.instruction, words.trim()].join("\n\n"), planBefore: planSoFar(request.proposal.agents),
+        phase: "planning" as const, proposal: null, herePlan: undefined, cloudApprovalError: null, updatedAt: ports.now() };
+      save(next);
+      await askPlanner(next);
+    },
+
     async approveRequest(id: string, localProject?: Project) {
       const request = state.requests[id];
-      if (request?.phase !== "awaitingApproval") return;
+      // One plan starts once: here, or in the cloud.
+      if (request?.phase !== "awaitingApproval" || state.startingCloud?.request === id) return;
       if (request.acrossPlan) return acrossPlans.approve(id);
       if (request.mode === "bypassPermissions" && !(await bypassConfirmed(request, localProject))) return;
       planningWatches.get(id)?.dispose();
       planningWatches.delete(id);
-      cloudPlanRetries.delete(id);
+      leaveCloudStart(id);
       const localBase: Request = {
         ...request,
         ...(localProject ? { projectId: localProject.id, projectName: localProject.name } : {}),
@@ -3966,10 +4206,12 @@ export function createStore(ports: Ports) {
 
     cancelRequest(id: string) {
       const request = state.requests[id];
+      // On its way to the cloud it is approved: Stop all ends it once it's there.
+      if (state.startingCloud?.request === id) return;
       if (request?.phase === "awaitingApproval" || request?.phase === "unclear" || request?.phase === "planning") {
         planningWatches.get(id)?.dispose();
         planningWatches.delete(id);
-        cloudPlanRetries.delete(id);
+        leaveCloudStart(id);
         stopPlanning(request);
         save({ ...request, phase: "cancelled", cloudApprovalError: null, updatedAt: ports.now() });
       }
@@ -4105,7 +4347,7 @@ export function createStore(ports: Ports) {
       save({ ...request, lanes, updatedAt: ports.now() });
       const tasks: Promise<unknown>[] = lanes.map((lane) => {
         const stage = laneStage(lane, lanes);
-        if ((stage === "running" || stage === "needs-you") && !lane.thread?.stopping) return store.stop(lane.threadId);
+        if ((stage === "running" || stage === "needs-you" || lane.thread?.again) && !lane.thread?.stopping) return store.stop(lane.threadId);
         return Promise.resolve();
       });
       if (hadQueuedCloud && request.cloud?.work && ports.sharing) {
@@ -4237,18 +4479,29 @@ export function createStore(ports: Ports) {
       const previousStatus = state.threads[id]?.task?.status;
       const before = state.threads[id];
       const owner = owners.get(id);
+      let sent: boolean | undefined;
       asOne(() => {
         updateThread(id, (thread) => apply(thread, method, params, now));
+        // The failure it is being taken up from, told once more: not yet the new run's.
+        if (before?.again && resuming.get(id) === "wanted" && method === "thread.task" && params.status === "failed") updateThread(id, (thread) => ({ ...thread, again: true }));
+        const broke = method === "thread.task" && previousStatus !== "failed" && !before?.stopping && owner && ports.resume && laneFeature(state.engine, "retryFailed") && state.requests[owner]!.lanes.find((lane) => lane.threadId === id);
+        if (broke && !broke.leftOut && !state.requests[owner]!.archived && !coordinatorActive(state.requests[owner]!) && triesAgain(broke)) {
+          updateThread(id, (thread) => ({ ...notice(thread, "info", `The agent broke off, so Vix Code is trying it once more. ${thread.task!.failure!.message}`.trim(), now), again: true }));
+          save({ ...state.requests[owner]!, lanes: state.requests[owner]!.lanes.map((lane) => (lane.threadId === id ? { ...lane, retried: true } : lane)) });
+          void tryOnceMore(id);
+        }
+        if (method === "thread.task") planLeft(id);
         if (method === "thread.activity" && params.kind === "narration" && replies.end(id)) {
           const whole = state.threads[id]?.items.at(-1);
           if (whole?.kind === "agent") replies.read(whole.id);
         }
-        const sent = queueing.turn(id, before);
+        sent = queueing.turn(id, before);
         if (method === "thread.task" && changeDiffers(before?.task, state.threads[id]?.task)) changeMoved(id);
         if (owner && !sent) void bases.settled(owner);
         if (owner && method === "thread.task") void tries.settled(owner);
         // An agent's turn began or ended. Its numbers alone change when the person takes something back: nothing runs for that.
-        if (owner && (method === "thread.failed" || (method === "thread.task" && previousStatus !== params.status))) void apps.settled(owner);
+        // One that was just sent the person's next message isn't done: nothing is made of its work, and nobody starts on it.
+        if (owner && !sent && (method === "thread.failed" || (method === "thread.task" && previousStatus !== params.status))) void apps.settled(owner);
       });
       const request = owner && state.requests[owner];
       if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
@@ -4256,7 +4509,7 @@ export function createStore(ports: Ports) {
           ["needsReview", "complete", "failed", "stopped"].includes(String(params.status))))) {
         void store.loadWork();
       }
-      if (request && method === "thread.task" && (params.status === "needsReview" || params.status === "complete") &&
+      if (request && !sent && method === "thread.task" && (params.status === "needsReview" || params.status === "complete") &&
         params.state !== "interrupted" && params.state !== "cancelled") {
         void launch(request);
       }
@@ -4270,12 +4523,23 @@ export function createStore(ports: Ports) {
       }
     },
 
-    async approvePlan(thread: string) {
-      updateThread(thread, (t) => notice(t, "info", "Plan approved. The agent is making the changes.", ports.now()));
+    /** Approves the plan the person read, with their answers to its questions; one that changed meanwhile isn't. */
+    async approvePlan(thread: string, answers: { question: string; answer: string }[] = []) {
+      if (approving.has(thread)) return;
+      approving.add(thread);
+      const plan = state.threads[thread]?.task?.plan?.id;
+      const given = answers.map(({ question, answer }) => ({ question, answer: answer.trim() })).filter(({ answer }) => answer);
+      // The engine answers only at the task's next stop, long after the agent went on.
+      approved.add(thread);
       try {
-        await ports.approvePlan(thread);
+        await ports.approvePlan(thread, { ...(plan ? { plan } : {}), ...(given.length ? { answers: given } : {}) });
+        planLeft(thread);
       } catch (error) {
-        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
+        approved.delete(thread);
+        updateThread(thread, (t) => failureOf(error).reason === "planChanged"
+          ? notice(t, "info", "The plan changed before you approved it, so nothing started. This is the new one.", ports.now()) : refusedTurn(t, error));
+      } finally {
+        approving.delete(thread);
       }
     },
 
@@ -4333,7 +4597,7 @@ export function createStore(ports: Ports) {
           sheet.source, sheet.turn, sheet.agent !== sourceAgent ? sheet.agent : null,
           forkModel({ agent: sourceAgent, model: sourceModel }, sheet.agent, sheet.model), sheet.mode !== source.mode ? sheet.mode : null,
         ));
-        if (!result) throw { reason: "engineError", message: "The engine’s answer about the new lane couldn’t be read." } satisfies Failure;
+        if (!result) throw { reason: "engineError", message: "The engine’s answer about the new agent couldn’t be read." } satisfies Failure;
       } catch (error) {
         const failure = failureOf(error);
         if (state.forking) set({ forking: { ...state.forking, busy: false, error: forkRefusalWords(failure, sheet.agent) } });
@@ -4400,7 +4664,7 @@ export function createStore(ports: Ports) {
         if (refused) updateThread(thread, (t) => notice(t, "info", refused === WAITS_FOR_SUMMARY ? refused : QUEUE_REFUSAL_WORDS[refused as QueueRefusal], ports.now()));
         return !refused;
       }
-      if (lane && resumable(lane)) {
+      if (lane && resumable(lane, laneFeature(state.engine, "plans2"))) {
         if (attached) {
           updateThread(thread, (t) => notice(t, "info", ATTACHMENT_WORDS.resume, ports.now()));
           return false;
@@ -4415,24 +4679,17 @@ export function createStore(ports: Ports) {
         if (delivered(request.publication)) {
           // A published lane takes a follow-up only from an engine that adds it to the same pull request.
           if (!lane || !takesFollowUp(request, lane, followUpsHere(state.engine))) return false;
-          checks.delete(request.id);
-          save({ ...request, publication: {
-            ...request.publication, followUp: true, status: "published", error: undefined, conflicts: undefined,
-            files: undefined, truncated: undefined, preflight: undefined, merge: undefined,
-          } });
-        } else {
-          checks.delete(request.id);
-          save({ ...request, publication: undefined, described: request.described ?? textOf(request.publication) });
         }
+        readAnew(request);
       }
       updateThread(thread, (t) => said(t, agentText(text.trim(), from), ports.now(), attached, from));
       try {
         await ports.steer(thread, text, attached && refsOf(attached));
+        countAgain(thread);
         return true;
       } catch (error) {
-        updateThread(thread, (t) => notice(t, "failed", failureOf(error).message, ports.now()));
-        const now = owner ? state.requests[owner] : undefined;
-        if (before && now?.publication?.followUp && now.publication.status === "published") save({ ...now, publication: before });
+        updateThread(thread, (t) => refusedTurn(t, error));
+        unfollow(owner, before);
         return false;
       }
     },
@@ -4457,12 +4714,9 @@ export function createStore(ports: Ports) {
       // One a coordinator is starting is the engine's own.
       const { creating } = state.threads[thread] ?? {};
       if (creating && !creating.coordinated && await store.cancelCreation(thread)) return;
-      updateThread(thread, (t) => ({ ...t, stopping: true }));
-      try {
-        await ports.stop(thread);
-      } catch (error) {
-        updateThread(thread, (t) => notice({ ...t, stopping: false }, "failed", failureOf(error).message, ports.now()));
-      }
+      if (state.threads[thread]?.stopping) return;
+      if (resuming.has(thread)) resuming.set(thread, "stopped");
+      await endRun(thread);
     },
   };
   return store;

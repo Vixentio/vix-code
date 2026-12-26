@@ -2,8 +2,7 @@
 // Every word comes from the lane; nothing is guessed. Pure.
 
 import { firstLine } from "../model/queue.ts";
-import type { Lane, Request } from "../model/request.ts";
-import { finishedWithoutChanges } from "../model/thread.ts";
+import { changedNothing, type Lane, type Request } from "../model/request.ts";
 import { plainLine } from "../model/markdown.ts";
 import { formatNameList, laneSummary } from "./laneSummary.ts";
 import { GONE, laneRow } from "./selectors.ts";
@@ -35,6 +34,7 @@ export function agentRow(request: Request, lane: Lane, paused = false): AgentRow
   const { status } = laneRow(request, lane);
   const facts = { name: lane.name, state: status, code: null, added: summary.added, removed: summary.removed };
   const says = (doing: string, code: string | null = null): AgentRowFacts => ({ ...facts, doing, code });
+  if (lane.leftOut) return { ...says(status.word), added: 0, removed: 0 };
   if (lane.gone) return says(GONE.word);
   if (paused) return says("Paused");
   if (lane.baseConflict) return says("The changes it starts from conflict");
@@ -60,7 +60,7 @@ export function agentRow(request: Request, lane: Lane, paused = false): AgentRow
     const last = lane.thread.items.findLast((item) => item.kind === "agent");
     const words = last?.kind === "agent" ? plainLine(firstLine(last.text)) : "";
     if (words) return says(words);
-    return says(finishedWithoutChanges(lane.thread) ? "Finished without changing a file" : summary.currentStep);
+    return says(changedNothing(lane) ? "Finished without changing a file" : summary.currentStep);
   }
   return says(summary.currentStepAction ? `${summary.currentStepAction} ${summary.currentStepTarget}` : summary.currentStep);
 }

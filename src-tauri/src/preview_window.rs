@@ -69,7 +69,7 @@ pub(crate) fn thread_of(window: &str) -> Option<Uuid> {
 fn refused_address() -> Failure {
     Failure::new(
         "previewAddressRefused",
-        "Vix Code opens a preview window only for this lane's own address on this computer.",
+        "Vix Code opens a preview window only for this agent's own address on this computer.",
     )
 }
 
@@ -400,7 +400,7 @@ pub(crate) async fn running_port(state: &AppState, thread: Uuid) -> Result<u16, 
 }
 
 fn title(name: &str) -> String {
-    let name = line(Some(&Value::String(name.to_string())), TITLE_LIMIT).unwrap_or_else(|| "Lane".into());
+    let name = line(Some(&Value::String(name.to_string())), TITLE_LIMIT).unwrap_or_else(|| "Agent".into());
     format!("{name} · preview")
 }
 
@@ -1334,7 +1334,7 @@ mod tests {
     #[test]
     fn titles_are_one_bounded_line() {
         assert_eq!(title("Fix the header"), "Fix the header · preview");
-        assert_eq!(title(" \n\u{202E} "), "Lane · preview");
+        assert_eq!(title(" \n\u{202E} "), "Agent · preview");
         assert_eq!(title(&"n".repeat(500)).chars().count(), TITLE_LIMIT + " · preview".chars().count());
     }
 

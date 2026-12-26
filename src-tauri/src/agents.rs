@@ -112,7 +112,7 @@ pub async fn thread_configure(
     let params = configure_params(thread, model.as_deref(), &options.unwrap_or_default())?;
     feature_answer(
         state.engine.request("thread.configure", params, QUICK).await,
-        "Update the engine to change a lane's model.",
+        "Update the engine to change an agent's model.",
     )
 }
 

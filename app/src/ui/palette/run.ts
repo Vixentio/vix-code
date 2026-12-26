@@ -25,8 +25,9 @@ export interface CommandUi {
   openWindow?(): void;
   /** Whether a terminal tab is in a window of its own: the tabs' keys pass over it. */
   apart?(page: string): boolean;
-  /** Presses the plan's own Approve button, so its choices (where to run, caps) are the ones the person sees. */
-  pressApprove(): boolean;
+  /** Presses the plan's own Approve button, so its choices (where to run, caps) and answers are the ones the person sees.
+   *  `thread`: that agent's plan. False when it isn't on screen. */
+  pressApprove(thread?: string): boolean;
   /** The Keyboard shortcuts sheet (`?`, the palette, Help › Keyboard Shortcuts); without one, Settings lists them. */
   openShortcuts?(): void;
   /** The terminals (terminal/actions.ts): they reach the core and the page, which this file doesn't. */
@@ -148,7 +149,11 @@ export function runCommand(id: CommandId, context: CommandContext): boolean {
       const plan = pendingPlan(state);
       if (!plan) return false;
       if (plan.kind === "lane") {
-        void store.approvePlan(plan.thread.id);
+        // One that isn't on screen is only opened: nobody approves a plan they don't see. The next time presses its button.
+        if (!ui.pressApprove(plan.thread.id)) {
+          laneView.talk(plan.thread.id);
+          rightPanel.goTo(store, plan.request.id, plan.thread.id);
+        }
         return true;
       }
       return ui.pressApprove();

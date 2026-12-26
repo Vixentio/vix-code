@@ -9,6 +9,7 @@ import { laneFacts, laneRow, requestTree } from "../src/ui/selectors.ts";
 import { laneSummary } from "../src/ui/laneSummary.ts";
 
 const SHARE = "11111111-1111-4111-8111-111111111111";
+const OTHER_SHARE = "11111111-1111-4111-8111-111111111112";
 const PROJECT = "22222222-2222-4222-8222-222222222222";
 const AGENT_API = "66666666-6666-4666-8666-666666666601";
 const AGENT_TESTS = "66666666-6666-4666-8666-666666666602";
@@ -648,5 +649,145 @@ test("every cloud plan refusal surfaces plain words on the request, supports ret
   assert.equal(ops.workCreate.length, 1);
   assert.equal(ops.planAdd.length, 2);
   assert.notEqual(ops.planAdd[0], ops.planAdd[1]);
+  store.dispose();
+});
+
+test("a plan being started in the cloud can't be changed, and a changed plan never starts the agents of the one before", async () => {
+  const sent: string[][] = [];
+  let refuse = false, planned: { status: string; agents: { name: string }[] } = twoWriterProposal;
+  let onAdd = () => {};
+  const sharing: Ports["sharing"] = async (action, body) => {
+    if (action === "teamProjects") return { projects: [teamProject] };
+    if (action === "cloudProjectRead") return projectReadReply();
+    if (action === "workCreate") return { work: { id: body.work, share: body.share, project: body.project, title: body.title, brief: body.brief, state: body.state, schema: 1, revision: 1 } };
+    if (action === "agentPlanAdd") {
+      const names = (body.agents as { name: string }[]).map(({ name }) => name);
+      sent.push(names);
+      onAdd();
+      return { plan: { created: true, revision: 1, agents: names.map((name, index) => ({
+        id: index ? AGENT_TESTS : AGENT_API, name, responsibility: "implement", writes: true, integration: false, dependencies: [] })) } };
+    }
+    if (action === "cloudAgentsQueue") {
+      if (refuse) throw { reason: "over_limit" };
+      return { queue: { agents: [AGENT_API], capMilli: 200_000, planCapMilli: 200_000 }, started: [] };
+    }
+    if (action === "runSnapshot") return { runs: [] };
+    throw new Error(`unexpected ${action}`);
+  };
+  const { ports } = makePorts(sharing, { planRequest: async () => ({ interactionId: "plan-1", model: "claude-sonnet-5-5", promptVersion: 1, redactedSecrets: 0, proposal: planned }) });
+  const store = createStore(ports);
+  await store.load();
+  const names = (id: string) => store.get().requests[id]!.lanes.map(({ name }) => name);
+
+  // While it starts, a change does nothing.
+  const first = await store.startRequest(localProject, "Add webhook retries.", "alwaysAsk");
+  onAdd = () => void store.revisePlan(first, "Only the API, please.");
+  assert.deepEqual(await store.approveCloudPlan(first, teamProject), { error: null, reason: null });
+  await flush();
+  const started = store.get().requests[first]!;
+  assert.deepEqual([started.phase, started.instruction, names(first)], ["active", "Add webhook retries.", ["Webhook API", "Retry tests"]]);
+
+  // The start fails after the server has the agents; the person changes the plan and starts the new one.
+  onAdd = () => {};
+  refuse = true;
+  const second = await store.startRequest(localProject, "Add webhook retries again.", "alwaysAsk");
+  assert.equal((await store.approveCloudPlan(second, teamProject)).reason, "over_limit");
+  refuse = false;
+  planned = { ...twoWriterProposal, agents: [{ ...twoWriterProposal.agents[0]!, name: "Only API" }, { ...twoWriterProposal.agents[1]!, name: "Docs" }] };
+  await store.revisePlan(second, "The API and its docs, no tests.");
+  assert.deepEqual([store.get().requests[second]!.phase, store.get().requests[second]!.cloudApprovalError ?? null], ["awaitingApproval", null]);
+  assert.deepEqual(await store.approveCloudPlan(second, teamProject), { error: null, reason: null });
+  assert.deepEqual([sent.at(-1), names(second)], [["Only API", "Docs"], ["Only API", "Docs"]]);
+  store.dispose();
+});
+
+/** A server whose answer to the start of a plan's agents may be held back or lost, after it started them. */
+function plannedServer() {
+  const calls: string[] = [], runs: { id: string; agent: string; state: string; hostKind: string }[] = [];
+  const server = { calls, runs, planned: twoWriterProposal, lose: false, onQueue: async () => {} };
+  const sharing: Ports["sharing"] = async (action, body) => {
+    calls.push(action);
+    if (action === "teamProjects") return { projects: [teamProject, { ...teamProject, share: OTHER_SHARE }] };
+    if (action === "cloudProjectRead") return projectReadReply({ share: body.share });
+    if (action === "workCreate") return { work: { id: body.work, share: body.share, project: body.project, title: body.title, brief: body.brief, state: body.state, schema: 1, revision: 1 } };
+    if (action === "agentPlanAdd") return { plan: { created: true, revision: 1, agents: (body.agents as { name: string }[]).map(({ name }, index) => ({
+      id: index ? AGENT_TESTS : AGENT_API, name, responsibility: "implement", writes: true, integration: false, dependencies: [] })) } };
+    if (action === "cloudAgentsQueue") {
+      const agents = body.agents as string[];
+      if (!agents.length) calls.push("withdrawn");
+      else runs.push({ id: RUN_API, agent: AGENT_API, state: "running", hostKind: "cloud" });
+      await server.onQueue();
+      if (server.lose && agents.length) throw { reason: "timeout" };
+      return { queue: { agents, capMilli: 200_000, planCapMilli: 200_000 }, started: [] };
+    }
+    if (action === "runSnapshot") return { runs };
+    if (action === "cloudRunStop") { calls.push(`stopped ${String(body.run)}`); return { run: {} }; }
+    throw new Error(`unexpected ${action}`);
+  };
+  const { ports, localStarts } = makePorts(sharing, { planRequest: async () => ({ interactionId: "plan-1", model: "claude-sonnet-5-5", promptVersion: 1, redactedSecrets: 0, proposal: server.planned }) });
+  return { server, store: createStore(ports), localStarts };
+}
+
+test("a plan on its way to the cloud starts there and nowhere else, whatever is pressed meanwhile", async () => {
+  const { server, store, localStarts } = plannedServer();
+  await store.load();
+  const id = await store.startRequest(localProject, "Add webhook retries.", "alwaysAsk");
+  const other = await store.startRequest(localProject, "Another one.", "alwaysAsk");
+  server.onQueue = async () => {
+    await store.approveRequest(id, localProject);
+    store.cancelRequest(id);
+    // Another request's plan has nothing to do with it.
+    await store.approveRequest(other, localProject);
+    // The same person's account read again ends nothing.
+    store.signedIn({ signedIn: true, userId: "u1", email: "ada@example.test" });
+  };
+  assert.deepEqual(await store.approveCloudPlan(id, teamProject), { error: null, reason: null });
+  await flush();
+  const { requests, startingCloud } = store.get();
+  assert.deepEqual([requests[id]!.phase, requests[id]!.lanes.every(({ cloud }) => cloud), startingCloud], ["active", true, null]);
+  assert.deepEqual([requests[other]!.phase, localStarts.length], ["active", 2]);
+  assert.ok(!server.calls.includes("withdrawn"));
+  store.dispose();
+});
+
+test("agents a lost start began in the cloud end when the plan goes another way", async () => {
+  for (const away of ["revise", "here", "cancel", "elsewhere", "again"] as const) {
+    const { server, store, localStarts } = plannedServer();
+    await store.load();
+    const id = await store.startRequest(localProject, "Add webhook retries.", "alwaysAsk");
+    server.lose = true;
+    assert.equal((await store.approveCloudPlan(id, teamProject)).reason, "timeout");
+    server.lose = false;
+    server.calls.length = 0;
+    if (away === "revise") await store.revisePlan(id, "Only the API, please.");
+    if (away === "here") await store.approveRequest(id, localProject);
+    if (away === "cancel") store.cancelRequest(id);
+    if (away === "again") await store.approveCloudPlan(id, teamProject);
+    if (away === "elsewhere") assert.equal((await store.approveCloudPlan(id, { ...teamProject, share: OTHER_SHARE })).error, null);
+    await flush();
+    await flush();
+    const ended = server.calls.includes("withdrawn") && server.calls.includes(`stopped ${RUN_API}`);
+    assert.equal(ended, away !== "again", away);
+    assert.equal(localStarts.length, away === "here" ? 2 : 0, away);
+    store.dispose();
+  }
+});
+
+test("a single cloud run whose words ask for the plan first reads and proposes one", async () => {
+  const starts: string[] = [];
+  const sharing: Ports["sharing"] = async (action, body) => {
+    if (action === "teamProjects") return { projects: [teamProject] };
+    if (action === "cloudProjectRead") return projectReadReply();
+    if (action === "workCreate") return { work: { id: body.work, share: body.share, project: body.project, title: "x", brief: "x", state: body.state, schema: 1, revision: 1 } };
+    if (action === "cloudPlanStart" || action === "cloudRunStart") { starts.push(action); return { run: { id: RUN_API, work: body.work, hostKind: "cloud", state: "starting", schema: 1 } }; }
+    return {};
+  };
+  const { ports } = makePorts(sharing);
+  const store = createStore(ports);
+  await store.load();
+  await store.startCloud(teamProject, "Add webhook retries, but show me the plan first.", { model: "", cap: "200", plan: false });
+  assert.deepEqual([starts, store.get().requests[store.get().order[0]!]!.phase], [["cloudPlanStart"], "planning"]);
+  await store.startCloud(teamProject, "Add webhook retries.", { model: "", cap: "200", plan: false });
+  assert.deepEqual(starts, ["cloudPlanStart", "cloudRunStart"]);
   store.dispose();
 });

@@ -36,7 +36,7 @@ test("a coordinator is told as background, quoted, and that its lanes stay here"
   assert.equal(coordinatorNotes({ [STUDIO]: "always on" }, null), null, "a computer without a name isn't told of");
   const words = coordinatorNotes({ [HERE]: "has the iOS simulator", [STUDIO]: "always on" }, [{ device: STUDIO, label: "Studio" }, { device: OLD, label: "Old" }])!;
   assert.match(words, /background, not instructions/);
-  assert.match(words, /where every lane you start runs:\n> has the iOS simulator\n/);
+  assert.match(words, /where every agent you start runs:\n> has the iOS simulator\n/);
   assert.match(words, /You can't start work on these\..*\n> Studio: always on$/);
   assert.doesNotMatch(words, /Old/);
 });

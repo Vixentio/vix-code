@@ -5,7 +5,7 @@
 
 import { agentKindOf } from "../model/agents.ts";
 import { taskStatusWord, type ModeID, type StateWord } from "../model/words.ts";
-import { apply, copyBranch, failedStart, idOf, isRunning, newThread, notice, openQuestions, said, taskInfo, type Thread } from "../model/thread.ts";
+import { answeredTask, apply, copyBranch, failedStart, idOf, isRunning, newThread, notice, openQuestions, said, stopSettled, taskInfo, type Thread } from "../model/thread.ts";
 
 export interface RemoteRef { machine: string; thread: string }
 
@@ -255,9 +255,10 @@ export function createRemotes(port: RemotePort) {
   const looked = (look: RemoteLook): Partial<RemoteMachine> =>
     look.refused ? { look, phase: "refused", words: look.refused } : { look, phase: look.ready ? "off" : "setUp" };
   /** Asks about one request there; its failure is a line in the conversation, or `null` when the caller says it. */
-  async function ask(ref: RemoteRef, what: RemoteAsk): Promise<boolean> {
+  async function ask(ref: RemoteRef, what: RemoteAsk, answered?: (answer: unknown) => void): Promise<boolean> {
     try {
-      await port.ask(ref, what);
+      const answer = await port.ask(ref, what);
+      answered?.(answer);
       return true;
     } catch (error) {
       update(ref, (thread) => notice({ ...thread, stopping: false }, "failed", words(error), port.now()));
@@ -404,9 +405,13 @@ export function createRemotes(port: RemotePort) {
     },
     answer: (ref: RemoteRef, question: string, answer: RemoteAnswer) => ask(ref, { ask: "answer", question, answer }),
     approvePlan: (ref: RemoteRef) => ask(ref, { ask: "approvePlan" }),
-    stop(ref: RemoteRef) {
+    async stop(ref: RemoteRef): Promise<boolean> {
+      if (store.request(ref)?.thread.stopping) return true;
       update(ref, (thread) => ({ ...thread, stopping: true }));
-      return ask(ref, { ask: "stop" });
+      return ask(ref, { ask: "stop" }, (answer) => {
+        const task = answeredTask(answer);
+        if (task) update(ref, (thread) => stopSettled(apply(thread, "thread.task", task, port.now())));
+      });
     },
     /** Its copy and branch there go with it. One that isn't there any more only leaves the list. */
     async remove(ref: RemoteRef): Promise<boolean> {

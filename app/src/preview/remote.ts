@@ -20,7 +20,7 @@ const task = (state: string, status: string, title: string, minutes: number, mor
   ({ task: "t", state, status, title, files: 2, added: 14, removed: 3, agent: "claudeCode", at: at(minutes), ...more });
 const lane = (n: number, state: object, more = {}) =>
   ({ thread: id(n), name: "acme-web", branch: "vix/csv-export-dates", copy: "~/.vix-code/data/copies/csv-export-dates", agent: "claudeCode", mode: "alwaysAsk", task: state, missing: null, stopped: false, question: null, ...more });
-const PLAN = { goals: ["Exports carry the dates the person chose"], changes: [
+const PLAN = { id: "plan-there", goals: ["Exports carry the dates the person chose"], changes: [
   { description: "Pass the range to `exportRows`", files: ["src/reports/export.ts"] }, { description: "Cover an empty range", files: ["tests/export.test.ts"] }] };
 
 function lanes() {

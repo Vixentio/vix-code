@@ -439,21 +439,21 @@ export function NewRequest() {
     : planning && localProject
       ? "On Send, Claude Code reads these projects, changes nothing, and proposes one plan with a part for each project that needs one. You read, edit and approve it before any agent starts."
     : coordinating && localProject
-      ? `On Send, Claude Code coordinates: it plans the work, starts lanes in their own copies of ${localProject.name} on the agents you allow, follows them and steers them. You can stop it, or any lane, at any time.${mode === "bypassPermissions" ? " Every lane it starts runs in Never ask." : ""}`
+      ? `On Send, Claude Code coordinates: it plans the work, starts the agents you allow, each in its own copy of ${localProject.name}, and steers them. You can stop it, or any of them, at any time.${mode === "bypassPermissions" ? " Every agent it starts runs in Never ask." : ""}`
       : first && localProject ? whatHappensNext({ planned: (signedIn || plansHere) && !begun, project: localProject.name, mode }) : MODES.find((m) => m.id === mode)?.detail ?? "";
   // What leaves this computer on Send, said once under the box, beside where it runs.
   const disclosure = host === "computer" ? `${teamProject?.teamTitle ?? "The team"} sees this request, its steps and status.`
     : planning ? "The plan is made on this computer with your Claude Code; Vixentio gets none of it. Its parts run on this computer too, and each is shared with its own project’s team as usual. The cloud and other computers take one project."
     : coordinating
     ? `${limitsLine(coordinatorChoice.limits)} ${coordinatesForTeam
-      ? `${localTeam?.teamTitle} sees its lanes, their steps, status and cost. Code stays here, unless the project shares changes with reviewers. No planner is asked.`
+      ? `${localTeam?.teamTitle} sees its agents, their steps, status and cost. Code stays here, unless the project shares changes with reviewers. No planner is asked.`
       : "This request stays on this computer: only you see it, and no planner is asked."}`
     : own ? `This request stays on ${THIS_HOST.inSentence}: only you see it, and no planner is asked.`
     : taking ? "Continuing a cloud result stays on this computer: only you see it, and no planner is asked."
     : racing ? "Each agent does the whole request in its own copy, then you compare them and keep one. A race stays on this computer: only you see it, and no planner is asked." : host === "local" ? [
     signedIn
-      ? `Vixentio works out whether this needs one agent or several, from your words${localTeamShare && state.teamMemory.available !== false ? ", the project’s name and the team’s saved memory" : " and the project’s name"}, never your code.${plansHere ? ` If it can’t answer, Claude Code on ${THIS_HOST.inSentence} does.` : ""}`
-      : plansHere ? `Claude Code on ${THIS_HOST.inSentence} works out whether this needs one agent or several, on your own account. It may read the project and changes nothing. Vixentio gets none of it.`
+      ? `${plansHere ? `Your own Claude Code reads the project and plans this on ${THIS_HOST.inSentence}. If it can’t, Vixentio plans it` : "Vixentio plans this"} from your words${localTeamShare && state.teamMemory.available !== false ? ", the project’s name and the team’s saved memory" : " and the project’s name"}, never your code.`
+      : plansHere ? `Your own Claude Code reads the project and plans this on ${THIS_HOST.inSentence}. Vixentio gets none of it.`
       : `Nothing goes to Vixentio.`,
     localTeam ? (sharing
       ? `${localTeam.teamTitle} sees its steps, status and cost. Code stays here, unless the project shares changes with reviewers.`
@@ -706,7 +706,7 @@ export function NewRequest() {
               </button>
             ) : undefined}
             disabled={host === "cloud"
-              ? (state.startingCloud || !runOn.cloud.enabled || !!cloudProblem)
+              ? (!!state.startingCloud || !runOn.cloud.enabled || !!cloudProblem)
               : host === "computer" ? (state.computers.starting || !!runOn.computers.reason || !!computerProblem)
               : state.engine.state !== "ready" || !!engineBlocked || !!presetProblem || (coordinating ? !coordinatorReady : !agentUsable || !!alsoBlocked)}
             onSend={async (text, attachments) => {
@@ -873,13 +873,13 @@ export function NewRequest() {
               <RemoveRow label="Don’t coordinate" remove={() => { setCoordinate(false); setRefusal(null); }} />
             </div>
             <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-              <span className="w-16 shrink-0 text-fg-tertiary">Lanes on</span>
+              <span className="w-16 shrink-0 text-fg-tertiary">May start</span>
               {(coordinatorOffers.length ? coordinatorOffers : [DEFAULT_AGENT]).map((kind) => {
                 const on = coordinatorChoice.agents.includes(kind);
                 const last = on && coordinatorChoice.agents.length === 1;
                 return (
                   <button key={kind} type="button" aria-pressed={on} disabled={last}
-                    title={last ? "The coordinator needs at least one agent" : on ? `Don’t start lanes on ${agentName(kind, agents)}` : `Also start lanes on ${agentName(kind, agents)}`}
+                    title={last ? "The coordinator needs at least one agent" : on ? `Don’t start ${agentName(kind, agents)}` : `Also start ${agentName(kind, agents)}`}
                     onClick={() => setCoordinatorAgents(on ? coordinatorChoice.agents.filter((each) => each !== kind) : [...coordinatorChoice.agents, kind])}
                     className="flex h-6 items-center gap-1.5 rounded-control px-1.5 text-fg-tertiary hover:bg-hover hover:text-fg aria-pressed:bg-selection aria-pressed:text-fg">
                     <ProductMark kind={kind} size={12} tone={on ? "brand" : "quiet"} /><span>{agentName(kind, agents)}</span>
@@ -957,7 +957,7 @@ function RemoveRow({ label, remove }: { label: string; remove: () => void }) {
 }
 
 const LIMIT_WORDS: Record<LimitName, { label: string; unit: string }> = {
-  lanes: { label: "Lanes", unit: "lanes" }, messages: { label: "Messages", unit: "messages to its lanes" }, minutes: { label: "Minutes", unit: "minutes" },
+  lanes: { label: "Agents", unit: "agents" }, messages: { label: "Messages", unit: "messages to its agents" }, minutes: { label: "Minutes", unit: "minutes" },
 };
 
 /** One of the coordinator's limits: a short number field, kept whole and within its range when the person leaves it. */

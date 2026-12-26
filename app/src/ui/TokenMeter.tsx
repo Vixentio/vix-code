@@ -42,7 +42,7 @@ export function TokenMeter({ thread, working, live, summarise }: {
   return (
     // The figures keep their room on the muted line (the folder and branch truncate first); in a narrow composer the
     // gauge alone stands for them, and opening it shows them all. Near full, the words stay.
-    <Menu popover className="shrink-0" place="above-left" width="w-80" panelLabel={context ? "Context and tokens" : "Tokens this lane used"}
+    <Menu popover className="shrink-0" place="above-left" width="w-80" panelLabel={context ? "Context and tokens" : "Tokens this agent used"}
       triggerClassName={`-mx-1 flex h-6 items-center gap-1.5 rounded-row px-1 text-xs hover:bg-hover ${TONES[tone]}`}
       trigger={<><span className="flex shrink-0" title={line}><Gauge size={12} aria-hidden /></span>
         <span className={`whitespace-nowrap tabular-nums ${tone === "plain" ? "@max-[26rem]:sr-only" : ""}`} title={line}>{line}</span></>}>
@@ -63,7 +63,7 @@ export function TokenMeter({ thread, working, live, summarise }: {
             )}
           </div>
         )}
-        <p className="pb-1 text-fg">Tokens this lane used</p>
+        <p className="pb-1 text-fg">Tokens this agent used</p>
         <ul className="font-mono text-[11px] text-fg-secondary tabular-nums">
           {meter.details.map((line) => <li key={line} className="py-0.5">{line}</li>)}
         </ul>

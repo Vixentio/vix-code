@@ -41,7 +41,7 @@ export const HOLD_WORDS: Record<HoldReason, string> = {
   needsYou: "Held: the agent is waiting for you",
   failed: "Held: the turn failed",
   stopped: "Held: the agent was stopped",
-  closed: "Held: this lane takes no more follow-ups",
+  closed: "Held: this agent takes no more follow-ups",
   restarted: "Held after Vix Code restarted",
   notSent: "Held: it couldn’t be sent",
 };

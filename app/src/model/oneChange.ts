@@ -37,11 +37,15 @@ export function oneChange(request: Request): OneChange | null {
   return { files: named ? new Set(agents.flatMap((lane) => lane.thread!.written)).size : null, ...lines };
 }
 
-/** What the checks say of the change as it is now, across its agents; null when they didn't run on it, or not all did. */
-export function checksWord(proofs: readonly (Proof | null)[]): "passed" | "failed" | null {
+/** What Vix Code's own checks say of the change as it is now, across its agents: "notRun" when an agent's work has some that
+ *  didn't run on it. Null when that can't be read, when only some ran, or where there are none to run: an agent's own message
+ *  says what it ran itself, and "Checks not run" under it would say the opposite. */
+export function checksWord(proofs: readonly (Proof | null)[]): "passed" | "failed" | "notRun" | null {
   const now = proofs.map((proof) => (proof && proof.checksVersion === "current" ? proof.checks : []));
   if (now.some((checks) => checks.some((check) => check.state === "failed"))) return "failed";
-  return now.length > 0 && now.every((checks) => checks.length > 0 && checks.every((check) => check.state === "passed")) ? "passed" : null;
+  if (!now.length || proofs.some((proof) => !proof?.checks.length)) return null;
+  const ran = (checks: Proof["checks"]) => checks.filter((check) => check.state === "passed").length;
+  return now.every((checks) => checks.length > 0 && ran(checks) === checks.length) ? "passed" : now.some((checks) => !ran(checks)) ? "notRun" : null;
 }
 
 /** What an agent of the finished change said it did: its own last words, which it writes to whoever asked. */

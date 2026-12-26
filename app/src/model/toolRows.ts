@@ -7,7 +7,7 @@ import type { ChatItem } from "./thread.ts";
 import type { Turn, TurnFile } from "./turns.ts";
 import { splitPath } from "./diff.ts";
 import { plainLine } from "./markdown.ts";
-import { toolParts } from "./toolLine.ts";
+import { toolParts, toolTenses } from "./toolLine.ts";
 
 type ToolItem = Extract<ChatItem, { kind: "tool" }>;
 export type ToolKind = "read" | "search" | "edit" | "run" | "other";
@@ -47,7 +47,7 @@ const VERBS: Record<string, [now: string, done: string]> = {
 /** The verb as it happened: "Editing" while it runs, "Edited" once it did. An edit that was denied, failed or never came
  *  back didn't happen, so it's "Edit"; a command that failed did run. */
 export function toolVerb(action: string, outcome: Outcome): string {
-  const words = VERBS[action.toLowerCase()];
+  const words = VERBS[action.toLowerCase()] ?? toolTenses(action);
   if (!words) return action || "Tool";
   if (outcome === "Running") return words[0];
   if (outcome === "Done" || (outcome === "Failed" && /^run$/i.test(action))) return words[1];

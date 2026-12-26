@@ -25,11 +25,11 @@ const DEFAULT_LIMIT: u32 = 50;
 const MOST_LIMIT: u32 = 200;
 
 fn copy_unavailable() -> Failure {
-    Failure::new("copyUnavailable", "This lane's copy isn't available.")
+    Failure::new("copyUnavailable", "This agent's copy isn't available.")
 }
 
 fn unavailable() -> Failure {
-    Failure::new("filesUnavailable", "Couldn't list this lane's files.")
+    Failure::new("filesUnavailable", "Couldn't list this agent's files.")
 }
 
 #[derive(Debug, Serialize, PartialEq)]

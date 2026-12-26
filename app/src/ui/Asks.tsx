@@ -1,20 +1,22 @@
 import { Button, StateGlyph } from "@vixentio/ui";
-import { ChevronRight, Globe } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { Globe } from "lucide-react";
+import { useState, useSyncExternalStore, type ReactNode } from "react";
 
 import type { TrustPrompt } from "../environmentStore.ts";
 import type { CloudAnswer, CloudQuestion } from "../model/cloudWatch.ts";
 import { REVIEW_ON_WEB } from "../model/cloudWords.ts";
 import { oneAgent } from "../model/coordinator.ts";
-import { newAgentsBlocked } from "../model/engineHealth.ts";
 import { needsYouItems, type NeedsYouItem, type Request } from "../model/request.ts";
-import type { Thread } from "../model/thread.ts";
+import { laneView } from "../terminal/laneView.ts";
 import { askTitle } from "./agentRow.ts";
 import { CloudFilesHeld } from "./CloudFiles.tsx";
+import { Dock, docked } from "./Dock.tsx";
 import { TrustCard } from "./Environment.tsx";
 import { InlineMarkdown } from "./Markdown.tsx";
 import { useArrivals } from "./motion.ts";
+import { LanePlan } from "./PlanCard.tsx";
 import { useActionKeys } from "./RequestPlan.tsx";
+import { rightPanel } from "./rightPanel.ts";
 import { useStore } from "./useStore.ts";
 
 export const CLOUD_ANSWER_LABELS: Record<CloudAnswer, string> = {
@@ -47,7 +49,11 @@ export function Asks({ request, attached }: { request: Request;
   /** A message box stands right under it: they share an edge. */
   attached: boolean }) {
   const [{ environments }] = useStore();
-  const asks = asksOf(request, environments.prompts);
+  useSyncExternalStore(rightPanel.subscribe, rightPanel.version, rightPanel.version);
+  useSyncExternalStore(laneView.subscribe, laneView.version, laneView.version);
+  // A plan stands over its agent's own message box while that conversation is open beside this one, and not here as well.
+  const beside = !oneAgent(request) && rightPanel.isOpen(request.lanes) && laneView.talking(request.followed ?? "") ? request.followed : null;
+  const asks = asksOf(request, environments.prompts).filter((ask) => ask.kind !== "lanePlanApproval" || ask.threadId !== beside);
   const [shown, setShown] = useState<string | null>(null);
   const arrived = useArrivals();
   const entering = asks.map((ask) => arrived(ask.id));
@@ -55,34 +61,16 @@ export function Asks({ request, attached }: { request: Request;
   const at = Math.max(0, asks.findIndex((ask) => ask.id === shown));
   const ask = asks[at]!;
   const lane = "threadId" in ask && ask.threadId ? request.lanes.find((each) => each.threadId === ask.threadId) : undefined;
+  const place = { at, count: asks.length, onNext: () => setShown(asks[(at + 1) % asks.length]!.id) };
+  if (ask.kind === "lanePlanApproval") return lane ? <LanePlan key={ask.id} id="pending-question" request={request} lane={lane} place={place} className={docked(attached, entering[at])} /> : null;
   return (
-    <Dock key={ask.id} label={ask.kind === "permission" ? "Permission question" : "Waiting for you"} attached={attached} entering={!!entering[at]}
-      at={at} count={asks.length} onNext={() => setShown(asks[(at + 1) % asks.length]!.id)}>
+    <Dock key={ask.id} label={ask.kind === "permission" ? "Permission question" : "Waiting for you"} attached={attached} entering={!!entering[at]} {...place}>
       {ask.kind === "permission" ? (
         <Question question={ask} name={oneAgent(request) ? "Vix Code" : ask.laneName} cloudQuestion={lane?.thread?.cloud?.questions.find((q) => q.id === ask.questionId) ?? null} shortcuts stopping={!!lane?.thread?.stopping} />
-      ) : ask.kind === "lanePlanApproval" ? (lane?.thread && <Plan thread={lane.thread} name={lane.name} />)
-        : ask.kind === "baseConflict" ? <BaseConflict request={request} ask={ask} />
+      ) : ask.kind === "baseConflict" ? <BaseConflict request={request} ask={ask} />
         : ask.kind === "reviewOnWeb" ? <ReviewOnWeb ask={ask} work={lane?.thread?.cloud?.work ?? null} />
         : ask.kind === "cloudFiles" ? <CloudFilesHeld /> : <TrustCard prompt={ask.prompt} request={request} />}
     </Dock>
-  );
-}
-
-/** The place right above the message box: one thing that waits, and how many do. */
-export function Dock({ label, attached, entering = false, at, count, onNext, children }: {
-  label: string; attached: boolean; entering?: boolean; at: number; count: number; onNext: () => void; children: ReactNode;
-}) {
-  return (
-    <section id="pending-question" tabIndex={-1} aria-label={label}
-      className={`relative mx-2.5 max-h-[min(50vh,420px)] overflow-y-auto border border-edge bg-surface-raised py-3 pr-3 pl-3.5 outline-none ${attached ? "rounded-t-card border-b-0" : "mb-[18px] rounded-card shadow-object"} ${entering ? "animate-vx-enter" : ""}`}>
-      {count > 1 && (
-        <p className="mb-2 flex items-center gap-1 text-xs text-fg-secondary">
-          <span role="status" className="tabular-nums">{at + 1} of {count}</span>
-          <button type="button" onClick={onNext} className="flex h-6 items-center gap-0.5 rounded-control px-1.5 hover:bg-hover hover:text-fg">Next<ChevronRight size={12} aria-hidden /></button>
-        </p>
-      )}
-      {children}
-    </section>
   );
 }
 
@@ -158,41 +146,6 @@ export function Question({ question, name, cloudQuestion, shortcuts, stopping, p
           {CLOUD_ANSWER_LABELS[choice]}{shortcuts && choice !== "refine" && (choice === first ? <> <kbd>A</kbd></> : no(choice) && <> <kbd>D</kbd></>)}
         </Button>
       ))}
-    </AskRow>
-  );
-}
-
-/** An agent's own plan, before it changes anything. */
-function Plan({ thread, name }: { thread: Thread; name: string }) {
-  const [state, store] = useStore();
-  const [busy, setBusy] = useState(false);
-  const plan = thread.task?.plan;
-  // A lane on this computer can't go on while the engine's child reaper isn't running.
-  const blocked = thread.cloud ? null : newAgentsBlocked(state.engine);
-  const off = busy || thread.stopping;
-  const actions = useActionKeys(!off && !blocked && !!plan);
-  return (
-    <AskRow title={`${name} has a plan`} actions={actions}
-      reason={<>
-        {!plan && <p>Waiting for plan details…</p>}
-        {plan && plan.goals.length > 0 && <ul className="mt-1.5 list-disc pl-5 text-fg">{plan.goals.map((goal, index) => <li key={index}><InlineMarkdown text={goal} /></li>)}</ul>}
-        {plan && plan.changes.length > 0 && (
-          <ol className="mt-2 flex flex-col gap-1.5">
-            {plan.changes.map((change, index) => (
-              <li key={index}>
-                <span className="text-fg"><InlineMarkdown text={change.description} /></span>
-                {change.files.length > 0 && <span className="ml-1 font-mono text-xs text-fg-tertiary">{change.files.join(", ")}</span>}
-              </li>
-            ))}
-          </ol>
-        )}
-        {blocked && <p role="status" className="mt-2 text-xs">{blocked}</p>}
-      </>}>
-      <Button disabled={off} onClick={() => void store.stop(thread.id)}>Cancel</Button>
-      <Button variant="primary" data-key="a" disabled={!plan || off || !!blocked} title={blocked ?? undefined} onClick={() => {
-        setBusy(true);
-        void store.approvePlan(thread.id).finally(() => setBusy(false));
-      }}>Approve plan <kbd>A</kbd></Button>
     </AskRow>
   );
 }

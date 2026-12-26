@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { apply, isRunning, newThread, notice, openQuestions, said } from "../src/model/thread.ts";
+import { apply, isRunning, newThread, notice, openQuestions, said, type Thread } from "../src/model/thread.ts";
 
 const start = () => newThread("t1", "p1", "acme", "Change the text in hello.txt to Hi", 1000);
 
@@ -45,7 +45,10 @@ test("a plan waits for approval and isn't running; a failure becomes a notice", 
   let thread = apply(start(), "thread.task", { task: "k1", state: "awaitingPlanApproval", status: "draft", attention: "planApproval", isDraft: true,
     plan: { goals: ["Use the chart tokens"], changes: [{ description: "Swap the colors", files: ["src/Chart.tsx"] }] } }, 1001);
   assert.equal(isRunning(thread), false);
-  assert.deepEqual(thread.task?.plan, { goals: ["Use the chart tokens"], changes: [{ description: "Swap the colors", files: ["src/Chart.tsx"] }] });
+  assert.deepEqual(thread.task?.plan, { goals: ["Use the chart tokens"], changes: [{ description: "Swap the colors", files: ["src/Chart.tsx"] }], questions: [], checks: [], notes: [] }, "an older engine sends no more");
+  thread = apply(thread, "thread.task", { task: "K1", state: "awaitingPlanApproval", status: "waiting", attention: "planApproval", isDraft: true, files: 0, plan: {
+    id: "a1b2", goals: [], changes: [], questions: ["Which currency?", 4, ""], checks: ["npm test"], notes: ["Keeps the export."], blocker: "It would change every page." } }, 1001);
+  assert.deepEqual(thread.task?.plan, { id: "a1b2", goals: [], changes: [], questions: ["Which currency?"], checks: ["npm test"], notes: ["Keeps the export."], blocker: "It would change every page." });
   thread = apply(thread, "thread.failed", { thread: "t1", reason: "agentNotInstalled", message: "Claude Code isn't installed on this computer." }, 1002);
   assert.deepEqual(thread.items.at(-1), { kind: "notice", id: "t1:notice:1", tone: "failed", text: "Claude Code isn't installed on this computer." });
 });
@@ -89,4 +92,15 @@ test("invalid timing metadata leaves the original chat shape intact", () => {
     const result = apply(tool, "thread.activity", { kind: "toolFinished", id: "a", durationMs: bad }, 2);
     assert.deepEqual(result.items.at(-1), { kind: "tool", id: "a", summary: "", succeeded: false });
   }
+});
+
+test("one failure is one line: what the engine says of a task that already says why isn't added to it", () => {
+  const failed = { status: "failed", state: "failed", failure: { code: "preparationFailed", message: "Vix Code couldn’t prepare the task." } };
+  const lines = (thread: Thread) => thread.items.filter((item) => item.kind === "notice").map((item) => item.kind === "notice" && item.text);
+  const begun = apply(newThread("t1", "p1", "acme", "Fix it", 1000), "thread.task", failed, 1001);
+  const after = apply({ ...begun, stopping: true }, "thread.failed", { message: "The agent couldn’t continue." }, 1002);
+  assert.deepEqual([lines(after), after.stopping], [[], false]);
+  // Without words of its own, or about another try, it is said.
+  assert.deepEqual(lines(apply(apply(newThread("t1", "p1", "acme", "Fix it", 1000), "thread.task", { status: "failed", state: "failed" }, 1001), "thread.failed", { message: "It broke." }, 1002)), ["It broke."]);
+  assert.deepEqual(lines(apply({ ...begun, again: true }, "thread.failed", { message: "It can’t go on." }, 1002)), ["It can’t go on."]);
 });

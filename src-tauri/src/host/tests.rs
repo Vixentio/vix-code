@@ -1220,7 +1220,7 @@ async fn windows_refuses_hosting_and_moves_with_fixed_words_before_anything_is_t
     let refused = h.move_to_cloud(Uuid::new_v4(), Uuid::new_v4(), false, 1).await.unwrap_err();
     assert_eq!(
         (refused.reason.as_str(), refused.message.as_str()),
-        ("notOnWindows", "Moving a lane to the cloud isn't available on Windows yet.")
+        ("notOnWindows", "Moving an agent to the cloud isn't available on Windows yet.")
     );
     assert!(f.sent.lock().unwrap().is_empty());
     assert!(!h.projects.host().is_sharing);

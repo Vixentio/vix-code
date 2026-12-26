@@ -61,13 +61,13 @@ export function useWalkthrough(target: WalkthroughTarget | null, reader: ChangeR
 /** Why this change can't be explained now, or null when it can. */
 function blockedWords(state: ReturnType<typeof useStore>[0], target: WalkthroughTarget, lanes: readonly Lane[]): string | null {
   const lane = lanes.find((each) => each.threadId === target.thread);
-  if (!lane?.thread || lane.gone) return "This lane’s copy of the project isn’t here any more, so its change can’t be explained.";
-  if (laneAgent(lane) !== "claudeCode") return `Walkthroughs work with Claude Code lanes. This one ran ${agentName(laneAgent(lane))}.`;
+  if (!lane?.thread || lane.gone) return "This agent’s copy of the project isn’t here any more, so its change can’t be explained.";
+  if (laneAgent(lane) !== "claudeCode") return `Walkthroughs work with Claude Code agents. This one ran ${agentName(laneAgent(lane))}.`;
   if (!laneFeature(state.engine, "aiReview")) return "Update the engine to have your agent explain a change.";
   if (target.scope !== "turn" && lanes.some((each) => each.thread && isRunning(each.thread))) return "The change is still being written. Explain it once the agent stops.";
   if (lanes.some((each) => pendingRevert(state.checkpoints[each.threadId]))) return laneFeature(state.engine, "revertFile") ? "A revert is under way. Explain the change once it’s done."
     : "You reverted part of this change. Explain it once the agent has updated the file.";
-  if (reviewInFlight(state.aiReviews[target.thread])) return "A review is running in this lane. Explain the change once it ends.";
+  if (reviewInFlight(state.aiReviews[target.thread])) return "A review is running here. Explain the change once it ends.";
   return null;
 }
 

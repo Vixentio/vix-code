@@ -96,6 +96,28 @@ test("a request there is asked for by its machine and its thread, from the start
   assert.equal(calls.at(-1), `ask ${STUDIO} ${ref.thread} {"ask":"resume","text":null}`);
 });
 
+test("Stop there ends with that engine's answer, is asked once, and waits for the event with an older one", async () => {
+  const asks: ((answer: unknown) => void)[] = [];
+  const { store, ref, calls, hear } = await started({ ask: () => new Promise((resolve) => { asks.push(resolve); }) });
+  const now = () => store.request(ref)!.thread;
+  hear("thread.task", task("awaitingPlanApproval", "draft", { attention: "planApproval", isDraft: true }));
+  const stop = store.stop(ref);
+  await store.stop(ref);
+  assert.equal(asks.length, 1, "a second press sends nothing");
+  asks[0]!({ ok: true, task: task("cancelled", "stopped") });
+  await stop;
+  assert.deepEqual([now().stopping, now().task?.status], [false, "stopped"]);
+
+  hear("thread.task", task("executing", "working"));
+  const older = store.stop(ref);
+  asks[1]!({ ok: true });
+  await older;
+  assert.equal(now().stopping, true);
+  hear("thread.task", task("cancelled", "stopped"));
+  assert.equal(now().stopping, false);
+  assert.equal(calls.filter((call) => call.startsWith("ask")).length, 0);
+});
+
 test("what one machine says never reaches another machine's request, even with the same thread and folder", async () => {
   const { store, ref } = await started();
   await store.open(OTHER);

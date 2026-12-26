@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { createFinishedApps } from "../src/finishedAppStore.ts";
-import { fixBrief, parseChecks, passSays, replyTo, report, savedFinish, type FinishPage, type FinishStep } from "../src/model/finish.ts";
+import { fixBrief, parseChecks, parsePage, passSays, replyTo, report, savedFinish, stoppable, together, type FinishPage, type FinishStep } from "../src/model/finish.ts";
+import { writers } from "../src/model/publication.ts";
 import { needsYouItems, summariseRequest, type Lane, type Request } from "../src/model/request.ts";
 import { requestProgress } from "../src/model/requestProgress.ts";
 import { requestTalk } from "../src/model/requestTalk.ts";
@@ -76,6 +77,7 @@ function three(options: { run?: (() => Answer | Promise<Answer>)[]; features?: R
   return { steps, state, now, calls, told, apps, server, checks, turn, work, clear, finish: () => now().finish! };
 }
 
+const calledRuns = (calls: string[]) => calls.filter((call) => call.startsWith("run ")).length;
 const settle = () => new Promise<void>((done) => setTimeout(done, 0));
 const conflict = (files = ["src/styles.css"]) => () => { throw { reason: "baseConflict", message: "They conflict.", files }; };
 const fine = () => ({ server: true, kept: [] });
@@ -85,6 +87,7 @@ test("when the last agent is done, everyone's work is put together, started and 
   work("look", "running");
   await apps.settled("r1");
   assert.equal(calls.length, 0, "one still works");
+  assert.equal(stoppable(now()), true);
   work("look", "needsReview");
   await apps.settled("r1");
   assert.deepEqual(calls, ["run core,stats,look of 3 check", "close look 7"], "the page at the agent's own server goes, the other one stays");
@@ -93,8 +96,10 @@ test("when the last agent is done, everyone's work is put together, started and 
   await server("starting");
   await server("running");
   assert.equal(finish().phase, "checking", "the checks still run");
+  assert.equal(stoppable(now()), true, "no agent works, but Stop all still has something to stop");
   await checks(["typecheck", "passed"], ["test", "passed"], ["build", "notRun"]);
   assert.equal(finish().phase, "ready");
+  assert.equal(stoppable(now()), false);
   assert.equal(needsYouItems(now()).length, 3);
   const said = report(now());
   assert.equal(said.lead, "It’s ready to try.");
@@ -168,7 +173,7 @@ test("agents that changed the same lines: one more agent gets everyone's work an
   await checks(["build", "passed"]);
   assert.equal(finish().phase, "ready");
   assert.deepEqual(finish().overlaps, ["src/styles.css"], "what was settled stays told");
-  assert.equal(requestProgress(now(), undefined, true)!.summary, "Built 3 tasks · put together · 3 checks passed");
+  assert.equal(requestProgress(now(), undefined, true)!.summary, "Built 3 tasks · put together · app starts · 1 check passed");
 });
 
 test("changes that can't both hold go to the person, with what the agent asks", async () => {
@@ -296,12 +301,77 @@ test("packages that don't install count without a dev command too: wrong ones ar
   assert.match(setup.now().lanes.at(-1)!.brief, /The project’s setup fails\.\n```/);
 });
 
+test("what no change to the code can put right goes to the person in plain words, and Try again checks once more", async () => {
+  for (const [kind, why] of [
+    ["portTaken", "The app couldn’t start, because another program uses its port."],
+    ["refused", "The app didn’t run, because its command was refused."], ["notStarted", "The app couldn’t start: its program is missing, or can’t run on this computer."],
+  ]) {
+    const team = three();
+    await team.apps.settled("r1");
+    await team.checks(["test", "passed"]);
+    await team.server("failed", { kind, lines: ["It ended."] });
+    assert.deepEqual([team.finish().phase, team.finish().why, team.now().lanes.length, team.finish().rounds], ["needsYou", why, 3, 0]);
+    // Another go that finds something in the code still gets it repaired.
+    await team.apps.again("r1");
+    await settle();
+    await team.checks(["test", "failed"]);
+    await team.server("running");
+    assert.deepEqual([team.finish().phase, team.now().lanes.length], ["fixing", 4]);
+  }
+  // A port written into the code, or tests that never end, look like this too: an agent looks first.
+  for (const kind of ["exited", "noAnswer", "timedOut", undefined]) {
+    const team = three();
+    await team.apps.settled("r1");
+    await team.checks(["test", "passed"]);
+    await team.server("failed", { kind, lines: ["Error: Cannot find module './goals'"] });
+    assert.equal(team.finish().phase, "fixing", "as before");
+  }
+});
+
+test("a check that couldn't run is the person's, what the code did wrong beside it an agent's, and one nobody ran says why", async () => {
+  const at = async (...list: [string, string, string?][]) => {
+    const team = three();
+    await team.apps.settled("r1");
+    await team.server("running");
+    team.apps.checks({ app: team.finish().app, done: true, checks: list.map(([role, state, kind]) => ({ name: `npm run ${role}`, role, state, ...(kind ? { kind } : {}) })) });
+    await settle();
+    return team;
+  };
+  const missing = await at(["test", "failed", "refused"], ["build", "failed", "notStarted"]);
+  assert.deepEqual([missing.finish().phase, missing.finish().why, missing.now().lanes.length],
+    ["needsYou", "The tests didn’t run, because their command was refused. The build couldn’t start: its program is missing, or can’t run on this computer.", 3]);
+  const both = await at(["test", "failed", "notStarted"], ["build", "failed", "exited"]);
+  assert.equal(both.finish().phase, "fixing");
+  assert.match(both.now().lanes.at(-1)!.brief, /Build failed/);
+  assert.doesNotMatch(both.now().lanes.at(-1)!.brief, /Tests failed/);
+  const none = await at(["test", "notRun", "refused"], ["lint", "passed"]);
+  assert.equal(none.finish().phase, "ready");
+  assert.match(report(none.now()).words, /The lint passed\. The tests didn’t run, because their command was refused\./);
+});
+
+test("what a review says is pointed to at the end, whatever it says and however the end is", async () => {
+  const { apps, state, now, server, checks } = three();
+  const reader = (name: string, responsibility: string, text: string) => ({ ...now().lanes[0]!, id: name, threadId: name, name, responsibility, writes: false, dependsOnLaneIds: ["stats"],
+    thread: { ...now().lanes[0]!.thread!, id: name, items: [{ kind: "you", id: "1", text: "Go" }, { kind: "agent", id: "2", text }], task: { ...now().lanes[0]!.thread!.task!, files: 0 } } }) as Lane;
+  const plain = now();
+  state.requests = { r1: { ...plain, lanes: [...plain.lanes, reader("Security", "review", "Blocking: anyone can read another person's invoices."), reader("Look around", "investigate", "It uses Vite.")] } };
+  const notes = /Its review has notes: Security, under “What each agent did”\./;
+  assert.match(report(now()).words, notes);
+  await apps.settled("r1");
+  await checks(["test", "passed"]);
+  await server("running");
+  assert.equal(now().finish!.phase, "ready");
+  assert.match(report(now()).words, notes);
+  assert.doesNotMatch(report(now()).words, /Look around/);
+  assert.doesNotMatch(report(plain).words, /review/);
+});
+
 test("a page nobody could look at, and checks nobody ran, are never said to be fine", async () => {
   const { apps, server, checks, now } = three({ page: [null] });
   await apps.settled("r1");
   await server("running");
   await checks();
-  assert.equal(report(now()).words, "All 3 tasks are in one app. Vix Code found no checks it can run here, so nothing was tested. Its page wasn’t looked at.");
+  assert.equal(report(now()).words, "All 3 tasks are in one app. I found no checks to run here, so nothing was tested. I didn’t look at its page.");
   const none = three({ run: [() => ({ server: false, kept: ["a.css"] })] });
   await none.apps.settled("r1");
   await none.checks(["test", "passed"]);
@@ -344,7 +414,7 @@ test("a task that was stopped before it began isn't part of what was done, and n
   await checks(["test", "passed"]);
   assert.equal(report(now()).words, "2 of 3 tasks are in one app. look was stopped before it began. The tests passed.");
   const progress = requestProgress(now(), undefined, true)!;
-  assert.deepEqual([progress.settled, progress.summary], [true, "Built 2 of 3 tasks · put together · 3 checks passed"]);
+  assert.deepEqual([progress.settled, progress.summary], [true, "Built 2 of 3 tasks · put together · app starts · 1 check passed"]);
   assert.deepEqual(progress.stuck.map(({ name }) => name), ["look"], "it's still listed under the build");
   await apps.again("r1");
   await apps.stop("r1");
@@ -352,17 +422,17 @@ test("a task that was stopped before it began isn't part of what was done, and n
 
   cancel("stats", "look");
   assert.equal(report(now()).lead, "1 of 3 tasks is done.");
-  assert.match(report(now()).words, /^stats and look were stopped before they began\. Only one agent changed files/);
+  assert.match(report(now()).words, /^stats and look were stopped before they began\. There was nothing to put together/);
   cancel("core", "stats", "look");
   const none = requestProgress(now(), undefined, true)!;
-  assert.deepEqual([none.stages[1]!.label, none.stages[1]!.count, none.stages[1]!.mark, none.settled], ["Building", "0 of 3", "paused", false]);
+  assert.deepEqual([none.stages[1]!.label, none.stages[1]!.count, none.stages[1]!.mark, none.settled], ["Stopped", "0 of 3", "paused", false]);
 });
 
 test("without anything to put together, nothing is promised", () => {
   const { now, state } = three();
   const files = (...changed: string[]) => { state.requests = { r1: { ...now(), lanes: now().lanes.map((lane) => ({ ...lane, thread: { ...lane.thread!, task: { ...lane.thread!.task!, files: changed.includes(lane.id) ? 1 : 0 } } })) } }; };
   files("core");
-  assert.equal(report(now()).words, "Only one agent changed files, so there was nothing to put together. Vix Code ran no checks.");
+  assert.equal(report(now()).words, "There was nothing to put together, and I ran no checks.");
   const one = requestProgress(now(), undefined, true)!;
   assert.deepEqual([one.settled, one.summary, one.stages.map(({ id }) => id)], [true, "Built 3 tasks", ["plan", "build"]]);
   files();
@@ -403,7 +473,7 @@ test("Stop works at every step, and what was under way says nothing afterwards",
 });
 
 test("earlier work that changes after it was settled is settled again by a new agent", async () => {
-  const { apps, turn, server, checks, now, finish } = three({ run: [conflict(), fine, conflict(), fine] });
+  const { apps, turn, server, checks, now, finish, calls } = three({ run: [conflict(), fine, conflict(), fine] });
   await apps.settled("r1");
   await settle();
   const first = now().lanes.at(-1)!.threadId;
@@ -413,9 +483,42 @@ test("earlier work that changes after it was settled is settled again by a new a
   assert.equal(finish().phase, "ready");
   await turn("core", "Changed again.", { added: 40 });
   assert.equal(finish().phase, "settling");
-  assert.equal(now().lanes.find((lane) => lane.threadId === first)!.replaced, true);
   assert.equal(now().lanes.at(-1)!.name, "Final pass 2");
-  assert.deepEqual(now().lanes.at(-1)!.dependsOnLaneIds, ["core", "stats", "look"], "the older settlement isn't part of it");
+  assert.deepEqual(now().lanes.at(-1)!.dependsOnLaneIds, ["core", "stats", "look", "final"], "on top of the first one, whose own work isn't dropped");
+  await turn(now().lanes.at(-1)!.threadId, "Settled again.");
+  assert.match(calls.findLast((call) => call.startsWith("run "))!, new RegExp(`^run core,stats,look,${first},\\S+ of 5`), "and both are in the app");
+});
+
+test("Try again after it couldn't be put together never drops what a final pass had finished", async () => {
+  const refused = () => { throw { reason: "upstreamUnfinished", message: "An earlier agent hasn't finished." }; };
+  const { apps, turn, server, checks, now, finish, calls } = three({ run: [conflict(), fine, refused, fine] });
+  await apps.settled("r1");
+  await settle();
+  const pass = now().lanes.at(-1)!.threadId;
+  await turn(pass, "Settled, and pinned notes are yellow.");
+  await server("running");
+  await checks();
+  await turn(pass, "Halfway.", { status: "stopped", state: "cancelled", files: 2 });
+  await apps.tryIt("r1");
+  assert.equal(finish().phase, "failed");
+  await apps.again("r1");
+  assert.equal(calls.findLast((call) => call.startsWith("run ")), `run core,stats,look,${pass} of 4 check`, "the same agent's work, and nobody new");
+  assert.equal(now().lanes.length, 4);
+  assert.equal(now().lanes.at(-1)!.replaced, undefined);
+  // One whose work counts and that then leaves an overlap apart is followed by another one, on top of it.
+  const again = three({ run: [conflict(), fine, conflict()] });
+  await again.apps.settled("r1");
+  await settle();
+  const first = again.now().lanes.at(-1)!.threadId;
+  await again.turn(first, "Settled.");
+  await again.server("running");
+  await again.checks();
+  await again.turn(first, "I can't decide this one.", { added: 50 });
+  assert.equal(again.finish().phase, "needsYou");
+  await again.apps.again("r1");
+  await settle();
+  assert.equal(again.finish().phase, "settling");
+  assert.deepEqual(again.now().lanes.at(-1)!.dependsOnLaneIds, ["core", "stats", "look", "final"]);
 });
 
 test("a reply to finished work goes to one agent with all of it, and what that does is checked like the rest", async () => {
@@ -454,12 +557,46 @@ test("what the plan says to try is tried once, after the checks passed", async (
   assert.equal(finish().phase, "trying");
   const pass = now().lanes.at(-1)!;
   assert.match(pass.brief, /- Adding a transaction updates the dashboard/);
+  assert.match(pass.brief, /at a phone’s width and at the width the person has \(vixentio_web_page_size: phone, then person\)/);
   await turn(pass.threadId, "It didn’t; now it does.");
   assert.equal(calls.filter((call) => call.startsWith("run")).length, 2, "its change is checked like any other");
   await server("running");
   await checks(["test", "passed"]);
   assert.equal(finish().phase, "ready");
   assert.equal(calls.filter((call) => /^(start|tell)/.test(call)).length, 1);
+});
+
+test("pages too wide for a phone are given to the agent that tries the app, measured again, and said; alone they start nobody", async () => {
+  const wide = (...pages: [string, number, string][]): FinishPage => ({ ...GOOD, phone: { pages: 4, wide: pages.map(([page, by, widest]) => ({ page, by, widest })) } });
+  const team = three({ tries: ["Add a guest"], page: [wide(["/budget", 193, "table.budget"], ["/guests", 1, ""]), wide(["/guests", 1, ""])] });
+  await team.apps.settled("r1");
+  await team.checks(["test", "passed"]);
+  await team.server("running");
+  const brief = team.now().lanes.at(-1)!.brief;
+  assert.match(brief, /- \/budget, by 193 points: table\.budget reaches out furthest\n- \/guests, by 1 point\n/);
+  await team.turn(team.now().finish!.by!, "Works: Add a guest");
+  await team.checks(["test", "passed"]);
+  await team.server("running");
+  assert.equal(team.now().finish!.phase, "ready");
+  assert.match(report(team.now()).words, /The tests passed\. At a phone’s width \/guests scrolls sideways by 1 point\./);
+  assert.deepEqual(requestProgress(team.now(), undefined, true)!.checks.at(-1), { id: "phone", label: "Fits a phone", state: "tooWide", detail: "/guests" });
+
+  // Nothing to try: it's ready, and says it. Every page fits: that needs no words.
+  const alone = three({ page: [wide(["/budget", 193, ""])] }), fits = three({ page: [wide()] });
+  for (const each of [alone, fits]) {
+    await each.apps.settled("r1");
+    await each.checks(["test", "passed"]);
+    await each.server("running");
+    assert.deepEqual([each.now().finish!.phase, each.now().lanes.length], ["ready", 3]);
+  }
+  assert.match(report(alone.now()).words, /\/budget scrolls sideways by 193 points/);
+  assert.doesNotMatch(report(fits.now()).words, /phone/);
+  assert.deepEqual(requestProgress(fits.now(), undefined, true)!.checks.at(-1), { id: "phone", label: "Fits a phone", state: "passed", detail: "4 pages" });
+
+  // As Rust says it, and as it was saved; anything else in it is left out.
+  const said = { opened: true, blank: false, errors: [], phone: { pages: 2, wide: [{ page: "/a", by: 9, widest: "p", more: 1 }, { page: "/b", by: "x" }, null] } };
+  assert.deepEqual(parsePage(said), { opened: true, blank: false, errors: [], phone: { pages: 2, wide: [{ page: "/a", by: 9, widest: "p" }] } });
+  assert.deepEqual(parsePage({ ...said, phone: null }), GOOD);
 });
 
 test("a reply while the checks run ends them: what they say of the older work acts on nothing", async () => {
@@ -533,7 +670,7 @@ test("what the final pass tried and doesn't work keeps the request from being re
   await same.turn(same.pass, TRIES.map((each) => `Works: ${each}`).join("\n"));
   await same.checkAgain();
   assert.equal(same.finish().phase, "ready");
-  assert.equal(report(same.now()).words, "All 3 tasks are in one app. The tests passed. The final pass tried 3 things, and they work.");
+  assert.equal(report(same.now()).words, "All 3 tasks are in one app. The tests passed. I tried 3 things in it, and they work.");
 });
 
 test("a reply to what doesn't work is checked, and then the same is tried again", async () => {
@@ -550,14 +687,65 @@ test("a reply to what doesn't work is checked, and then the same is tried again"
   assert.equal(team.finish().phase, "trying", "a word while it tries doesn't leave it at that");
 });
 
+test("a final pass that is stopped later keeps what it had finished: Try it and Review have its fixes", async () => {
+  const team = await trying("I fixed the table.\nWorks: a\nDoesn’t work: b\nWorks: c", { files: 2, added: 9, removed: 1 });
+  await team.checkAgain();
+  assert.equal(team.finish().phase, "needsYou");
+  assert.equal(team.now().lanes.at(-1)!.counted, true, "everyone's work was put together with its own in it");
+  const all = () => writers(team.now()).map(({ name }) => name);
+  assert.ok(all().includes("Final pass"));
+  // The person asks for more and stops it halfway through.
+  (team.now().lanes.at(-1)!.thread!.items as unknown as object[]).push({ kind: "you", id: "s:2", text: "Fix the guests page too" });
+  team.state.environments.lanes[team.pass] = { state: "running", port: 41_040 } as never;
+  team.clear();
+  await team.turn(team.pass, "Looking at it.", { status: "stopped", state: "cancelled", files: 3, added: 13, removed: 1 });
+  assert.ok(all().includes("Final pass"), "its fixes aren't taken back without a word");
+  assert.equal(together(team.now()), true, "Review and Try it are still there");
+  assert.equal(calledRuns(team.calls), 0, "nothing goes on by itself after a stop");
+  assert.equal(report(team.now()).words, "The last change was stopped halfway, so it isn’t checked yet. Try it brings the app up to date and checks it.");
+  assert.deepEqual(team.calls, [`stop ${team.pass}`], "its own server ends with it");
+  await team.apps.settled("r1");
+  assert.equal(calledRuns(team.calls), 0);
+  await team.apps.tryIt("r1");
+  assert.match(team.calls.find((call) => call.startsWith("run "))!, new RegExp(`,${team.pass} of `), "Try it has them");
+  await team.apps.settled("r1");
+  assert.equal(team.finish().phase, "checking", "another word about the agent doesn't end what Try it began");
+  await team.server("running");
+  await team.checks(["test", "passed"]);
+  assert.equal(team.finish().phase, "ready", "and checks them");
+  await team.apps.settled("r1");
+  assert.equal(team.finish().phase, "ready");
+  // One that is stopped the first time it works has nothing that was ever checked: the others' work stands without it.
+  const first = await trying("Looking.", { status: "stopped", state: "cancelled", files: 1, added: 4, removed: 0 });
+  assert.ok(!writers(first.now()).some(({ name }) => name === "Final pass"));
+});
+
 test("what was tried is said once it's ready: what works, what wasn't tried, and its own words when they can't be read", async () => {
   const some = await trying("Works: Adding a transaction updates the dashboard\nNot tried: Data is there after a reload\n* Not tried: Goals can be deleted.", { files: 1 });
   await some.checkAgain();
-  assert.match(report(some.now()).words, /The final pass tried one thing, and it works\. Not tried: Data is there after a reload; Goals can be deleted\.$/);
+  assert.match(report(some.now()).words, /I tried one thing in it, and it works\. I didn’t try: Data is there after a reload; Goals can be deleted\.$/);
+  // It only says that it didn't look, so nothing is broken: a check it left out never reads as a failure.
+  const left = await trying("Works: Adding a transaction updates the dashboard\nDoesn't work: The dashboard figures after a reload were not checked. I did not open the dashboard after reloading.\nWorks: Goals can be deleted", { files: 1 });
+  await left.checkAgain();
+  assert.equal(left.now().finish!.phase, "ready");
+  assert.match(report(left.now()).words, /I tried 2 things in it, and they work\. I didn’t try: The dashboard figures after a reload were not checked\. I did not open the dashboard after reloading\.$/);
+  const real = await trying("Works: a\nDoesn’t work: The box is not checked after a reload\nWorks: c", { files: 1 });
+  await real.checkAgain();
+  assert.equal(real.now().finish!.phase, "needsYou", "a box that isn't checked is a failure it saw");
+  // What it saw go wrong is a failure, whatever it left untried because of it.
+  for (const line of ["adding a guest: Save shows an error, so the later steps weren't tested", "The email is not verified after clicking the link", "Exporting fails. I did not try importing.",
+    "I did not test deleting because the button shows an error", "I didn’t try saving because the Save button is disabled", "I did not open the guests page, I couldn't reach it"]) {
+    const saw = await trying(`Works: a\nDoesn't work: ${line}\nWorks: c`, { files: 1 });
+    await saw.checkAgain();
+    assert.equal(saw.now().finish!.phase, "needsYou", line);
+  }
+  const plain = await trying("Works: a\nDoesn't work: Exporting was not tested\nWorks: c", { files: 1 });
+  await plain.checkAgain();
+  assert.equal(plain.now().finish!.phase, "ready");
   assert.equal(report(some.now()).passWords, undefined);
   const free = await trying("Everything looks fine to me.");
   assert.equal(free.finish().phase, "ready");
-  assert.match(report(free.now()).words, /The final pass tried the tasks together\. This is what it says:$/);
+  assert.match(report(free.now()).words, /I tried the tasks together\. Here’s how that went:$/);
   assert.deepEqual([report(free.now()).passWords, passSays(free.now())], [true, "Everything looks fine to me."]);
   const two = await trying("Works: Adding a transaction updates the dashboard\nWorks: Goals can be deleted");
   assert.equal(report(two.now()).passWords, true, "one it leaves out isn't passed over");
@@ -568,6 +756,7 @@ test("what was tried is said once it's ready: what works, what wasn't tried, and
   await free.checkAgain();
   assert.equal(free.finish().phase, "ready", "a reply to work that was ready isn't tried again");
   assert.equal(report(free.now()).words, "All 3 tasks are in one app. The tests passed.");
+  assert.deepEqual(requestTalk(free.now()).flatMap((entry) => (entry.kind === "you" ? [entry.to] : [])), [null], "the final pass is Vix Code's own: the person wrote to Vix Code");
   const stopped = await trying("Looking.", { status: "stopped", state: "cancelled" });
   assert.equal(stopped.finish().phase, "ready");
   assert.match(report(stopped.now()).words, /Trying the tasks together stopped before it was done\.$/);
@@ -622,8 +811,8 @@ test("what is saved comes back checked; what was under way when Vix Code closed 
 });
 
 test("checks are read as the engine's words only, and a long failure is cut for the agent", () => {
-  assert.deepEqual(parseChecks([{ name: "npm test", role: "test", state: "passed", seconds: 3 }, { name: "", state: "passed" }, { name: "x", role: "deploy", state: "great" }, { name: "lint", role: "deploy", state: "failed", lines: ["a", 4] }]),
-    [{ name: "npm test", role: "test", state: "passed", seconds: 3 }, { name: "lint", role: null, state: "failed", lines: ["a"] }]);
+  assert.deepEqual(parseChecks([{ name: "npm test", role: "test", state: "passed", seconds: 3 }, { name: "", state: "passed" }, { name: "x", role: "deploy", state: "great" }, { name: "lint", role: "deploy", state: "failed", lines: ["a", 4], kind: "great" }, { name: "b", state: "failed", kind: "timedOut" }]),
+    [{ name: "npm test", role: "test", state: "passed", seconds: 3 }, { name: "lint", role: null, state: "failed", lines: ["a"] }, { name: "b", role: null, state: "failed", kind: "timedOut" }]);
   const long = fixBrief([{ id: "check:0", label: "Tests", state: "failed", lines: Array.from({ length: 40 }, () => "x".repeat(400)) }]);
   assert.ok(long.length < 7_500);
 });

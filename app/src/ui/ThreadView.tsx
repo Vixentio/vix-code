@@ -5,8 +5,7 @@ import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode }
 import { cloudReviewState, heldGuidance } from "../model/cloudReview.ts";
 import { agentLabel, agentText } from "../model/laneMessages.ts";
 import { pullTitle } from "../model/mergeRequest.ts";
-import { finishedWithoutChanges } from "../model/thread.ts";
-import { needsYouItems, teamVisibility, type Lane, type Request } from "../model/request.ts";
+import { canRevisePlan, changedNothing, needsYouItems, teamVisibility, type Lane, type Request } from "../model/request.ts";
 import { MODES, type ModeID } from "../model/words.ts";
 import { resumable } from "../model/restore.ts";
 import { firstLine, HOLD_WORDS, QUEUE_REFUSAL_WORDS, QUEUED_TEXT_LIMIT, type LaneQueue } from "../model/queue.ts";
@@ -27,7 +26,7 @@ import { Suggestions, Typing } from "./Team.tsx";
 import { TeamComposer, TeamNotes } from "./TeamNotes.tsx";
 import { WaitingBase } from "./BaseSync.tsx";
 import { CloudRunEnvironmentRow } from "./CloudEnvironment.tsx";
-import { ComposerWhere } from "./Composer.tsx";
+import { Composer, ComposerWhere } from "./Composer.tsx";
 import { PickedElements } from "./PickedElement.tsx";
 import { pickedMessage, picksMessageLimit } from "../model/pickedElement.ts";
 import { EarlierItems } from "./EarlierItems.tsx";
@@ -39,6 +38,8 @@ import { TALK, TALK_FOOT, TALK_WIDE, Voice } from "./Voice.tsx";
 import { LaneFindBar, REQUEST_ROW } from "./FindBar.tsx";
 import { conversationItems } from "../model/findInLane.ts";
 import { GONE, laneBranch, laneFacts } from "./selectors.ts";
+import { stuckAgent } from "./stuck.ts";
+import { StuckButtons } from "./StuckAgent.tsx";
 import { useStore } from "./useStore.ts";
 import { useTeamOf, useTeamPrompts } from "./useTeamPrompts.ts";
 import { slashConfig } from "./SlashPrompts.tsx";
@@ -58,7 +59,8 @@ import { OverlapNotice } from "./OverlapNotice.tsx";
 import { usePromptHistory } from "./PromptHistory.tsx";
 import { LaneChoiceControls, SignInLine, UsageLimitLine } from "./LaneOptions.tsx";
 import { useAgents } from "./AgentPicker.tsx";
-import { canConfigure, DEFAULT_CHOICE } from "../model/laneOptions.ts";
+import { canConfigure, DEFAULT_CHOICE, renewalFailed, signInMissing } from "../model/laneOptions.ts";
+import { startFailed } from "../model/workspaces.ts";
 import { DEFAULT_AGENT } from "../model/agents.ts";
 
 function isModeID(value: string | null | undefined): value is ModeID {
@@ -71,7 +73,7 @@ function isModeID(value: string | null | undefined): value is ModeID {
 export function ThreadView({ request, followed, header, review }: { request: Request; followed?: Lane; header?: ReactNode;
   /** Opens Review, where there's something to review. */
   review?: (() => void) | null }) {
-  const [{ team, requests }, store] = useStore();
+  const [{ team, requests, drafts, startingCloud }, store] = useStore();
   const forkSource = request.forkedFrom ? Object.values(requests).find((r) => r.lanes.some((l) => l.threadId === request.forkedFrom!.thread)) : undefined;
   const single = oneAgent(request);
   const thread = followed?.thread;
@@ -168,7 +170,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
               <span className="min-w-0" title={item.code ?? undefined}><span className="text-danger">Failed</span><span className="text-fg-secondary">: {item.summary}</span></span>
             </li>
           ))}
-          {single && thread && !followed.gone && finishedWithoutChanges(thread) && <li className="message text-xs text-fg-secondary">Finished without changing a file.</li>}
+          {single && thread && !followed.gone && changedNothing(followed) && <li className="message text-xs text-fg-secondary">Finished without changing a file.</li>}
           {!closed && review && <ChangeLine request={request} onReview={review} />}
           {request.issue && !pullRequest && !pushed && !reviewable(request) && <li className="message mt-2 empty:hidden"><IssueReply request={request} /></li>}
         </ol>
@@ -183,6 +185,12 @@ export function ThreadView({ request, followed, header, review }: { request: Req
               {pullRequest ? pullTitle(pullRequest) : pushed ? "Open review" : cloud?.pullRequest ? `Pull request #${cloud.pullRequest.number}` : "Review"}
             </Button>
           </div>
+        </> : canRevisePlan(request) ? <>
+          <Asks request={request} attached />
+          {/* Approve, above, is what waits: sending a change stays the quieter of the two. */}
+          <Composer placeholder="Ask for a change to the plan" fieldLabel="Change to the plan" runOn={null} disabled={startingCloud?.request === request?.id} secondary
+            draft={{ text: drafts[request.id]?.[request.id] ?? "", edit: (text) => store.editDraft(request.id, request.id, text) }}
+            onSend={(text) => void store.revisePlan(request.id, text)} />
         </> : !writes ? <Asks request={request} attached={false} />
           : single ? <LaneComposer request={request} followed={followed!} above={<Asks request={request} attached />} />
           : <><Asks request={request} attached /><RequestComposer request={request} /></>}
@@ -209,22 +217,29 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
   const cloud = thread.cloud;
   // A lane stopped mid-turn takes a follow-up (it resumes); one no longer on this Mac takes nothing.
   const canResume = resumable(followed);
-  const stoppedLine = `${thread.task?.files ? "Its changes so far are kept." : "It changed nothing."} Resume, or send a follow-up.`;
+  const stuck = stuckAgent(request, followed, engine);
+  const stoppedLine = `${stuck?.waits ? `${stuck.waits} ` : ""}${thread.task?.files ? "Its changes so far are kept." : "It changed nothing."} Resume, or send a follow-up.`;
+  // Another try stands at its own reason already: a start that failed, a sign-in, a limit.
+  const offered = startFailed(followed) || !!signInMissing(thread.task?.failure) || renewalFailed(thread.task) || ["noCredit", "usageLimited"].includes(thread.task?.failure?.code ?? "");
+  const failed = stuck && !followed.gone && (thread.task?.status === "failed" || startFailed(followed));
   // A held cloud result takes guidance (the host refines it, then holds it again); once publishing, it takes none.
   const held = heldGuidance(thread);
   // A published lane takes a follow-up from an engine that adds it to the same pull request.
   const followUp = takesFollowUp(request, followed, followUpsHere(engine));
-  const canSend = canSteer(followed, followUp);
+  // An agent's plan takes a change in words, while it waits and once it was cancelled.
+  const plans = laneFeature(engine, "plans2");
+  const atPlan = !cloud && thread.task?.attention === "planApproval", planOver = !canResume && resumable(followed, plans);
+  const canSend = canSteer(followed, followUp, plans);
   // The lane's model and options change mid-chat on an engine that says what each agent takes (`laneOptionsV1`).
   const laneKind = facts.agentKind ?? thread.agent ?? DEFAULT_AGENT;
   const configurable = !cloud && !followed.gone && canConfigure(agents);
   // ⌥⏎ (design § 6.2): queue while the agent works; send at once when it waits for a follow-up anyway.
-  const queueAction = queueKey(followed, followUp);
+  const queueAction = queueKey(followed, followUp, plans);
   // The elements picked in this lane's preview window go with its next message, with their notes and pictures.
   const picks = (!cloud && previewWindows.picked[thread.id]) || [];
   // Their pictures go only where this lane takes attachments now (an engine that takes them; not a stopped lane, which
   // resumes with words only); elsewhere they go described.
-  const picturesOff = !!attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume });
+  const picturesOff = !!attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume || planOver });
   const prompts = environments.prompts.filter(p => p.request === request.id);
   const pending = needsYouItems(request);
   const primaryPending = pending.some(item => item.kind === "permission" || item.kind === "lanePlanApproval" || item.kind === "baseConflict");
@@ -244,6 +259,9 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
           ? "You can view guidance"
           : (facts.status.word ?? "Cloud"))
     : followed.gone ? GONE.word
+      : canSend && (atPlan || planOver) ? "Ask for a change to the plan"
+      // The line over the box says it failed; the box, how to write to it.
+      : failed && stuck.again && !offered ? "Try again, then write here"
       : canResume || (followUp && canSend && thread.task?.status === "complete") ? `Follow up with ${followed.name ?? "the agent"}…`
       : (canSend ? oneAgent(request) ? "Reply, or ask for a change" : `Steer ${followed.name ?? "agent"}…` : (facts.status.word ?? ""));
   return (
@@ -259,6 +277,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
           <span className="min-w-0 flex-1 truncate text-fg-tertiary">
             {followed.gone === "copy" ? "Its copy was removed." : "The engine no longer has it."} The chat stays.
           </span>
+          {stuck && <StuckButtons request={request} lane={followed} stuck={stuck} again={false} />}
           <Button size="sm" className="shrink-0" onClick={() => store.askRemove(request.id)}>Remove…</Button>
         </div>
       )}
@@ -268,13 +287,32 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
       )}
       {!cloud && <SignInLine kind={laneKind} task={thread.task} open={() => store.show({ kind: "settings", section: "accounts" })} resume={() => void store.resume(thread.id)} />}
       {canResume && (
-        <div className="mb-2 flex min-h-8 min-w-0 items-center gap-2 pr-0.5 pl-3.5 text-xs">
+        <div className={`mb-2 flex min-h-8 min-w-0 items-center gap-x-2 gap-y-1 pr-0.5 pl-3.5 text-xs ${stuck?.without ? "flex-wrap" : ""}`}>
           <StateGlyph kind="done" />
           <span className="shrink-0 text-fg-secondary">Stopped</span>
-          <span className="min-w-0 flex-1 truncate text-fg-tertiary" title={stoppedLine}>{stoppedLine}</span>
-          <Button size="sm" className="shrink-0" variant={primaryPending ? "quiet" : "primary"} disabled={thread.stopping} onClick={() => void store.resume(thread.id)}>
-            <Play size={10} fill="currentColor" />Resume
-          </Button>
+          <span className={`min-w-0 flex-1 text-fg-tertiary ${stuck?.without ? "basis-48" : "truncate"}`} title={stoppedLine}>{stoppedLine}</span>
+          <span className="ml-auto flex shrink-0 gap-2">
+            {stuck && <StuckButtons request={request} lane={followed} stuck={stuck} again={false} />}
+            <Button size="sm" variant={primaryPending ? "quiet" : "primary"} disabled={thread.stopping} onClick={() => void store.resume(thread.id)}>
+              <Play size={10} fill="currentColor" />Resume
+            </Button>
+          </span>
+        </div>
+      )}
+      {failed && (stuck.without || (stuck.again && !offered)) && (
+        <div className="mb-2 flex min-h-8 min-w-0 flex-wrap items-center justify-end gap-x-2 gap-y-1 pr-0.5 pl-3.5 text-xs">
+          <StateGlyph kind={followed.leftOut ? "draft" : "failed"} />
+          <span className="shrink-0 text-fg-secondary">{followed.leftOut ? "Left out" : "Failed"}</span>
+          <span className="min-w-0 flex-1 basis-32 text-fg-tertiary">{stuck.waits}</span>
+          <StuckButtons request={request} lane={followed} stuck={stuck} again={!offered} />
+        </div>
+      )}
+      {planOver && (
+        <div className="mb-2 flex min-h-8 min-w-0 flex-wrap items-center gap-x-2 gap-y-1 pr-0.5 pl-3.5 text-xs">
+          <StateGlyph kind="done" />
+          <span className="shrink-0 text-fg-secondary">Plan cancelled</span>
+          <span className="min-w-0 flex-1 basis-48 text-fg-tertiary">{stuck?.waits} Say what to change, and the agent makes a new one.</span>
+          {stuck && <StuckButtons request={request} lane={followed} stuck={stuck} />}
         </div>
       )}
       <OverlapNotice request={request} lane={followed} />
@@ -316,7 +354,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
         agentControls={facts && (
           <>
             {/* In a narrow pane the model stands for the agent (screen readers keep the name). */}
-            <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 whitespace-nowrap text-fg" title={`This lane runs on ${facts.agent}`}>
+            <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 whitespace-nowrap text-fg" title={`This agent runs on ${facts.agent}`}>
               <span className="@max-[28rem]:sr-only">{facts.agent}</span>
             </span>
             {configurable && (
@@ -332,7 +370,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
         // A cloud run (always the team's) takes pictures with its guidance, up to four; a lane here takes any attachment.
         attach={cloud
           ? { off: null, pictures: GUIDANCE_PICTURES }
-          : { off: attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume }), text: textOff(engine.features?.attachmentSecrets) }}
+          : { off: attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume || planOver }), text: textOff(engine.features?.attachmentSecrets) }}
         onSend={async (text, attachments) => {
           // The elements' pictures go after the person's own attachments, as many as a message's ten leave room for.
           const message = pickedMessage(text, picks, picturesOff ? Infinity : attachments?.length ?? 0);

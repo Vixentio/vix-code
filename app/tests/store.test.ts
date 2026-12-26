@@ -175,7 +175,121 @@ test("steering, stopping and approving go to the engine and show in the thread",
   await store.answer("q9", "deny");
   assert.deepEqual(fake.calls.slice(1), [`steer ${id} Also keep the old palette`, `stop ${id}`, `approve ${id}`, "answer q9 deny"]);
   assert.equal(store.get().threads[id]?.stopping, true);
-  assert.deepEqual(store.get().threads[id]?.items.map((item) => item.kind), ["you", "you", "notice"]);
+  assert.deepEqual(store.get().threads[id]?.items.map((item) => item.kind), ["you", "you"]);
+});
+
+test("Approve sends the plan that was read with the answers to its questions, once, and says so when the agent goes on", async () => {
+  const sent: unknown[] = [], answered: (() => void)[] = [];
+  const store = createStore(ports({ approvePlan: (thread, given) => { sent.push([thread, given]); return new Promise((resolve) => { answered.push(() => resolve({ ok: true })); }); } }));
+  const id = await store.startThread(project, "Do it", "auto");
+  const lines = () => store.get().threads[id]!.items.flatMap((item) => (item.kind === "notice" ? [item.text] : []));
+  store.notification("thread.task", laneTask(id, "awaitingPlanApproval", "draft", AT_PLAN));
+  const first = store.approvePlan(id, [{ question: "Which currency?", answer: " Euros " }, { question: "Which language?", answer: "  " }]);
+  await store.approvePlan(id);
+  assert.deepEqual(sent, [[id, { plan: "a1", answers: [{ question: "Which currency?", answer: "Euros" }] }]], "a second press sends nothing");
+  assert.deepEqual(lines(), [], "not before it does");
+  // The engine answers Approve when the task next stops, so the agent has long been at work by then.
+  store.notification("thread.task", laneTask(id, "executing", "applying"));
+  assert.deepEqual(lines(), ["Plan approved. The agent is making the changes."]);
+  answered[0]!();
+  await first;
+  assert.equal(lines().length, 1);
+  // The next plan of the same agent is a new one to approve; here the answer comes first.
+  store.notification("thread.task", laneTask(id, "awaitingPlanApproval", "draft", { ...AT_PLAN, plan: { goals: ["More"], changes: [] } }));
+  const second = store.approvePlan(id);
+  answered[1]!();
+  await second;
+  assert.equal(lines().length, 1);
+  store.notification("thread.task", laneTask(id, "executing", "applying"));
+  assert.deepEqual(sent[1], [id, {}], "an older engine's plan has no id");
+  assert.equal(lines().length, 2);
+});
+
+test("a message and a resume the person stopped before the agent began aren't failures, and the message can be sent again", async () => {
+  const stopped = async () => { throw { reason: "turnStopped", message: "It was stopped before the agent began." }; };
+  const store = createStore(ports({ steer: stopped, resume: stopped }));
+  for (const [status, state, ask] of [["readyForReview", "readyToReview", "steer"], ["cancelled", "stopped", "resume"]] as const) {
+    const id = await store.startThread(project, "Do it", "auto");
+    store.notification("thread.task", laneTask(id, status, state));
+    assert.equal(await store[ask](id, "And the footer"), false);
+    const tones = store.get().threads[id]!.items.flatMap((item) => (item.kind === "notice" ? [item.tone] : []));
+    assert.deepEqual(tones, ["info"], ask);
+  }
+});
+
+test("a plan that changed while it was read stays, and one line says so; a refused approval says why and nothing else", async () => {
+  for (const [error, tone, line] of [
+    [{ reason: "planChanged", message: "The plan changed." }, "info", "The plan changed before you approved it, so nothing started. This is the new one."],
+    [{ reason: "wrongState", message: "This plan can’t be approved now." }, "failed", "This plan can’t be approved now."],
+    [{ reason: "turnStopped", message: "It was stopped before the agent began." }, "info", "It was stopped before the agent began."],
+  ] as const) {
+    const store = createStore(ports({ approvePlan: async () => { throw error; } }));
+    const id = await store.startThread(project, "Do it", "auto");
+    store.notification("thread.task", laneTask(id, "awaitingPlanApproval", "draft", AT_PLAN));
+    await store.approvePlan(id);
+    // A change to the plan takes the agent back to work: that isn't an approval.
+    store.notification("thread.task", laneTask(id, "analyzing", "planning", { isDraft: true }));
+    const notices = store.get().threads[id]!.items.flatMap((item) => (item.kind === "notice" ? [[item.tone, item.text]] : []));
+    assert.deepEqual(notices, [[tone, line]]);
+  }
+});
+
+/** A lane's task as `thread.task` and the answer of `thread.stop` carry it. */
+const laneTask = (thread: string, state: string, status: string, more: object = {}) =>
+  ({ thread, task: "k1", title: "Do it", state, status, attention: null, isDraft: false, files: 0, added: 0, removed: 0, ...more });
+const AT_PLAN = { attention: "planApproval", isDraft: true, plan: { id: "a1", goals: ["A tracker"], changes: [] } };
+
+test("Stop ends with the engine's answer, whether the agent was at its plan, had finished or was stopped already", async () => {
+  for (const [before, answered] of [
+    [laneTask("t1", "awaitingPlanApproval", "draft", AT_PLAN), ["cancelled", "stopped"]],
+    [laneTask("t1", "readyForReview", "needsReview", { files: 2 }), ["readyForReview", "needsReview"]],
+    [laneTask("t1", "cancelled", "stopped"), ["cancelled", "stopped"]],
+  ] as const) {
+    const store = createStore(ports({ stop: async (thread) => ({ ok: true, task: laneTask(thread, answered[0], answered[1], { files: 2 }) }) }));
+    const id = await store.startThread(project, "Do it", "auto");
+    store.notification("thread.task", { ...before, thread: id });
+    // No `thread.task` comes: the end was told before the stop, or got lost.
+    await store.stop(id);
+    assert.equal(store.get().threads[id]?.stopping, false, before.state);
+    assert.equal(store.get().threads[id]?.task?.status, answered[1]);
+  }
+});
+
+test("an answer that says the agent still works leaves Stopping to the event, and so does an engine that answers nothing", async () => {
+  for (const answer of [(thread: string) => ({ ok: true, task: laneTask(thread, "executing", "applying") }), () => ({ ok: true }), () => null]) {
+    const store = createStore(ports({ stop: async (thread) => answer(thread) }));
+    const id = await store.startThread(project, "Do it", "auto");
+    store.notification("thread.task", laneTask(id, "executing", "applying"));
+    await store.stop(id);
+    assert.equal(store.get().threads[id]?.stopping, true);
+    store.notification("thread.task", laneTask(id, "cancelled", "stopped"));
+    assert.equal(store.get().threads[id]?.stopping, false);
+  }
+});
+
+test("a second Stop while the first is on its way sends nothing", async () => {
+  const fake = ports();
+  const store = createStore(fake);
+  const id = await store.startThread(project, "Do it", "auto");
+  store.notification("thread.task", laneTask(id, "executing", "applying"));
+  await Promise.all([store.stop(id), store.stop(id)]);
+  await store.stop(id);
+  assert.deepEqual(fake.calls.slice(1), [`stop ${id}`]);
+});
+
+test("words to a waiting plan change it, and words to a cancelled one make a new plan, with an engine that takes them", async () => {
+  for (const [state, status, more, call] of [
+    ["awaitingPlanApproval", "draft", AT_PLAN, "steer"], ["cancelled", "stopped", { isDraft: true }, "resume"],
+  ] as const) {
+    const fake = ports({ resume: async (thread, text) => { fake.calls.push(`resume ${thread} ${text}`); return {}; } });
+    const store = createStore(fake);
+    const id = await store.startThread(project, "Do it", "auto");
+    store.engineStatus({ state: "ready", message: null, features: { plans2: "available" } });
+    store.notification("thread.task", laneTask(id, state, status, more));
+    assert.equal(await store.steer(id, "Use euros"), true);
+    assert.deepEqual(fake.calls.slice(1), [`${call} ${id} Use euros`]);
+    assert.deepEqual(store.get().threads[id]!.items.flatMap((item) => (item.kind === "you" ? [item.text] : [])), ["Do it", "Use euros"]);
+  }
 });
 
 test("signing out forgets the team's work", async () => {
@@ -1062,7 +1176,7 @@ test("a follow-up that changed nothing ends as published, though the engine clos
       preflight: async () => {
         if (!published) return ready;
         asked++;
-        if (unfinished-- > 0) throw { reason: "upstreamUnfinished", message: "An earlier lane hasn't finished." };
+        if (unfinished-- > 0) throw { reason: "upstreamUnfinished", message: "An earlier agent hasn't finished." };
         return { ...ready, files: [], pullRequest: { number: 76, url: pullRequest.url } };
       },
       recover: async () => {},
@@ -1286,7 +1400,7 @@ test("a refusal keeps this Mac and shows fixed words, never a server message", a
   store.moving.open(hostTask);
   await store.moving.confirm(false);
   assert.equal(store.get().host.live.tasks[0]?.id, hostTask);
-  assert.equal(store.get().moves.errors[hostTask], "The safety scan found a possible secret. Remove it before moving this lane.");
+  assert.equal(store.get().moves.errors[hostTask], "The safety scan found a possible secret. Remove it before moving this agent.");
   assert.equal(store.get().view.kind, "hosted");
 });
 

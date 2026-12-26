@@ -668,7 +668,7 @@ export function watchShip(start: Ship, ports: ShipPorts) {
         resumeRound = undefined;
         const resumed = await resume().catch(() => false);
         emit(resumed ? { ...decided, settings: ship.settings, phase: "working", words: `Resuming round ${ship.rounds} of ${mostRounds(ship.settings)}.` }
-          : stopShip(ship, "the round couldn’t be resumed. Check the lane in the request."));
+          : stopShip(ship, "the round couldn’t be resumed. Look at the agent in the request."));
         return;
       }
       if (action.kind === "steer" || (action.kind === "update" && decided.rounds > before.rounds)) {

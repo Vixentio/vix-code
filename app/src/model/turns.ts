@@ -163,7 +163,7 @@ export function rewindBlocker(context: RewindContext, target: number): string | 
   const { lane, unsupported, taskState, busy } = context;
   if (unsupported) return "Update Vix Code's engine to rewind";
   if (!lane) return "No checkpoint yet";
-  if (lane.reason === "checkpointsUnavailable") return "Checkpoints aren't available for this lane";
+  if (lane.reason === "checkpointsUnavailable") return "Checkpoints aren't available for this agent";
   if (target !== 0 && !findTurn(lane, target)) return "That checkpoint is gone";
   if (busy) return "Rewinding";
   if (taskState === null || !IDLE.has(taskState)) {
@@ -172,7 +172,7 @@ export function rewindBlocker(context: RewindContext, target: number): string | 
     if (taskState === "undone" || taskState === "undoConflict" || taskState === "undoing") return "The change was undone";
     return "Wait for the turn to end, or stop the agent";
   }
-  if (lane.current === target) return "The lane is already here";
+  if (lane.current === target) return "It’s already here";
   return null;
 }
 

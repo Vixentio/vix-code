@@ -122,7 +122,7 @@ test("the store starts every lane of a race with the same words, then keeps the 
   assert.deepEqual(starts.map((call) => call[3]), ["claudeCode", "codex", "claudeCode"]);
   assert.ok(!calls.some((call) => call[0] === "planner"));
   // Nothing to pick while they work.
-  assert.equal(await store.pickRaceWinner(id!, "race-2"), "Choose a lane that finished with changes.");
+  assert.equal(await store.pickRaceWinner(id!, "race-2"), "Choose an agent that finished with changes.");
   for (const [index, lane] of request.lanes.entries()) store.notification("thread.task", { thread: lane.threadId, status: "needsReview", state: "readyForReview", files: index + 1 });
   assert.equal(raceComparable(store.get().requests[id!]!), true);
   assert.equal(await store.pickRaceWinner(id!, "race-2"), null);
@@ -182,7 +182,7 @@ test("one message goes to every agent that takes it, and the ones it missed are 
   assert.equal(offersMessageAll(request), true);
   assert.equal(offersMessageAll(decided), false);
   const waiting = { ...request, lanes: request.lanes.map((lane, i) => i === 0 ? { ...lane, started: false, thread: null } : i === 1 ? { ...lane, cancelled: true } : lane) };
-  assert.deepEqual(names(waiting), [["Gemini"], ["Claude hasn’t started yet."]]);
+  assert.deepEqual(names(waiting), [["Gemini"], ["Claude gets it when it starts."]]);
 
   const sent: string[] = [];
   const base = ports([], async () => ({ patch: false, bytes: 0 }));

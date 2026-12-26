@@ -4,14 +4,14 @@ import { useEffect, useState } from "react";
 
 import { proof as engineProof } from "../ipc.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
-import { serverControls } from "../model/environment.ts";
+import { serverControls, whyItFailed } from "../model/environment.ts";
 import { finishOf, isOver, making, passSays, report, together } from "../model/finish.ts";
 import { checksWord, oneChange } from "../model/oneChange.ts";
 import { parseProof, type Proof } from "../model/proof.ts";
 import { writers } from "../model/publication.ts";
 import { summariseRequest, type Request } from "../model/request.ts";
 import { wrapUp } from "../model/wrapUp.ts";
-import { openDevServer } from "./Environment.tsx";
+import { tryAgentsApp } from "./Environment.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
 import { rightPanel } from "./rightPanel.ts";
@@ -79,7 +79,8 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
   const change = oneChange(request);
   const several = together(request) && laneFeature(engine, "finishedApp");
   const finish = several ? finishOf(request) : undefined;
-  const checks = checksWord(useProofs(request, !!change && !several));
+  const proofs = useProofs(request, !!change && !several);
+  const checks = checksWord(proofs);
   if (!change) return null;
   // One agent's copy is the whole of it; with an older engine, the last agent's has the most.
   const own = writers(request).at(-1)?.threadId;
@@ -88,27 +89,26 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
   const stuck = finish?.phase === "needsYou" || finish?.phase === "failed";
   // One that couldn't be put together, or has nothing to start, isn't offered; nor is one made for work that is out or put away.
   const over = several && isOver(request);
-  const has = several ? !over && (stuck ? !!finish.started : finish?.server !== false) : request.app || !!env?.configured;
+  const has = several ? !over && (stuck ? !!finish.started : finish?.server !== false) : request.app || !!env?.configured || proofs.some((proof) => proof?.app);
   const { status, open } = env ? serverControls(env) : { status: null, open: false };
   const starting = making(finish) || env?.state === "starting";
-  const error = env?.state === "failed" && !finish ? "The app didn’t start." : env?.error;
+  // Its whole log is in the dev server's line over the conversation.
+  const error = env?.state === "failed" && !finish ? ["The app didn’t start.", whyItFailed(env.lines)].filter(Boolean).join(" ") : env?.error;
   return (
     <div className="mt-3 flex min-w-0 flex-col gap-2 first:mt-0">
       <div className="flex flex-wrap items-center gap-2">
         {stuck && !over && <Button variant="primary" onClick={() => void store.apps.again(request.id)}>Try again</Button>}
         {has && <Button variant={stuck ? undefined : "primary"} disabled={starting} title={open ? "Open the app in the browser" : "Start the app and open it in the browser"}
-          onClick={() => void (several ? store.apps.tryIt(request.id) : own && openDevServer(store, own))}><ExternalLink size={14} aria-hidden />Try it</Button>}
+          onClick={() => void (several ? store.apps.tryIt(request.id) : own && tryAgentsApp(store, own))}><ExternalLink size={14} aria-hidden />Try it</Button>}
         <Button variant={has || stuck ? undefined : "primary"} onClick={onReview}>Review</Button>
         {(starting || (has && open)) && <span role="status" className="ml-1.5 flex items-center gap-2 text-xs text-fg-secondary">
           {starting ? <StatusDot tone="running" word={making(finish) ? summariseRequest(request).detail : "Starting the app"} /> : status && <StatusDot tone="done" word="The app is running" />}
           {open && !starting && id && <Button size="sm" variant="plain" disabled={env?.busy} onClick={() => void store.environment.stop(id)}>Stop</Button>}
         </span>}
         {checks === "failed" && <span className="ml-1.5 flex items-center gap-1 text-xs text-danger"><CircleX size={12} aria-hidden />A check failed</span>}
+        {(checks === "passed" || checks === "notRun") && <span className="ml-1.5 text-xs text-fg-secondary">{checks === "passed" ? "Checks passed" : "Checks not run"}</span>}
       </div>
-      {error && !starting && <p role="status" className="text-xs text-danger">{error}</p>}
-      {env?.state === "failed" && !finish && !starting && !!env.lines?.length && (
-        <pre className="selectable max-h-32 overflow-auto rounded-control bg-surface-chrome px-3 py-2 font-mono text-[11px] text-fg-secondary">{env.lines.slice(-8).join("\n")}</pre>
-      )}
+      {error && !starting && <p role="status" className="selectable text-xs wrap-anywhere text-danger">{error}</p>}
     </div>
   );
 }

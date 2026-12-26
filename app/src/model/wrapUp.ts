@@ -22,7 +22,7 @@ export function opening(text: string): string {
 /** Null while an agent works or waits, with a single agent (its own last message says it), and while a race is undecided. */
 export function wrapUp(request: Request): Part[] | null {
   if (request.lanes.length < 2 || racing(request) || !reviewable(request)) return null;
-  const parts = request.lanes.flatMap((lane) => {
+  const parts = request.lanes.filter((lane) => !lane.leftOut).flatMap((lane) => {
     const said = lane.thread?.items.findLast((item) => item.kind === "agent" && item.text.trim());
     return said?.kind === "agent" ? [{ lane: lane.threadId, name: lane.name, text: opening(said.text) }] : [];
   });

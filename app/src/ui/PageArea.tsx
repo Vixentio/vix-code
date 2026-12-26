@@ -2,18 +2,19 @@
 // (BrowserPage.tsx) or one a lane's agent opened (BrowserPane.tsx). pagePlace.ts says when it steps aside.
 
 import { Button } from "@vixentio/ui";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 
 import type { pageWait } from "../model/browser.ts";
 import { followArea } from "./pagePlace.ts";
 import { useStore } from "./useStore.ts";
 
 /** In the page's place while there is none to show. */
-export function PageWait({ wait, reload }: { wait: NonNullable<ReturnType<typeof pageWait>>; reload: () => void }) {
+export function PageWait({ wait, reload, children }: { wait: NonNullable<ReturnType<typeof pageWait>>; reload: () => void; children?: ReactNode }) {
   return (
     <div role="status" className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 bg-surface-content px-6 text-sm text-fg-secondary">
       {wait.line}
       {wait.reload && <Button size="sm" onClick={reload}>Reload</Button>}
+      {children}
     </div>
   );
 }

@@ -41,7 +41,7 @@ pub(crate) const MOST_SEARCH_BYTES: u64 = 64 * 1024 * 1024;
 pub(crate) const MOST_FOUND: usize = 200;
 
 fn unreadable() -> Failure {
-    Failure::new("historyUnavailable", "Vix Code couldn't read this lane's earlier messages.")
+    Failure::new("historyUnavailable", "Vix Code couldn't read this agent's earlier messages.")
 }
 
 #[derive(Deserialize)]

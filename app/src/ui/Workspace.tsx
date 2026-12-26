@@ -48,7 +48,7 @@ export function CreationRow({ thread }: { thread: string }) {
   if (!creating) return null;
   const words = creationWords(creating, now);
   return (
-    <section aria-label="New lane" className={`${OBJECT} mt-2 text-xs text-fg-secondary`}>
+    <section aria-label="New agent" className={`${OBJECT} mt-2 text-xs text-fg-secondary`}>
       <div className={ROW}>
         <HardDrive size={13} aria-hidden className={ROW_ICON} />
         <span role="status"><StatusDot tone={creating.cancelling ? "waiting" : "running"} word={words.word} /></span>
@@ -73,7 +73,7 @@ export function StartFailedRow({ thread }: { thread: string }) {
   if (!lane?.thread || !startFailed(lane)) return null;
   const hint = startFailureHint(lane.thread);
   return (
-    <section aria-label="Lane didn’t start" className={`${OBJECT} mt-2 text-xs text-fg-secondary`}>
+    <section aria-label="Agent didn’t start" className={`${OBJECT} mt-2 text-xs text-fg-secondary`}>
       <div className={ROW}>
         <HardDrive size={13} aria-hidden className={ROW_ICON} />
         <StatusDot tone="failed" word="Didn’t start" />
@@ -126,7 +126,7 @@ export function WorkspaceRows({ thread }: { thread: string }) {
           <Wrench size={13} aria-hidden className={ROW_ICON} />
           <span className={NAME}>Setup</span>
           <code className={`min-w-0 flex-1 truncate ${MONO}`} title={runs.setup}>{runs.setup}</code>
-          <Button size="sm" variant="plain" disabled={busy !== null} title="Run setup again in a terminal; its output is kept with the lane’s tabs"
+          <Button size="sm" variant="plain" disabled={busy !== null} title="Run setup again in a terminal; its output is kept with the agent’s tabs"
             onClick={() => void run(null)}><RotateCw size={11} /><span className="@max-[460px]:sr-only">Run again</span></Button>
         </div>
       )}
@@ -280,8 +280,8 @@ export function WorkspacesSettings() {
     <SettingsPage title="Workspaces" description={`Each agent works in its own copy of the project, on ${THIS_HOST.inSentence}.`}>
       <SettingsGroup title="Archived requests" note={archived.length || undefined} terms={archived.map(requestTitle)}
         more={laneFeature(state.engine, "restorePatch")
-          ? "Archiving never touches your project folder. Restore brings a request back to the sidebar; a lane whose changes were saved gets a new copy with them, and one whose copy was removed keeps its chat."
-          : "Archiving never touches your project folder. Restore brings a request back to the sidebar; a lane whose copy was removed keeps its chat."}>
+          ? "Archiving never touches your project folder. Restore brings a request back to the sidebar; an agent whose changes were saved gets a new copy with them, and one whose copy was removed keeps its chat."
+          : "Archiving never touches your project folder. Restore brings a request back to the sidebar; an agent whose copy was removed keeps its chat."}>
         {archived.length ? archived.map((request) => {
           const record = request.archived!;
           const patches = request.lanes.filter((lane) => record.lanes[lane.threadId] === "patch");

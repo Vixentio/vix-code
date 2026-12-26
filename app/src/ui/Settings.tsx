@@ -728,7 +728,7 @@ function General({ openShortcuts }: { openShortcuts: () => void }) {
           label="Play sounds"
           search="Sounds Play sounds alert"
           detail="When an agent needs you or finishes."
-          more="A short system sound, silent while you’re looking at that lane. It plays during Focus too: macOS shares Focus only with an extra permission."
+          more="A short system sound, silent while you’re looking at that agent. It plays during Focus too: macOS shares Focus only with an extra permission."
         >
           <SettingSwitch label="Play sounds" on={settings.sounds.enabled} onChange={(enabled) => comfortStore.setSounds({ enabled })} />
         </Setting>

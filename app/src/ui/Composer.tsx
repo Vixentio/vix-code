@@ -338,7 +338,10 @@ export function Composer({
   const hasFiles = (event: React.DragEvent) => !!attach && Array.from(event.dataTransfer.types).includes("Files");
 
   const pill = modePill(mode);
-  const line = runOn !== null || !!where || !!meter || (!!onQueue && !!queueHint);
+  const wraps = chooseMode || extraControls ? "flex-wrap" : "@max-[18rem]:flex-wrap";
+  // A box that takes nothing queues nothing.
+  const queues = !!onQueue && !disabled && queueHint;
+  const line = runOn !== null || !!where || !!meter || !!queues;
   return (
     <div className="relative @container">
       <SlashList slash={slash} id={listID} />
@@ -409,7 +412,7 @@ export function Composer({
         {/* One row; it wraps only where the person chooses things in it (a new request's project, mode and agent), or
             in a composer too narrow for one row. A lane's agent and model stay beside the mode, the model
             truncating; narrower, the agent's mark stands for its name and the gauge for the effort. */}
-        <div className={`flex ${chooseMode || extraControls ? "flex-wrap" : "@max-[18rem]:flex-wrap"} items-center gap-x-1 gap-y-1 px-2 pt-1 pb-2 text-[13px] text-fg-secondary`}>
+        <div className={`flex ${wraps} items-center gap-x-1 gap-y-1 px-2 pt-1 pb-2 text-[13px] text-fg-secondary`}>
           {more && (
             <Menu label="Add to this request" panelLabel="Add to this request" place="above-left" width="w-64"
               triggerClassName="grid size-7 shrink-0 place-items-center rounded-control text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg" trigger={<Plus size={16} aria-hidden />}>
@@ -451,16 +454,18 @@ export function Composer({
             <span className={pill} title={current.detail}><ShieldCheck size={13} aria-hidden />{current.word}</span>
           ))}
           {extraControls}
-          <span className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-1">
+          <span className={`ml-auto flex min-w-0 ${wraps} items-center justify-end gap-1`}>
             {agentControls}
             {model && <span className="min-w-0 truncate px-1 text-fg-tertiary" title={model}>{model}</span>}
-            <VoiceButton voice={voice} disabled={disabled && !isRequest} />
-            {sendButton && (
-              <button type="button" aria-label={sendLabel ?? "Send"} title={`${sendLabel ?? "Send"} (${shortcutText("send")})`} disabled={!ready} onClick={() => void send()}
-                className={`${voice.shown ? "ml-0.5" : "ml-1.5"} ${sendClass(ready, secondary)} ${sendLabel ? "w-auto! grid-flow-col gap-1.5 px-3 text-[12.5px] whitespace-nowrap @max-[30rem]:px-2" : ""}`}>
-                {sendLabel && <span className="@max-[30rem]:hidden">{sendLabel}</span>}<ArrowUp size={16} strokeWidth={2.25} aria-hidden />
-              </button>
-            )}
+            <span className="flex shrink-0 items-center gap-1">
+              <VoiceButton voice={voice} disabled={disabled && !isRequest} />
+              {sendButton && (
+                <button type="button" aria-label={sendLabel ?? "Send"} title={`${sendLabel ?? "Send"} (${shortcutText("send")})`} disabled={!ready} onClick={() => void send()}
+                  className={`${voice.shown ? "ml-0.5" : "ml-1.5"} ${sendClass(ready, secondary)} ${sendLabel ? "w-auto! grid-flow-col gap-1.5 px-3 text-[12.5px] whitespace-nowrap @max-[30rem]:px-2" : ""}`}>
+                  {sendLabel && <span className="@max-[30rem]:hidden">{sendLabel}</span>}<ArrowUp size={16} strokeWidth={2.25} aria-hidden />
+                </button>
+              )}
+            </span>
           </span>
         </div>
         {onSide && /^\/s?i?d?e?$/u.test(text) && (
@@ -485,7 +490,7 @@ export function Composer({
           {runOn !== null && <RunOn runOn={runOn} />}
           {where && <span className="flex min-w-0 items-center gap-3 truncate">{where}</span>}
           {meter}
-          {onQueue && queueHint && (
+          {queues && (
             <span className="ml-auto shrink-0 whitespace-nowrap @max-[30rem]:hidden" title={`${queueHint} (${shortcutText("queue")})`}>
               {queueHint} {shortcutText("queue")}
             </span>

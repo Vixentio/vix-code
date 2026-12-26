@@ -55,7 +55,7 @@ function Confirm() {
                   ? `The ${local === 1 ? "agent’s copy" : `${plural(local, "agent’s copy", "agents’ copies")}`} of the project, with ${local === 1 ? "its" : "their"} changes that weren’t published, ${local === 1 ? "its" : "their"} checkpoints and the chat.`
                   : "The request’s chat and plan."}
                 {teardown && <> The project’s teardown command runs in {local === 1 ? "it" : "each"} before it goes: <code className="font-mono text-[11px]">{teardown}</code></>}
-                {gone ? ` ${plural(gone, "lane was", "lanes were")} already gone from ${THIS_HOST.inSentence}.` : ""}
+                {gone ? ` ${plural(gone, "agent’s copy was", "agents’ copies were")} already gone from ${THIS_HOST.inSentence}.` : ""}
               </p>
             </div>
           </div>

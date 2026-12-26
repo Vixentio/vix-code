@@ -23,7 +23,7 @@ export function TurnTag({ thread, number, column, filesSaid = false }: { thread:
   const request = laneFeature(state.engine, "fork") ? Object.values(state.requests).find((r) => r.lanes.some((l) => l.threadId === thread)) : undefined;
   return (
     <span className="ml-auto flex min-w-0 items-center gap-2 text-xs text-fg-tertiary tabular-nums" aria-label={`Turn ${number} checkpoint`} role="group">
-      {here && <span className="shrink-0 text-fg-secondary">Lane is here</span>}
+      {here && <span className="shrink-0 text-fg-secondary">You’re here</span>}
       {rewoundPast && <span className="shrink-0" title={keptUntil(turn.expires) ?? undefined}>Rewound</span>}
       <span className="truncate" title={turnLine(turn)}>{filesSaid && turn.filesChanged ? `Turn ${turn.number}` : turnTag(turn)}</span>
       <Menu className="shrink-0" label={`Turn ${number} actions`} triggerClassName={ICON_TRIGGER_SM} trigger={<Ellipsis size={14} />}

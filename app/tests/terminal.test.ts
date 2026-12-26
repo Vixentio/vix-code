@@ -612,7 +612,7 @@ test("big terminal fills the work area on the lane's terminal and opens it; agai
   assert.equal(laneView.consumeWheel("a"), true, "it opens the terminal as Terminal does");
   assert.equal(asked, 1, "the right panel is asked to show");
   laneView.toggleBig("b");
-  assert.equal(laneView.bigLane(), "b", "another lane takes it");
+  assert.equal(laneView.bigLane(), "b", "another agent takes it");
   laneView.toggleBig("b");
   assert.equal(laneView.bigLane(), null);
   laneView.toggleBig("a");
@@ -667,8 +667,8 @@ test("Raw view and Big terminal act on the followed lane; Terminal is the lane's
   assert.deepEqual([commandSpecs(context()).terminal.disabled, commandSpecs(context()).terminal.detail], [undefined, "acme"]);
   assert.equal(runCommand("terminal", context()), true);
   const thread = await store.startThread(web, "Fix the dialog", "auto");
-  assert.equal(commandSpecs(context())["big-terminal"].disabled, "The lane's copy isn't ready");
-  assert.equal(commandSpecs(context())["open-editor"].disabled, "The lane's copy isn't ready");
+  assert.equal(commandSpecs(context())["big-terminal"].disabled, "The agent's copy isn't ready");
+  assert.equal(commandSpecs(context())["open-editor"].disabled, "The agent's copy isn't ready");
   assert.equal(commandSpecs(context()).terminal.detail, "acme", "a lane without its copy yet has no terminal of its own");
   store.notification("thread.task", { thread, status: "applying" });
   for (const action of ["open-editor", "open-terminal", "reveal-copy"] as const) {

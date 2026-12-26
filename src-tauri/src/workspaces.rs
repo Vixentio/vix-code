@@ -318,8 +318,8 @@ pub(crate) fn read_runs(root: &Path) -> Result<Option<RunsFile>, Failure> {
 pub(crate) fn runs_summary(actions: &[RunAction]) -> Vec<String> {
     let mut lines = vec![match actions.len() {
         0 => "Lists no run actions.".to_string(),
-        1 => "1 run action, started from a lane in a terminal:".to_string(),
-        n => format!("{n} run actions, each started from a lane in a terminal:"),
+        1 => "1 run action, started from an agent’s terminal:".to_string(),
+        n => format!("{n} run actions, each started from an agent’s terminal:"),
     }];
     for action in actions {
         let several = if action.mode == RunMode::Concurrent {
@@ -456,7 +456,7 @@ async fn start_tab(
 async fn lane_project(state: &AppState, terminals: &Terminals, lane: Uuid) -> Result<crate::projects::Project, Failure> {
     let id = terminals
         .lane_project(lane)
-        .ok_or_else(|| Failure::new("laneNotFound", "This lane has no copy to run in."))?;
+        .ok_or_else(|| Failure::new("laneNotFound", "This agent has no copy to run in."))?;
     state
         .projects
         .get(id)
@@ -566,7 +566,7 @@ pub(crate) fn clone_folder(source: &Path, target: &Path) -> std::io::Result<()> 
 fn no_patch() -> Failure {
     Failure::new(
         "patchUnavailable",
-        "Vix Code couldn't save this lane's changes as a patch, so it kept the copy.",
+        "Vix Code couldn't save this agent's changes as a patch, so it kept the copy.",
     )
 }
 
@@ -790,7 +790,7 @@ pub(crate) async fn remove_cancelled(
 }
 
 pub(crate) fn cancelled_failure() -> Failure {
-    Failure::new("startCancelled", "The new lane was cancelled and its copy removed.")
+    Failure::new("startCancelled", "The new agent was cancelled and its copy removed.")
 }
 
 // MARK: Commands
@@ -901,11 +901,11 @@ pub(crate) async fn workspace_dependencies(
     let copy = terminals
         .lane_copy(thread)
         .filter(|copy| copy.is_dir())
-        .ok_or_else(|| Failure::new("copyUnavailable", "This lane's copy isn't available."))?;
+        .ok_or_else(|| Failure::new("copyUnavailable", "This agent's copy isn't available."))?;
     let on = state.projects.shares_dependencies(project.id);
     tauri::async_runtime::spawn_blocking(move || dependencies(&project.root, &copy, on, clone_folder))
         .await
-        .map_err(|_| Failure::new("copyUnavailable", "This lane's copy isn't available."))
+        .map_err(|_| Failure::new("copyUnavailable", "This agent's copy isn't available."))
 }
 
 /// The archive settings and the projects that don't share dependencies.
@@ -947,7 +947,7 @@ pub(crate) async fn workspace_free(
     let copy = terminals
         .lane_copy(thread)
         .filter(|copy| copy.is_dir())
-        .ok_or_else(|| Failure::new("copyUnavailable", "Vix Code can't find this lane's copy, so it kept everything."))?;
+        .ok_or_else(|| Failure::new("copyUnavailable", "Vix Code can't find this agent's copy, so it kept everything."))?;
     let path = workspaces.patch_path(thread);
     let bytes = match uncommitted_patch(&copy).await? {
         Some(patch) => {
@@ -983,7 +983,7 @@ pub(crate) async fn workspace_patch(workspaces: State<'_, Arc<Workspaces>>, thre
 pub(crate) async fn workspace_patch_reveal(workspaces: State<'_, Arc<Workspaces>>, thread: Uuid) -> Result<(), Failure> {
     let path = workspaces.patch_path(thread);
     if patch_size(&path).is_none() {
-        return Err(Failure::new("noPatch", "No saved changes for this lane."));
+        return Err(Failure::new("noPatch", "No saved changes for this agent."));
     }
     #[cfg(target_os = "macos")]
     {
@@ -1132,7 +1132,7 @@ mod tests {
         assert_eq!(
             runs_summary(&file.actions),
             [
-                "2 run actions, each started from a lane in a terminal:",
+                "2 run actions, each started from an agent’s terminal:",
                 "  Tests: npm test",
                 "  Storybook: npm run storybook (can run several at once)",
             ]

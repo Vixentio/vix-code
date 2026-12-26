@@ -145,6 +145,65 @@ fn settle_param(params: &mut Value, settle: bool, engine: crate::features::Avail
     Ok(())
 }
 
+/// `thread.start`'s `planFirst` and `planApproved` (`plansV2`): whether the person asked to see a plan first, or already
+/// approved the request's. Always one of them: where neither is said, the engine reads the wish from the words itself. An
+/// older engine isn't told, and shows a plan as it always did.
+fn plan_params(params: &mut Value, first: bool, approved: bool, engine: crate::features::Availability) {
+    if engine != crate::features::Availability::Available {
+        return;
+    }
+    if approved && !first {
+        params["planApproved"] = json!(true);
+    } else {
+        params["planFirst"] = json!(first);
+    }
+}
+
+/// An answer to one of a plan's own questions, approved with it.
+#[derive(serde::Deserialize)]
+pub struct PlanAnswer {
+    question: String,
+    answer: String,
+}
+
+/// `thread.approvePlan`'s params: which plan, and the answers to its questions.
+fn approve_params(
+    thread: Uuid,
+    plan: Option<&str>,
+    answers: &[PlanAnswer],
+    engine: crate::features::Availability,
+) -> Result<Value, Failure> {
+    let mut params = json!({ "thread": thread });
+    if engine != crate::features::Availability::Available {
+        if answers.is_empty() {
+            return Ok(params);
+        }
+        return Err(Failure::new("protocolMismatch", "Update the engine to answer a plan’s questions."));
+    }
+    if let Some(plan) = plan {
+        if plan.is_empty() || plan.len() > 128 || !plan.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(Failure::invalid("Unknown plan."));
+        }
+        params["plan"] = json!(plan);
+    }
+    if answers.len() > 50 {
+        return Err(Failure::invalid("Too many answers."));
+    }
+    if !answers.is_empty() {
+        let answers = answers
+            .iter()
+            .map(|one| {
+                Ok(json!({
+                    "question": bounded(&one.question, 2_000, "The question")?,
+                    "answer": bounded(&one.answer, 2_000, "The answer")?,
+                }))
+            })
+            .collect::<Result<Vec<_>, Failure>>()?;
+        params["answers"] = json!(answers);
+    }
+    Ok(params)
+}
+
 /// A path inside the agent's change: relative, no parent steps, bounded.
 pub fn change_path(path: &str) -> Result<String, Failure> {
     let path = path.trim();
@@ -800,6 +859,8 @@ pub async fn thread_start(
     options: Option<crate::agents::LaneOptions>,
     restore: Option<bool>,
     changes: Option<Vec<String>>,
+    plan_first: Option<bool>,
+    plan_approved: Option<bool>,
 ) -> Result<Value, Failure> {
     let project = state
         .projects
@@ -836,6 +897,12 @@ pub async fn thread_start(
     }
     let session = state.engine.session().await?;
     settle_param(&mut params, settle == Some(true), session.features.settles)?;
+    plan_params(
+        &mut params,
+        plan_first == Some(true),
+        plan_approved == Some(true),
+        session.features.plans2,
+    );
     if let Some(team) = team {
         let reviews = session.features.mac_review == crate::features::Availability::Available;
         params["team"] = team_block(&state, &project, &team, reviews).await?;
@@ -854,7 +921,7 @@ pub async fn thread_start(
         let files = attachments.as_ref().is_some_and(|all| !all.is_empty());
         if params.get("team").is_some() || files || after.as_ref().is_some_and(|all| !all.is_empty()) || restore == Some(true) {
             return Err(Failure::invalid(
-                "A cloud result continues in a request of your own, without files or other lanes.",
+                "A cloud result continues in a request of your own, without files or other agents.",
             ));
         }
         let starting = crate::cloud_change::ready(&workspaces, project.id, &project.root, change, thread).await?;
@@ -876,12 +943,12 @@ pub async fn thread_start(
         if session.features.restore_patch != crate::features::Availability::Available {
             return Err(Failure::new(
                 "protocolMismatch",
-                "Update the engine to bring a lane back with its saved changes.",
+                "Update the engine to bring an agent back with its saved changes.",
             ));
         }
         let patch = workspaces
             .saved_patch(thread)
-            .ok_or_else(|| Failure::new("noPatch", "No saved changes for this lane."))?;
+            .ok_or_else(|| Failure::new("noPatch", "No saved changes for this agent."))?;
         params["restorePatch"] = json!(patch.to_string_lossy());
     }
     // The person's own files that a commit failed on: the copy starts with their changes, taken now as a patch of the
@@ -984,10 +1051,18 @@ pub async fn thread_approve_plan(
     state: State<'_, AppState>,
     confirmations: State<'_, Arc<Confirmations>>,
     thread: Uuid,
+    plan: Option<String>,
+    answers: Option<Vec<PlanAnswer>>,
 ) -> Result<Value, Failure> {
     let session = state.engine.session().await?;
+    let params = approve_params(
+        thread,
+        plan.as_deref(),
+        answers.as_deref().unwrap_or_default(),
+        session.features.plans2,
+    )?;
     confirm::bypass_lane(&session, &state.projects, &confirmations, thread).await?;
-    session.request("thread.approvePlan", json!({ "thread": thread }), None).await
+    session.request("thread.approvePlan", params, None).await
 }
 
 #[tauri::command]
@@ -1081,7 +1156,12 @@ pub async fn attachment_check(
 
 #[tauri::command]
 pub async fn thread_stop(state: State<'_, AppState>, thread: Uuid) -> Result<Value, Failure> {
-    state.engine.request("thread.stop", json!({ "thread": thread }), QUICK).await
+    let answer = state.engine.request("thread.stop", json!({ "thread": thread }), QUICK).await?;
+    // The dev server it started goes too, without the person waiting for it.
+    if let Ok(session) = state.engine.session().await {
+        tauri::async_runtime::spawn(async move { session.agent_stopped(thread).await });
+    }
+    Ok(answer)
 }
 
 #[tauri::command]
@@ -1302,6 +1382,51 @@ mod tests {
         }
         assert_eq!(settled(true, after, Engine).unwrap_err().reason, "protocolMismatch");
         assert_eq!(settled(true, json!({}), Available).unwrap_err().reason, "invalidInput");
+    }
+
+    #[test]
+    fn a_start_says_a_plan_was_asked_for_or_approved_only_to_an_engine_that_hears_it() {
+        use crate::features::Availability::{Available, Engine};
+        let said = |first, approved, engine| {
+            let mut params = json!({});
+            plan_params(&mut params, first, approved, engine);
+            params
+        };
+        assert_eq!(said(true, false, Available), json!({"planFirst": true}));
+        assert_eq!(said(false, true, Available), json!({"planApproved": true}));
+        assert_eq!(said(false, false, Available), json!({"planFirst": false}));
+        assert_eq!(said(true, true, Engine), json!({}));
+    }
+
+    #[test]
+    fn approving_names_the_plan_and_its_answers() {
+        use crate::features::Availability::{Available, Engine};
+        let thread = Uuid::new_v4();
+        let answers = |answer: &str| {
+            [PlanAnswer {
+                question: "Which currency?".into(),
+                answer: answer.into(),
+            }]
+        };
+        assert_eq!(
+            approve_params(thread, Some("a1b2"), &answers(" Euros "), Available).unwrap(),
+            json!({"thread": thread, "plan": "a1b2", "answers": [{"question": "Which currency?", "answer": "Euros"}]})
+        );
+        // An older engine approves what it shows, as before; it can't take answers.
+        assert_eq!(
+            approve_params(thread, Some("a1b2"), &[], Engine).unwrap(),
+            json!({"thread": thread})
+        );
+        assert_eq!(
+            approve_params(thread, None, &answers("Euros"), Engine).unwrap_err().reason,
+            "protocolMismatch"
+        );
+        for refused in [
+            approve_params(thread, Some("../x"), &[], Available),
+            approve_params(thread, None, &answers(" "), Available),
+        ] {
+            assert_eq!(refused.unwrap_err().reason, "invalidInput");
+        }
     }
 
     #[test]

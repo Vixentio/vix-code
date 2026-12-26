@@ -19,7 +19,7 @@ something hasn't been tried against the real service yet, this page says so.
 ## Running agents
 
 - **Agents side by side.** Write what you want. Vix Code decides whether it is one agent's work or has parts that can be
-  done side by side, and starts an agent for each part. In Always Ask you approve the split first.
+  done side by side, and starts an agent for each part. In Always Ask you approve the split first, or say what to change in it.
 - **Lanes.** Each agent works in a lane: its own copy of the project (a copy-on-write clone on macOS), so nothing is
   written directly in your folder.
 - **One conversation.** A request is one conversation, however many agents work on it. Its agents are a short list in it,
@@ -129,7 +129,7 @@ something hasn't been tried against the real service yet, this page says so.
 
 ## Browser and terminal
 
-- **The lane browser (macOS).** Each lane has a built-in native browser, for you and for Claude Code lanes (through
+- **The lane browser (macOS).** Each lane has a built-in native browser, for you and for Claude Code and Codex lanes (through
   `vixentio_web_*` tools under the guard), with optional sign-in profiles per lane, and a separate preview window for the
   lane's dev server.
 - **Browser tabs (macOS).** New browser tab, in the arrow beside the tab strip's + (or ⇧⌘B), opens a page as a tab beside
@@ -231,8 +231,9 @@ something hasn't been tried against the real service yet, this page says so.
   you own a team.
 - **Send feedback.** In Settings › About, the Help menu and the command palette. It opens a new GitHub issue on
   `Vixentio/vix-code` with the app, engine and macOS versions filled in.
-- **Export diagnostics.** Read, then save, a plain-text report with versions, OS, agent names and versions, engine state
-  and recent error codes. It never holds project names, paths, prompts, messages, code, emails, tokens or addresses.
+- **Export diagnostics.** Read, then save, a plain-text report with versions, OS, agent names and versions, engine state,
+  recent error codes and what happened with each request step by step, also from before a restart. It never holds project
+  names, paths, prompts, messages, code, emails, tokens or addresses.
 - **Updates.** The app checks for a new version soon after it opens and every few hours, and verifies its signature.
   **Restart to update** then stands above Settings in the sidebar; it's also installed when you quit. Vix Code never
   restarts by itself ([updates](security-notes.md#updates)).

@@ -227,7 +227,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
         You reverted part of {kept.slice(0, 3).join(", ")}{kept.length > 3 && ` and ${kept.length - 3} more`} before this update, then the {kept.length === 1 ? "file" : "files"} changed again. Publish has the agent’s version. Ask the agent to update {kept.length === 1 ? "it" : "them"} if you want something else.
       </p>}
       {waits && <p role="status" className="py-2 text-xs text-warning">
-        The lane’s copy has a revert. Publish still has the previous change. Ask the agent to update the affected files before publishing.
+        The agent’s copy has a revert. Publish still has the previous change. Ask the agent to update the affected files before publishing.
       </p>}
       {(blocker || (error && !withheld)) && !nothing && (
         // Set off from the scrolling draft above it by a hairline, so a cut line there reads as the scroll's edge.

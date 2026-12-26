@@ -25,14 +25,9 @@ const BRIEFS: Record<string, string> = {
   Tests: "Add Playwright tests that walk the three steps and check the old /checkout link still lands on the first step.",
 };
 const PLAN = [
-  "Here's how I'll split this:",
-  "",
-  "1. **Steps**: Claude Code splits the page into three step components.",
-  "2. **Router**: Codex adds a route per step and keeps `/checkout` working.",
-  "3. **Tests**: Gemini CLI writes end-to-end tests once the routes exist.",
-  "",
-  "I'll read each lane as it works and message it when the others change what it needs.",
-].join("\n");
+  "I'll break the page into its three steps and give each one its own address, with `/checkout` working as before.",
+  "Once that stands I'll add tests that go through the whole checkout.",
+].join(" ");
 
 const stage = () => new URLSearchParams(location.search).get("stage") ?? "running";
 let coordinator = "";

@@ -28,6 +28,8 @@ export interface ProofCheck { name: string; state: CheckState; /** It failed bef
 export interface Proof {
   /** This lane's agent can take pictures: it has the browser, and the project a dev command. */
   supported: boolean;
+  /** Its copy has an app to start: a dev command, the project's or the copy's own. */
+  app: boolean;
   /** The project's switch: agents take proof on their own. */
   automatic: boolean;
   pictures: ProofPicture[];
@@ -79,7 +81,7 @@ export function parseProof(value: unknown): Proof | null {
     return [{ name, state, failedBefore: check.failedBefore === true }];
   });
   return {
-    supported: answer.supported === true,
+    supported: answer.supported === true, app: answer.app === true,
     automatic: answer.automatic === true,
     pictures: pictures.map((picture) => (picture.pair && known.has(picture.pair) && picture.pair !== picture.id ? picture : { ...picture, pair: null })),
     checks,

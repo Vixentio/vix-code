@@ -51,8 +51,8 @@ test("the palette offers Find in this lane only with a lane on screen; ⌘F is l
   store.follow(id, id);
   const spec = commandSpecs({ state: store.get(), sidebarHidden: false })["find-in-lane"];
   assert.equal(spec.disabled, undefined);
-  assert.equal(spec.label, "Find in this lane");
-  assert.ok(paletteItems({ state: store.get(), sidebarHidden: false }).some((item) => item.label === "Find in this lane"));
+  assert.equal(spec.label, "Find in this agent");
+  assert.ok(paletteItems({ state: store.get(), sidebarHidden: false }).some((item) => item.label === "Find in this agent"));
 
   let opened = "";
   const thread = { open: () => { opened = "thread"; }, scope: () => null, lane: false };

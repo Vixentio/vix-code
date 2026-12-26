@@ -53,7 +53,7 @@ export function useAiReviewStart(target: AiReviewTarget | null): { start: () => 
   const [, store] = useStore();
   return {
     start: () => { if (target) void store.aiReviews.start(target.thread, { scope: target.scope, turn: target.turn, threads: target.threads, project: target.project }); },
-    blocked: target && store.walkthroughs.busy(target.thread) ? `${target.agent} is writing a walkthrough in this lane` : null,
+    blocked: target && store.walkthroughs.busy(target.thread) ? `${target.agent} is writing a walkthrough` : null,
   };
 }
 

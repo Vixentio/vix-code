@@ -52,7 +52,7 @@ const VIDEO_BYTES: usize = 32 * 1024 * 1024;
 const MAX_CONNECTIONS: usize = 32;
 
 fn refused() -> Failure {
-    Failure::invalid("That isn’t an HTML file of this lane’s copy.")
+    Failure::invalid("That isn’t an HTML file of this agent’s copy.")
 }
 
 fn failed() -> Failure {

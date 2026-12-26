@@ -666,7 +666,7 @@ impl Terminals {
     /// Remembers a lane's copy from the engine's answer to `thread.start`. A folder outside the engine's data folder
     /// (or one that isn't a folder) is refused, so a terminal can never open anywhere else.
     pub(crate) fn record(&self, lane: Uuid, project: Uuid, copy: &str) -> Result<(), Failure> {
-        let refused = || Failure::new("copyUnavailable", "This lane's copy isn't available.");
+        let refused = || Failure::new("copyUnavailable", "This agent's copy isn't available.");
         let root = self.root.as_ref().ok_or_else(refused)?;
         let path = Path::new(copy);
         if !path.is_absolute() {
@@ -694,10 +694,10 @@ impl Terminals {
     fn usable_copy(&self, lane: Uuid) -> Result<PathBuf, Failure> {
         let copy = self
             .lane_copy(lane)
-            .ok_or_else(|| Failure::new("laneNotFound", "This lane has no copy to open a terminal in."))?;
+            .ok_or_else(|| Failure::new("laneNotFound", "This agent has no copy to open a terminal in."))?;
         if !copy.is_dir() {
             self.book.forget(lane);
-            return Err(Failure::new("copyUnavailable", "This lane's copy isn't available."));
+            return Err(Failure::new("copyUnavailable", "This agent's copy isn't available."));
         }
         Ok(copy)
     }
@@ -810,7 +810,7 @@ impl Terminals {
                     if page.is_some() {
                         "Close one of this tab’s terminals to open another."
                     } else {
-                        "Close one of this lane’s terminals to open another."
+                        "Close one of this agent’s terminals to open another."
                     },
                 ));
             }
@@ -839,7 +839,7 @@ impl Terminals {
             }
             None => {
                 if mine.len() >= terminal_saved::MAX_TABS {
-                    return Err(Failure::new("tooManyTabs", "Close one of this lane’s tabs to open another."));
+                    return Err(Failure::new("tooManyTabs", "Close one of this agent’s tabs to open another."));
                 }
                 let title = match (&program, named) {
                     // The strip shows only a page's first name, so an agent's says which machine it is on.

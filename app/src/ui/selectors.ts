@@ -129,7 +129,7 @@ export const GONE = { word: `No longer on ${THIS_HOST.inSentence}`, tone: "draft
 
 export function laneRow(request: Request, lane: Lane) {
   const facts = lane.thread && laneFacts(lane.thread);
-  const status = lane.gone ? GONE : facts?.status ?? laneStateWord(lane, request.lanes);
+  const status = lane.leftOut ? laneStateWord(lane, request.lanes) : lane.gone ? GONE : facts?.status ?? laneStateWord(lane, request.lanes);
   const steps = lane.thread?.items.reduce((n, item) => n + Number(item.kind === "tool"), 0) ?? 0;
   const latest = lane.thread?.items.findLast((item) => item.kind === "tool" || item.kind === "agent");
   const waiting = request.lanes.filter((other) => lane.dependsOnLaneIds.includes(other.id) &&
@@ -518,7 +518,7 @@ export function inboxItems(state: InboxState): InboxItem[] {
   for (const ask of state.moves.asks) {
     const run = tasks.find((task) => task.id === ask.task);
     items.push({ id: `move:${ask.id}`, group: "host", title: run?.title || "Hosted run", project: run?.project ?? "",
-      asked: `${ask.author || "A teammate"} asks to move this lane to the cloud`, action: "Review move", target: { kind: "move", task: ask.task } });
+      asked: `${ask.author || "A teammate"} asks to move this agent to the cloud`, action: "Review move", target: { kind: "move", task: ask.task } });
   }
   for (const ask of incoming) {
     const missing = !ask.mode || !ask.asker || !ask.title || !ask.project;

@@ -29,7 +29,7 @@ export function TrustCard({ prompt, request }: { prompt: TrustPrompt; request: R
       <CardState context={lane?.name ?? request.projectName} />
       <h2 className="mt-2 font-semibold">Trust this project file?</h2>
       <p className="mt-0.5 text-fg-secondary">
-        <code>.vixentio/project.json</code> can run code on {THIS_HOST.inSentence} and copy local files, including secrets, into the lane.
+        <code>.vixentio/project.json</code> can run code on {THIS_HOST.inSentence} and copy local files, including secrets, into the agent’s copy.
         Only trust projects you know.
       </p>
       <dl className="selectable my-3 grid grid-cols-[auto_1fr] gap-x-5 gap-y-1.5 border-y border-hairline py-3 text-xs">
@@ -41,12 +41,12 @@ export function TrustCard({ prompt, request }: { prompt: TrustPrompt; request: R
         {file.teardown && <><dt className="text-fg-secondary">Teardown</dt><dd><code className="font-mono text-[11px]">{file.teardown}</code><span className="text-fg-secondary"> · before a copy is removed</span></dd></>}
         {file.devCommand && <>
           <dt className="text-fg-secondary">Dev server</dt><dd><code className="font-mono text-[11px]">{file.devCommand}</code></dd>
-          <dt className="text-fg-secondary">Project port</dt><dd><code className="font-mono text-[11px]">{file.devPort}</code><span className="text-fg-secondary"> · Vix Code assigns a separate port per lane.</span></dd>
+          <dt className="text-fg-secondary">Project port</dt><dd><code className="font-mono text-[11px]">{file.devPort}</code><span className="text-fg-secondary"> · Vix Code assigns a separate port per agent.</span></dd>
         </>}
         {file.checks && <><dt className="text-fg-secondary">Checks</dt><dd><code className="font-mono text-[11px]">{file.checks.join(", ") || "None"}</code></dd></>}
         {prompt.runs?.actions.map((action) => <Fragment key={action.name}>
           <dt className="text-fg-secondary">{action.name}</dt>
-          <dd><code className="font-mono text-[11px]">{action.command}</code><span className="text-fg-secondary"> · run from the lane</span></dd>
+          <dd><code className="font-mono text-[11px]">{action.command}</code><span className="text-fg-secondary"> · run from the agent’s copy</span></dd>
         </Fragment>)}
       </dl>
       <p className="text-xs text-fg-secondary">
@@ -61,19 +61,39 @@ export function TrustCard({ prompt, request }: { prompt: TrustPrompt; request: R
   );
 }
 
+type Store = ReturnType<typeof useStore>[1];
+
 /** An agent's dev server, started if it isn't running: in its own Browser view on the right where Vix Code has a browser,
- *  else in the person's. A server that didn't start says why where its state is. */
-export async function openDevServer(store: ReturnType<typeof useStore>[1], thread: string): Promise<void> {
+ *  else in the person's. One that doesn't start opens nothing: it says why where its state is. */
+export async function openDevServer(store: Store, thread: string): Promise<void> {
+  const port = await serving(store, thread);
+  if (port === null) return;
+  // Asking for the view opens the panel.
+  laneView.setTab(thread, "Browser");
+  await store.browser.openDevServer(thread, port);
+}
+
+/** Try it, for one agent's work: its app at full size, in a tab of its own as a request of several agents has it. */
+export async function tryAgentsApp(store: Store, thread: string): Promise<void> {
+  const port = await serving(store, thread);
+  if (port !== null) await store.browser.openAgentApp(thread, port);
+}
+
+/** The port of the agent's dev server once it runs; null when it doesn't, or the person's own browser has it. */
+async function serving(store: Store, thread: string): Promise<number | null> {
   const env = () => store.get().environments.lanes[thread];
   if (env() && !env()!.configured) store.environment.known(thread);
   if (env() && !serverControls(env()!).open) await store.environment.start(thread);
-  if (store.get().browser.support?.available !== true) {
-    if (env()?.state === "running") await store.environment.open(thread);
-    return;
+  // It may ask about the project file first.
+  while (env()?.state === "starting" || env()?.busy || store.get().environments.prompts.some((prompt) => prompt.thread === thread)) {
+    await new Promise<void>((resolve) => { const stop = store.subscribe(() => { stop(); resolve(); }); });
   }
-  // Asking for the view opens the panel.
-  laneView.setTab(thread, "Browser");
-  if (env()?.state === "running") await store.browser.openDevServer(thread, env()!.port);
+  // Theirs from now on: it stays when the agent that started it is stopped.
+  if (env()?.state === "running") await store.environment.takeOver(thread);
+  if (env()?.state !== "running") return null;
+  if (store.get().browser.support?.available === true) return env()!.port;
+  await store.environment.open(thread);
+  return null;
 }
 
 /**
@@ -83,18 +103,18 @@ export async function openDevServer(store: ReturnType<typeof useStore>[1], threa
  * between. The card is part of the notices above the conversation, never drawn over it.
  */
 export function LaneEnvironment({ thread }: { thread: string }) {
-  const [{ environments, threads, browser: browserState, previewWindows, workspaces }, store] = useStore();
+  const [{ environments, threads, browser: browserState, previewWindows, workspaces, engine }, store] = useStore();
   const { environment } = store;
   // Setup, run actions and dependencies are a lane's the engine made a copy for (its task began, or a fork waits for
-  // its first message): read when it's shown, open or not.
+  // its first message): read when it's shown, open or not, and only once the engine can answer.
   const info = threads[thread];
   const project = info?.projectId ?? "";
-  const copied = hasWorkspace(info);
+  const copied = hasWorkspace(info), ready = engine.state === "ready";
   useEffect(() => {
-    if (!copied || !project) return;
+    if (!ready || !copied || !project) return;
     void store.workspaces.loadRuns(project);
     void store.workspaces.dependencies(thread);
-  }, [copied, project, thread, store]);
+  }, [ready, copied, project, thread, store]);
   const env = environments.lanes[thread];
   const pending = environments.prompts.some(p => p.thread === thread);
   const dependencies = workspaces.dependencies[thread];
@@ -129,7 +149,7 @@ export function LaneEnvironment({ thread }: { thread: string }) {
         {line.detail && <span className={`min-w-0 truncate ${pending ? "text-warning" : "text-fg-tertiary"}`} title={line.detail}>{line.detail}</span>}
         {env && controls && !pending && <span className="flex shrink-0 items-center">
           {controls.open && <><Dot /><Button size="sm" variant="plain" className="px-1.5!" disabled={env.busy} aria-label="Open the dev server"
-            title={browserHere ? "Open the dev server in this lane’s browser" : env.preview} onClick={openServer}>Open</Button></>}
+            title={browserHere ? "Open the dev server in this agent’s browser" : env.preview} onClick={openServer}>Open</Button></>}
           {controls.action && <><Dot /><Button size="sm" variant="plain" className="px-1.5!" disabled={env.busy} aria-label={controls.action + " dev server"} title={controls.action + " dev server"}
             onClick={() => void (controls.action === "Start" ? environment.start(thread) : environment.stop(thread))}>{controls.action}</Button></>}
         </span>}
@@ -171,17 +191,17 @@ function EnvironmentCard({ thread, env, pending }: { thread: string; env: Enviro
           </span>}
           <span className="ml-auto flex shrink-0 items-center gap-2">
             {ended && !pending && action !== "Stop" && <Button size="sm" variant="plain" disabled={env.busy}
-              title="Release this lane’s ports and preview address" onClick={() => void environment.archive(thread)}>
+              title="Release this agent’s ports and preview address" onClick={() => void environment.archive(thread)}>
               Archive environment
             </Button>}
-            {action && <span title={`Stop after ${IDLE_MINUTES} minutes without activity. Return to this lane to restart.`}>
+            {action && <span title={`Stop after ${IDLE_MINUTES} minutes without activity. Return to this agent to restart.`}>
               <Checkbox className="whitespace-nowrap hover:text-fg" checked={!!env.stopOnIdle} onChange={e => environment.setIdle(thread, e.target.checked)}
                 label={<>Stop on idle <span className="font-mono text-[11px] text-fg-tertiary">{IDLE_MINUTES} min</span></>} />
             </span>}
           </span>
         </div>
       )}
-      {fallback && <p className="border-t border-hairline px-2.5 py-2 text-warning">The default preview port was busy. Using port <code className="font-mono text-[11px]">{env.preview?.split(":").at(-1)}</code>.</p>}
+      {fallback && <p className="border-t border-hairline px-2.5 py-2 text-fg-secondary">The default preview port was busy. Using port <code className="font-mono text-[11px]">{env.preview?.split(":").at(-1)}</code>.</p>}
       {env.state === "running" && !env.preview && <p className="border-t border-hairline px-2.5 py-2 text-warning">Preview is unavailable.</p>}
     </div>
   );

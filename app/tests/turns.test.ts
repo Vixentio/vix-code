@@ -69,7 +69,7 @@ test("rewind says plainly why it can't run", () => {
   const context = { lane, unsupported: false, taskState: "readyForReview", busy: false };
   assert.equal(rewindBlocker(context, 1), null);
   assert.equal(rewindBlocker(context, 0), null);
-  assert.equal(rewindBlocker(context, 3), "The lane is already here");
+  assert.equal(rewindBlocker(context, 3), "It’s already here");
   assert.equal(rewindBlocker(context, 7), "That checkpoint is gone");
   assert.equal(rewindBlocker({ ...context, taskState: "executing" }, 1), "Wait for the turn to end, or stop the agent");
   assert.equal(rewindBlocker({ ...context, taskState: null }, 1), "Wait for the turn to end, or stop the agent");
@@ -78,7 +78,7 @@ test("rewind says plainly why it can't run", () => {
   assert.equal(rewindBlocker({ ...context, busy: true }, 1), "Rewinding");
   assert.equal(rewindBlocker({ ...context, lane: undefined }, 1), "No checkpoint yet");
   assert.equal(rewindBlocker({ ...context, unsupported: true }, 1), "Update Vix Code's engine to rewind");
-  assert.equal(rewindBlocker({ ...context, lane: { ...lane, reason: "checkpointsUnavailable" } }, 1), "Checkpoints aren't available for this lane");
+  assert.equal(rewindBlocker({ ...context, lane: { ...lane, reason: "checkpointsUnavailable" } }, 1), "Checkpoints aren't available for this agent");
 });
 
 test("the last turn rewinds to where it began, and the Diff tab's turn follows the lane", () => {

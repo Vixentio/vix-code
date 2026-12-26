@@ -336,7 +336,7 @@ function FileView({ thread, file: at, stamp, hidden, saved, edited }: { thread: 
       await checkedText(`${path}\n${reveal ? text.text : selected}`);
       const current = store.get();
       const request = Object.values(current.requests).find((each) => each.lanes.some((one) => one.threadId === thread.id));
-      if (!request) throw Error("This lane has no message box.");
+      if (!request) throw Error("This agent has no message box.");
       store.editDraft(request.id, thread.id, toDraft(current.drafts[request.id]?.[thread.id] ?? "", path, selected, QUEUED_TEXT_LIMIT));
       say("Added to your message");
     } else if (file.kind === "text" || file.kind === "image" || file.kind === "pdf") {

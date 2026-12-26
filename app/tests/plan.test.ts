@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import {
+  asksForPlan,
   agentSlug,
   areaKey,
   briefWarning,
@@ -198,12 +199,16 @@ test("what to try together is advice: a line that can't be used is left out, nev
 });
 
 test("rejects structural, limit, naming, role and cycle violations", () => {
+  const codes: string[] = [];
   const refuse = (value: unknown, pattern?: RegExp) => {
     assert.throws(
       () => parsePlanProposal(value),
       (err: unknown) => {
         assert.ok(err instanceof PlanValidationError);
         assert.equal(err.reason, "validation_failed");
+        // For the notes Vix Code keeps: a word of its own, where the sentence could hold the planner's.
+        assert.match(err.code, /^[a-z][A-Za-z]{2,39}$/);
+        codes.push(err.code);
         if (pattern) assert.match(err.message, pattern);
         return true;
       },
@@ -242,10 +247,6 @@ test("rejects structural, limit, naming, role and cycle violations", () => {
   refuse(planned([agent("A", "implement"), agent("B", "test")], { summary: "   " }), /summary/);
   refuse(planned([agent("A", "implement"), agent("B", "test")], { title: "   " }), /empty/);
   refuse(planned([agent("A", "implement"), agent("B", "test")], { title: "x".repeat(PLAN_LIMITS.title + 1) }), /80/);
-  refuse(
-    planned([agent("A", "implement", [], [], "x".repeat(PLAN_LIMITS.brief + 1)), agent("B", "test")]),
-    /300/,
-  );
   refuse(planned([agent("A", "implement", [], ["a", "b", "c", "d", "e"]), agent("B", "test")]), /more than 4/);
   refuse({ status: "unclear", summary: "", question: "   ", agents: [] }, /question/);
   refuse({ status: "unclear", title: "Pick", summary: "", question: "Which?", choices: [], agents: [] }, /at least 2/);
@@ -277,6 +278,24 @@ test("rejects structural, limit, naming, role and cycle violations", () => {
     },
     /repeats/,
   );
+  assert.deepEqual([...new Set(codes)].sort(), ["badChoices", "cycle", "duplicateName", "emptyText", "noQuestion", "noSummary", "notAPlan", "notAllowed", "reservedName",
+    "tooFewAgents", "tooLong", "tooMany", "tooManyWriters", "unknownAgent", "waitsOnItself", "waitsTwice"]);
+});
+
+test("a brief or a name that is only too long is shortened, and the plan stays", () => {
+  const name = "Guest list, invitations and the replies page";
+  const plan = parsePlanProposal(planned([
+    agent(name, "implement", [], [], `Build the guest list. ${"Every guest has a name and a table. ".repeat(12)}`),
+    agent("Tests", "test", [name]),
+  ]));
+  assert.ok(plan.status === "planned");
+  const [first, second] = plan.agents;
+  assert.deepEqual([first!.name, second!.dependsOn], ["Guest list, invitations and the replies…", ["Guest list, invitations and the replies…"]]);
+  assert.ok(first!.brief.length <= PLAN_LIMITS.brief && first!.brief.startsWith("Build the guest list. Every guest has") && first!.brief.endsWith("…"));
+  const code = (value: unknown) => { try { parsePlanProposal(value); return null; } catch (error) { return (error as PlanValidationError).code; } };
+  // What makes it unsafe can be in the part that would be cut off.
+  assert.equal(code(planned([agent("A", "implement", [], [], `${"word ".repeat(80)} /etc/passwd`), agent("B", "test")])), "unsafeText");
+  assert.equal(code(planned([agent(`${name} one`, "implement"), agent(`${name} two`, "test")])), "duplicateName");
 });
 
 test("rejects hostile payloads: unknown fields, paths outside project, modes, tools and credentials", () => {
@@ -375,4 +394,37 @@ test("briefWarning, helpers and buildPlanContext behave as specified", () => {
   assert.ok(ctx.text.includes("Project: Storefront."));
   assert.ok(ctx.text.includes("- [decision] Carts live in Postgres. (applies to: CartView, /cart)"));
   assert.ok(ctx.text.includes("- Checkout · agents: API (implement)"));
+});
+
+test("a wish to see the plan first is read in the person's words when no planner read it", () => {
+  for (const words of [
+    "Add refunds. Show me the plan first.", "Give me a plan before you change anything", "I want to see the plan before you start.",
+    "Plan first, then build it once I approve", "Don't change anything until I say so. Move the storage to SQLite.", "Ask me before you touch the database.",
+    "Make a plan and wait for my approval", "Let me check the plan", "Önce planı göster, sonra başla.",
+    "Planı onaylamadan başlama", "Zeig mir zuerst den Plan.", "Montre-moi le plan d'abord",
+    "Muéstrame el plan antes de cambiar nada", "Сначала покажи план", "先给我看计划",
+    "まず計画を見せて", "먼저 계획을 보여줘", "Don’t change anything until I say so",
+    "Add refunds.\r\nShow me the plan first.", "Make a plan. Show it to me before you start.", "Plan it out. I want to see it first.",
+    "Make a plan, I will approve it.", "I want to approve the changes before you make them.", "Show me your approach before you start coding.", "Let me review the database changes before you start.", "Before changing anything, show me what you would do.", "Run it by me first.", "Wait for me to approve before you edit.", "Get approval before you start.",
+    "Make a plan.\nLet me review it.", "Add refunds. Let me approve it first.", "Before you change anything, show me what you would do.", "Show me what you'd change first", "Let me review the changes before you start.",
+    "Make a plan and let me approve it.", "Write a plan, then stop so I can approve", "Don't make any changes until I approve",
+    "Do not modify any files until I approve", "Get my approval before changing anything", "Make a plan. Wait for my approval.",
+    "Don't touch src/app.ts until I say so", "Plan only, don't write any code yet", "Add due dates, and wait for my OK",
+    "Redo the settings page. Draft a plan for it. Let me review it.", "Just a plan for now", "Don’t start before I’ve approved the plan",
+    "Please don't edit anything without asking me",
+    "Make a plan and wait.", "Start with a plan.", "Draft a plan. I'll review it.", "Ask before changing anything.", "Do not proceed without my approval.", "Show me the approach first.", "Stop after the plan.", "Build a CSV export. Make a plan, then stop.", "Don't continue until I say so",
+    "Don't change anything until I run it by the team", "Don't start until I get back to you", "Do not touch the code until I know what you will do", "Don't build anything until I get a chance to look", "Before making a call on the database, ask me", "Make the first thing a plan", "Ask before making changes", "Outline your approach before writing code", "No code yet, just a plan", "I just want a plan for now", "First plan, then code", "Don't touch the code until I call you back", "Plan before upgrading React.", "Make a plan before upgrading to Next 16.", "Write a plan before checking out a new branch.", "I want a plan before login work starts.", "Create a plan before logging is changed.", "Send me a short written plan of the change.", "Send me one plan for all three tasks.", "Hold off on coding until we've talked it through", "Walk me through your approach before you edit any files", "Stop after planning", "Ask before you delete anything", "Ask before editing.", "Ask before you edit.", "Draft a plan for the migration, then wait.", "Make a plan for the cart and wait.", "Don't start til I say so", "Confirm with me before making changes.", "Check in with me before making changes", "I need to approve it first.", "Before you change anything, explain it to me.", "Don't implement until approved.", "Discuss with me before coding", "Must be approved by me before you start", "Stop once you have a plan", "Show me the changes before you make them", "Başlamadan önce bana sor", "Onayımı bekle",
+  ]) assert.equal(asksForPlan(words), true, words);
+  for (const words of [
+    "Fix the typo on the home page", "Add a pricing plans page with Free, Pro and Team", "Show the current plan on the billing page",
+    "Plant a tree animation on the first screen", "The planets page is slow", "Explain how the payment plan is stored",
+    "Rename the Plan button to Tier throughout the app", "Validate the form before it is sent", "Move the button first in the row",
+    "Comments stay hidden until I approve them", "Add a tooltip: before you leave, tell us why", "Before any payment, show us the total", "Let me see the total before you add tax", "Before you download the file, show us the terms", "Run the tests with the new flag",
+    "Make the Pro plan's primary button blue", "Show the plan next to the avantgarde title", "Before saving, show the total", "Let me sort it by date first name last", "Don't submit the form until the email is valid", "Let me approve orders from the dashboard",
+    "Refunds over $100 need my approval before they go out", "Show the current plan on the billing page. First, move the header up.", "Make a plan page. Let me see the totals there.",
+    "Don't start the server before the database is ready", "Do not write the file before it is closed", "Add a plan only admins can see",
+    "Write the plan name in the header. Let me sort the list by date.", "Build a workout planner. I want to see my week.", "Create a meal plan page. I want to see my week at a glance.",
+    "Highlight the first plan on the pricing page.", "Let users pick a plan before checkout.", "Ask before deleting a note", "Ask before leaving with unsaved changes", "Show the plan and the price side by side", "I want to see the newest notes first", "Bana özel bir ana sayfa yap", "Send us an email when a plan changes.", "Do not start the timer until we receive data.", "Before making a request, tell us the token expired.", "Ask before deleting a note", "Start with a planning poker page", "Continue the countdown until we get a click",
+    "Let users pick a plan and pause", "Show the first plan in bold", "Describe the steps on the help page", "Add a banner that says no changes were saved", "Do not start the sync until we load the account",
+  ]) assert.equal(asksForPlan(words), false, words);
 });

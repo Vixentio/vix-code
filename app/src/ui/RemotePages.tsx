@@ -20,7 +20,9 @@ import { machineHost, machineStore } from "../terminal/live.ts";
 import { machineAddress } from "../terminal/machines.ts";
 import { askTitle } from "./agentRow.ts";
 import { ProductMark } from "./AgentMarks.tsx";
-import { AskRow, Dock } from "./Asks.tsx";
+import { AskRow } from "./Asks.tsx";
+import { Dock, docked } from "./Dock.tsx";
+import { PlanCard } from "./PlanCard.tsx";
 import { HeadFold, SECTION, SECTION_HEAD } from "./SectionHead.tsx";
 import { Voice } from "./Voice.tsx";
 import { COMPOSER_CONTROL, Composer } from "./Composer.tsx";
@@ -280,21 +282,6 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
           {items.length < thread.items.length && <li><Button size="sm" variant="plain" onClick={() => setMore(more + 1)}>Show earlier</Button></li>}
           {items.map((item, index) => <Row key={item.kind + item.id} item={item} active={running} first={index === 0 || items[index - 1]!.kind === "you"} />)}
           {running && !questions.length && !plan && <li role="status" className="flex items-center gap-2 text-[13px] text-fg-secondary"><BusyRing />{waiting ? `Making a copy on ${host}…` : "Working"}</li>}
-          {plan && (
-            <li className={`${OBJECT} p-4`} aria-label="Plan">
-              <h2 className="title-section">Plan</h2>
-              {plan.goals.length > 0 && <ul className="mt-1.5 list-disc pl-5">{plan.goals.map((goal, index) => <li key={index}><InlineMarkdown text={goal} /></li>)}</ul>}
-              <ol className="mt-2 flex flex-col gap-1.5">
-                {plan.changes.map((change, index) => (
-                  <li key={index}><InlineMarkdown text={change.description} />{change.files.length > 0 && <span className="ml-1 font-mono text-xs text-fg-tertiary">{change.files.join(", ")}</span>}</li>
-                ))}
-              </ol>
-              <div className="mt-3 flex justify-end gap-2">
-                <Button disabled={!on || thread.stopping} onClick={() => void remoteStore.stop(ref)}>Cancel</Button>
-                <Button variant="primary" disabled={!on} onClick={() => void remoteStore.approvePlan(ref)}>Approve plan</Button>
-              </div>
-            </li>
-          )}
         </ul>
       </Stream>
       <div className="px-6 pb-4">
@@ -302,7 +289,11 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
           {resumes(request) && on && <p className="mb-2 flex items-center gap-3 px-3 text-xs text-fg-secondary"><span className="flex-1">The agent stopped. Go on where it was, or write what to do next.</span>
             <Button size="sm" onClick={() => void remoteStore.send(ref, "")}>Resume</Button></p>}
           {questions.length > 0 && <Questions remote={ref} questions={questions} on={on} />}
-          <Composer placeholder={on ? "Reply, or ask for a change" : `Not connected to ${host}`} disabled={!on || waiting} runOn={null} mode={request.mode ?? undefined} maxLength={4_000}
+          {/* Its questions are read here and answered on that computer: Approve carries no words there. */}
+          {plan && <PlanCard key={plan.id} plan={plan} className={docked(true)} asks={false} off={!on} stopping={!!thread.stopping}
+            onCancel={() => void remoteStore.stop(ref)} onApprove={() => remoteStore.approvePlan(ref)} />}
+          {/* A plan without an id is an older engine's: it takes Approve and no words. */}
+          <Composer placeholder={!on ? `Not connected to ${host}` : !plan ? "Reply, or ask for a change" : plan.id ? "Ask for a change to the plan" : "Approve the plan"} disabled={!on || waiting || (!!plan && !plan.id)} runOn={null} mode={request.mode ?? undefined} maxLength={4_000}
             onSend={(text) => remoteStore.send(ref, text)} />
         </div>
       </div>

@@ -7,6 +7,7 @@ import type { Tone } from "@vixentio/ui";
 import { REVIEW_ON_WEB } from "../../model/cloudWords.ts";
 import { offersMessageAll } from "../../model/messageAll.ts";
 import { reviewable } from "../../model/publication.ts";
+import { stoppable } from "../../model/finish.ts";
 import { laneAgent, laneStage, laneStateWord, needsYouItems, summariseRequest, visiblePublication, type NeedsYouItem, type Request } from "../../model/request.ts";
 import { previousCheckpoint, rewindBlocker, type RewindContext } from "../../model/turns.ts";
 import { type State } from "../../store.ts";
@@ -80,7 +81,7 @@ export const GROUP_LABELS: Record<PaletteGroup, string> = {
   requests: "Requests",
   lanes: "Lanes",
   goto: "Go to",
-  lane: "This lane",
+  lane: "This agent",
   bots: "Bots",
   commands: "App",
 };
@@ -268,16 +269,16 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
 
   let stopLane: string | undefined;
   if (!request) stopLane = noRequest;
-  else if (!lane?.thread) stopLane = "Follow a running lane";
+  else if (!lane?.thread) stopLane = "Follow a running agent";
   else if (lane.thread.stopping) stopLane = "Stopping";
-  else if (!["running", "needs-you"].includes(laneStage(lane, request.lanes))) stopLane = "This lane isn't running";
+  else if (!["running", "needs-you"].includes(laneStage(lane, request.lanes))) stopLane = "This agent isn't running";
 
   // Resume goes on where a stopped agent left off (`thread.resume`), on this computer only.
   let resumeLane: string | undefined;
   if (!request) resumeLane = noRequest;
-  else if (!lane?.thread) resumeLane = "Follow a stopped lane";
+  else if (!lane?.thread) resumeLane = "Follow a stopped agent";
   else if (lane.thread.stopping) resumeLane = "Stopping";
-  else if (!resumable(lane)) resumeLane = "This lane isn't stopped";
+  else if (!resumable(lane)) resumeLane = "This agent isn't stopped";
 
   // Pause, side chats and Continue with another agent (engine 1.10): the followed lane on this computer.
   const here = lane?.thread && !lane.thread.cloud && !lane.cloud && !lane.gone ? lane.thread : null;
@@ -285,25 +286,21 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
   const paused = here ? state.laneControls?.[here.id]?.pause ?? null : null;
   let pauseLane: string | undefined = stopLane;
   if (!pauseLane && !laneFeature(state.engine, "pause")) pauseLane = "Update the engine first";
-  else if (!pauseLane && !here) pauseLane = `Only for lanes on ${THIS_HOST.inSentence}`;
+  else if (!pauseLane && !here) pauseLane = `Only for agents on ${THIS_HOST.inSentence}`;
   else if (!pauseLane && pauseWatched(paused)) pauseLane = paused === "held" ? "Already paused" : "Pausing";
-  else if (!pauseLane && !here?.task) pauseLane = "This lane isn't running";
-  const continueLane = !request ? noRequest : !lane?.thread ? "Follow a paused lane" : pauseWatched(paused) ? undefined : "This lane isn't paused";
-  let sideChat: string | undefined = !request ? noRequest : !lane?.thread ? "Follow a lane first" : undefined;
+  else if (!pauseLane && !here?.task) pauseLane = "This agent isn't running";
+  const continueLane = !request ? noRequest : !lane?.thread ? "Follow a paused agent" : pauseWatched(paused) ? undefined : "This agent isn't paused";
+  let sideChat: string | undefined = !request ? noRequest : !lane?.thread ? "Follow an agent first" : undefined;
   if (!sideChat && !laneFeature(state.engine, "sideChat")) sideChat = "Update the engine first";
-  else if (!sideChat && !here) sideChat = `Only for lanes on ${THIS_HOST.inSentence}`;
-  else if (!sideChat && !here?.task) sideChat = "The lane hasn't started yet";
-  let reassign: string | undefined = !request ? noRequest : !lane?.thread ? "Follow a lane first" : undefined;
+  else if (!sideChat && !here) sideChat = `Only for agents on ${THIS_HOST.inSentence}`;
+  else if (!sideChat && !here?.task) sideChat = "The agent hasn't started yet";
+  let reassign: string | undefined = !request ? noRequest : !lane?.thread ? "Follow an agent first" : undefined;
   if (!reassign && !laneFeature(state.engine, "fork")) reassign = "Update the engine first";
-  else if (!reassign && !here) reassign = `Only for lanes on ${THIS_HOST.inSentence}`;
+  else if (!reassign && !here) reassign = `Only for agents on ${THIS_HOST.inSentence}`;
   else if (!reassign && request?.localTeam) reassign = "A team request's review is the team's";
-  else if (!reassign && (!here?.task || here.forkWaiting)) reassign = "The lane hasn't started yet";
+  else if (!reassign && (!here?.task || here.forkWaiting)) reassign = "The agent hasn't started yet";
 
-  const counts = request ? summariseRequest(request).counts : null;
-  let stopAll: string | undefined;
-  if (!request) stopAll = noRequest;
-  else if (request.phase !== "active" || !counts || !(counts.running || counts.needsYou || counts.waiting || counts.ready))
-    stopAll = "Nothing is running";
+  const stopAll = !request ? noRequest : stoppable(request) ? undefined : "Nothing is running";
 
   const question = ready ? openQuestion(state) : null;
   const answers = question && questionAnswers(question);
@@ -331,10 +328,10 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
 
   // Raw view and Big terminal act on the followed lane. A lane's terminal needs its copy on this computer; with none in
   // front, Terminal is the project folder's (model/terminalTabs.ts).
-  const followed = !request ? noRequest : lane?.thread ? undefined : "Follow a lane first";
+  const followed = !request ? noRequest : lane?.thread ? undefined : "Follow an agent first";
   let wheel = followed;
-  if (!wheel && !here) wheel = `Only for lanes on ${THIS_HOST.inSentence}`;
-  else if (!wheel && !lane?.thread?.task) wheel = "The lane's copy isn't ready";
+  if (!wheel && !here) wheel = `Only for agents on ${THIS_HOST.inSentence}`;
+  else if (!wheel && !lane?.thread?.task) wheel = "The agent's copy isn't ready";
 
   // Rewind and a turn's diff act on the followed lane's checkpoints, on this computer only.
   const local = !followed && lane?.thread && !lane.thread.cloud ? lane.thread : null;
@@ -343,7 +340,7 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
     lane: marks?.turns, unsupported: !!marks?.unsupported, taskState: local?.task?.state ?? null, busy: !!marks?.busy,
   };
   const back = previousCheckpoint(marks?.turns);
-  const onThisComputer = followed ?? (local ? undefined : `Only for lanes on ${THIS_HOST.inSentence}`);
+  const onThisComputer = followed ?? (local ? undefined : `Only for agents on ${THIS_HOST.inSentence}`);
   let rewindLast = onThisComputer;
   if (!rewindLast) {
     if (back !== null) rewindLast = rewindBlocker(rewindContext, back) ?? undefined;
@@ -419,20 +416,20 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
     "previous-lane": {
       label: "Previous request or agent", shortcut: "previousLane", keywords: "up follow", disabled: previous ? undefined : "This is the first one",
     },
-    "stop-lane": { label: lane ? `Stop ${lane.name}` : "Stop lane", detail: lane && !stopLane ? requestTitle(request!) : undefined,
-      shortcut: pauses ? undefined : "stopLane", keywords: "stop lane cancel", disabled: stopLane },
-    "resume-lane": { label: lane ? `Resume ${lane.name}` : "Resume lane", detail: lane && !resumeLane ? requestTitle(request!) : undefined,
+    "stop-lane": { label: lane ? `Stop ${lane.name}` : "Stop agent", detail: lane && !stopLane ? requestTitle(request!) : undefined,
+      shortcut: pauses ? undefined : "stopLane", keywords: "stop agent lane cancel", disabled: stopLane },
+    "resume-lane": { label: lane ? `Resume ${lane.name}` : "Resume agent", detail: lane && !resumeLane ? requestTitle(request!) : undefined,
       shortcut: pauses && pauseWatched(paused) ? undefined : "resumeLane", keywords: "resume continue go on", disabled: resumeLane },
-    "pause-lane": { label: lane ? `Pause ${lane.name}` : "Pause lane", detail: lane && !pauseLane ? requestTitle(request!) : undefined,
-      shortcut: pauses ? "stopLane" : undefined, keywords: "pause hold wait lane", disabled: pauseLane },
-    "continue-lane": { label: lane ? `Continue ${lane.name}` : "Continue lane", detail: lane && !continueLane ? requestTitle(request!) : undefined,
+    "pause-lane": { label: lane ? `Pause ${lane.name}` : "Pause agent", detail: lane && !pauseLane ? requestTitle(request!) : undefined,
+      shortcut: pauses ? "stopLane" : undefined, keywords: "pause hold wait agent lane", disabled: pauseLane },
+    "continue-lane": { label: lane ? `Continue ${lane.name}` : "Continue agent", detail: lane && !continueLane ? requestTitle(request!) : undefined,
       shortcut: pauseWatched(paused) ? "resumeLane" : undefined, keywords: "continue unpause go on", disabled: continueLane },
     "side-chat": { label: "Ask about this work", detail: lane && !sideChat ? lane.name : undefined,
       keywords: "side chat question ask /side why", disabled: sideChat },
     "continue-with-agent": { label: "Continue with another agent…", detail: lane && !reassign ? lane.name : undefined,
       keywords: "reassign fork agent codex gemini claude switch", disabled: reassign },
-    "stop-all": { label: "Stop all", keywords: "stop every lane cancel", detail: stopAll ? undefined : requestTitle(request!), disabled: stopAll },
-    "message-all": { label: "Message every agent…", keywords: "all lanes tell broadcast send", detail: request ? requestTitle(request) : undefined,
+    "stop-all": { label: "Stop all", keywords: "stop every agent lane cancel", detail: stopAll ? undefined : requestTitle(request!), disabled: stopAll },
+    "message-all": { label: "Message every agent…", keywords: "all agent lanes tell broadcast send", detail: request ? requestTitle(request) : undefined,
       disabled: !request ? noRequest : offersMessageAll(request) ? undefined : "This request has one agent" },
     "rename-request": { label: "Rename request…", keywords: "name title", detail: request ? requestTitle(request) : undefined,
       disabled: request ? undefined : noRequest },
@@ -536,8 +533,8 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
       label: "Restart engine", keywords: "engine reaper stuck reload agents",
       detail: engineBlocked && !restartEngine ? "Needed before new agents start" : undefined, disabled: restartEngine ?? undefined,
     },
-    "find-in-lane": { label: "Find in this lane", shortcut: "findInLane", keywords: "search text words error",
-      disabled: !request ? noRequest : !lane?.thread ? "Follow a lane first" : undefined },
+    "find-in-lane": { label: "Find in this agent", shortcut: "findInLane", keywords: "search text words error",
+      disabled: !request ? noRequest : !lane?.thread ? "Follow an agent first" : undefined },
   };
 }
 

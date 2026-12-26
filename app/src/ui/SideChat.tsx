@@ -60,7 +60,7 @@ export function SideChatSheet({ thread, agent }: { thread: string; agent: string
       <Stream>
         <ol className="pb-2 leading-5 wrap-anywhere" aria-live="polite" aria-relevant="additions text">
           {chat.exchanges.length === 0 && (
-            <li className="py-2 text-fg-secondary">Ask what {agent} did or why, where something lives, or what a change means. It reads the lane’s copy and changes nothing.</li>
+            <li className="py-2 text-fg-secondary">Ask what {agent} did or why, where something lives, or what a change means. It reads the agent’s copy and changes nothing.</li>
           )}
           {chat.exchanges.map((exchange) => <Exchange key={exchange.id} thread={thread} exchange={exchange} agent={agent} />)}
         </ol>
@@ -106,7 +106,7 @@ function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideE
       {working && <LiveReply of={exchange.side} className="mt-0.5" />}
       {working && (
         <div className="mt-1.5 flex items-center gap-2 text-xs text-fg-secondary" role="status">
-          <span>{exchange.answer || writing ? "Answering…" : "Reading the lane’s copy…"}</span>
+          <span>{exchange.answer || writing ? "Answering…" : "Reading the agent’s copy…"}</span>
           <Button variant="plain" size="sm" disabled={!exchange.side} onClick={() => void store.lanes.stopSide(thread)}>
             <Square size={9} fill="currentColor" />Stop
           </Button>
@@ -117,7 +117,7 @@ function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideE
         <p className={`mt-1.5 text-xs ${exchange.status === "refused" ? "text-fg-secondary" : "text-warning"}`} role="status">{exchange.problem}</p>
       )}
       {exchange.answer && !working && (
-        <Button variant="plain" size="sm" className="mt-1.5 -ml-2" title="Put this answer in the lane’s message box to edit and send"
+        <Button variant="plain" size="sm" className="mt-1.5 -ml-2" title="Put this answer in the agent’s message box to edit and send"
           onClick={() => store.lanes.sendToAgent(thread, exchange.id)}>
           <CornerDownLeft size={12} />Send to the agent
         </Button>

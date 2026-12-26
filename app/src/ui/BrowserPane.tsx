@@ -21,7 +21,7 @@ const CONSOLE_EVERY_MS = 1500;
  * nothing in Vix Code. Titles, addresses and console lines are the page's
  * words, shown only as text.
  */
-export default function BrowserPane({ thread, agent }: { thread: string; agent: string }) {
+export default function BrowserPane({ thread, agent, working }: { thread: string; agent: string; working: boolean }) {
   const [state, store] = useStore();
   const { support, lanes, ui } = state.browser;
   const lane = lanes[thread];
@@ -35,7 +35,7 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
   // The system draws the page in the main window only.
   const here = useWindow() === window;
   const agents = state.engine.features?.browser === "available";
-  const banner = agentBanner(lane, agent);
+  const banner = agentBanner(lane, agent, working);
   const [consoleOpen, setConsoleOpen] = useState(true);
 
   useEffect(() => { void store.browser.refresh(thread); }, [store, thread]);
@@ -103,7 +103,11 @@ export default function BrowserPane({ thread, agent }: { thread: string; agent: 
         <div className="flex min-h-0 flex-[3] flex-col border-b border-hairline px-2">
           {wait ? <PageWait wait={wait} reload={() => tab && void store.browser.reload(thread, tab.id)} />
             : here ? <PageArea key={tab!.id} id={thread} tab={tab!.id} name={tabName(tab!)} />
-              : <PageWait wait={{ line: BROWSER_WORDS.elsewhere, reload: false }} reload={() => undefined} />}
+              : (
+                <PageWait wait={{ line: BROWSER_WORDS.elsewhere, reload: false }} reload={() => undefined}>
+                  <Button size="sm" onClick={() => void store.browser.popOut(thread, tab!.id)}>{BROWSER_WORDS.popOut}</Button>
+                </PageWait>
+              )}
         </div>
       )}
       {/* The tab line, the empty state and the console share what's left; it scrolls before it overlaps the footer. */}
@@ -201,7 +205,7 @@ function Footer({ thread, agents }: { thread: string; agents: boolean }) {
         </div>
       )}
       {profiles && <p id={hint} className="sr-only">{keep ? BROWSER_WORDS.keepOn : BROWSER_WORDS.keepOff}</p>}
-      <p className="truncate text-fg-tertiary" title={`${BROWSER_WORDS.limits} ${agents ? BROWSER_WORDS.agentsOn : BROWSER_WORDS.agentsOff}`}>
+      <p className="text-fg-tertiary">
         {agents ? BROWSER_WORDS.agentsOn : BROWSER_WORDS.agentsOff} {BROWSER_WORDS.limits}
       </p>
     </footer>

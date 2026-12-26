@@ -32,7 +32,7 @@ export function receiveFile(lane: string, add: (file: File) => void) {
 
 export function attachFile(lane: string, file: File) {
   const add = composers.get(lane);
-  if (!add) throw Error("Open this lane’s composer to attach a file.");
+  if (!add) throw Error("Open this agent’s composer to attach a file.");
   add(file);
 }
 

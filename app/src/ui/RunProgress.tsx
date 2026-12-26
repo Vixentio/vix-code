@@ -3,12 +3,15 @@ import { ChevronRight, ExternalLink } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { laneFeature } from "../model/engineFeatures.ts";
-import { making, passing, type Verdict } from "../model/finish.ts";
+import { making, passing, stoppable, type Verdict } from "../model/finish.ts";
 import { MARK, requestProgress, type Progress, type Stage, type StageID } from "../model/requestProgress.ts";
-import { laneStage, laneStateWord, type Lane, type Request } from "../model/request.ts";
+import { laneStage, laneStateWord, missed, type Lane, type Request } from "../model/request.ts";
+import { taskStatusWord } from "../model/words.ts";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
 import { rightPanel } from "./rightPanel.ts";
+import { stuckAgent } from "./stuck.ts";
+import { StuckButtons } from "./StuckAgent.tsx";
 import { useStore } from "./useStore.ts";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });
@@ -29,6 +32,8 @@ export function RunProgress({ request }: { request: Request }) {
   if (!progress) return null;
   const { stages, settled, summary } = progress;
   const whole = !settled || !!open.all;
+  // Who was left out stays named while the others go on.
+  const stuck = [...progress.stuck, ...progress.lanes.filter((lane) => lane.leftOut)];
   const now = stages.findLast(({ mark }) => mark !== "waiting") ?? stages[0]!;
   const toggle = (stage: StageID | "all", is: boolean) => setOpen({ ...open, [stage]: !is });
   const busy = making(finish) || passing(finish) || progress.replying;
@@ -59,8 +64,12 @@ export function RunProgress({ request }: { request: Request }) {
                       <Button size="sm" variant="plain" className="shrink-0" onClick={() => void store.apps.tryIt(request.id)}><ExternalLink size={12} aria-hidden />Open the app</Button>
                     )}
                     {here && <Button size="sm" variant="plain" className="mr-1.5 shrink-0" title="Stop this. Everyone’s work stays as it is." onClick={() => void (progress.replying ? store.stop(progress.pass!.threadId) : store.apps.stop(request.id))}>Stop</Button>}
+                    {/* While the agents build, all of them at once: one alone has its own Stop in the panel. */}
+                    {!busy && stage.id === "build" && stage.mark !== "waiting" && stoppable(request) && (
+                      <Button size="sm" variant="plain" className="mr-1.5 shrink-0" title="Stop every agent. What they made stays." aria-label="Stop every agent" onClick={() => void store.stopAll(request.id)}>Stop</Button>
+                    )}
                   </div>
-                  {stage.id === "build" && !shown && progress.stuck.length > 0 && <Inside>{progress.stuck.map((lane) => <Agent key={lane.id} lane={lane} request={request} />)}</Inside>}
+                  {stage.id === "build" && !shown && stuck.length > 0 && <Inside>{stuck.map((lane) => <Agent key={lane.id} lane={lane} request={request} />)}</Inside>}
                   {shown && <Inside id={`${id}-${stage.id}`}>{inside}</Inside>}
                 </li>
               );
@@ -142,16 +151,24 @@ export function Tries({ request }: { request: Request }) {
 
 /** An agent of the request: its state in its shape and a word, and one press to its own conversation. */
 function Agent({ lane, request }: { lane: Lane; request: Request }) {
-  const [, store] = useStore();
-  const { word, tone } = laneStateWord(lane, request.lanes);
+  const [{ engine }, store] = useStore();
+  // Its part is done: the change is reviewed as one, once everybody's is.
+  const { word, tone } = laneStage(lane, request.lanes) === "review" ? taskStatusWord("complete") : laneStateWord(lane, request.lanes);
   const failure = tone === "failed" ? lane.thread?.task?.failure?.message : undefined;
-  return (
+  const stuck = stuckAgent(request, lane, engine);
+  return <>
     <button type="button" className={`${INNER} hover:bg-hover`} title="Open this agent’s work" onClick={() => rightPanel.openAgent(store, request.id, lane.threadId)}>
-      <StateGlyph kind={MARK[laneStage({ ...lane, gone: undefined }, request.lanes)]} />
+      <StateGlyph kind={lane.leftOut ? "draft" : missed(request, lane) ? "failed" : MARK[laneStage({ ...lane, gone: undefined }, request.lanes)]} />
       <span className="shrink-0 text-fg">{lane.name}</span>
       <span className={`min-w-0 flex-1 truncate text-right ${tone === "failed" ? "text-danger" : ""}`}>{failure || (lane.replaced ? "Replaced" : word)}</span>
     </button>
-  );
+    {stuck && !lane.leftOut && (stuck.waits || stuck.without || stuck.again) && (
+      <div className="flex min-h-7 flex-wrap items-center justify-end gap-x-2 gap-y-1 pb-1 pl-6">
+        {stuck.waits && <p className="min-w-0 flex-1 basis-32">{stuck.waits}</p>}
+        <StuckButtons request={request} lane={lane} stuck={stuck} />
+      </div>
+    )}
+  </>;
 }
 
 /** What agents passed on to the ones after them, folded: who had whose work, and the words that went with it. */
@@ -176,7 +193,7 @@ function Handovers({ request }: { request: Request }) {
 
 const CHECK = {
   waiting: { mark: "waiting", word: "" }, running: { mark: "running", word: "Running" }, passed: { mark: "review", word: "Passed" },
-  failed: { mark: "failed", word: "Failed" }, notRun: { mark: "waiting", word: "Not run" },
+  failed: { mark: "failed", word: "Failed" }, notRun: { mark: "waiting", word: "Not run" }, tooWide: { mark: "waiting", word: "Too wide" },
 } as const;
 
 /** One thing that was looked at, with its lines when it failed. */
@@ -189,7 +206,7 @@ export function Check({ check }: { check: Verdict }) {
     <StateGlyph kind={mark} />
     <span className="shrink-0 text-fg">{check.label}</span>
     <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{check.detail}</span>
-    <span className={`shrink-0 tabular-nums ${check.state === "failed" ? "text-danger" : ""}`}>{check.id === "page" && check.state === "notRun" ? (check.detail ? "" : "Not looked at") : word}{check.seconds !== undefined && check.state !== "notRun" ? ` in ${check.seconds < 10 ? check.seconds.toFixed(1) : Math.round(check.seconds)}s` : ""}</span>
+    <span className={`shrink-0 tabular-nums ${check.state === "failed" ? "text-danger" : ""}`}>{check.id === "page" && check.state === "notRun" ? (check.detail ? "" : "Not looked at") : word}{check.seconds !== undefined && check.state !== "notRun" ? (check.seconds < 1 ? " in under a second" : ` in ${Math.round(check.seconds)}s`) : ""}</span>
     {lines && <Chevron open={shown} />}
   </>;
   return <>

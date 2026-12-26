@@ -1,6 +1,6 @@
 import { THIS_HOST } from "../model/words.ts";
 import { Button, CardState, DIALOG, FIELD, Menu, MenuItem, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
-import { ChevronUp, Eye, FileDiff, Laptop, RefreshCw, Settings, Square, Terminal, X } from "lucide-react";
+import { ChevronUp, Eye, FileDiff, Globe, Laptop, RefreshCw, Settings, Square, Terminal, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
 import { agentName } from "../model/agents.ts";
@@ -434,11 +434,9 @@ function HostedDetail({ run }: { run: HostedRun }) {
         {run.attention === "planApproval" && (
           <div className={`${OBJECT} mt-5 p-4`}>
             <CardState word="Approve the plan" />
-            <p className="mt-2.5 text-fg-secondary">Review this run’s plan on the team’s work item or approve it here.</p>
+            <p className="mt-2.5 text-fg-secondary">The plan is on the team’s work item. Read it there, then approve it or say what to change.</p>
             <div className="mt-3.5 flex flex-wrap gap-2">
-              <Button variant="primary" disabled={blocked} onClick={() => void hosting.task(run.id, { action: "approvePlan" })}>
-                Approve plan
-              </Button>
+              <Button variant="primary" onClick={() => void store.openOnWeb(run.work)}><Globe size={14} />Open on the web</Button>
             </div>
           </div>
         )}

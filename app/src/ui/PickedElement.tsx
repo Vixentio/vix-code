@@ -34,7 +34,7 @@ export function PickedElements({ picks, note, remove }: {
   const several = picks.length > 1;
   return (
     <section aria-label={several ? `${picks.length} picked elements` : "Picked element"} className="mt-2">
-      {several && <span className="sr-only">{picks.length} elements go with your next message to this lane.</span>}
+      {several && <span className="sr-only">{picks.length} elements go with your next message to this agent.</span>}
       {/* A pane in Split is short: past two rows the list scrolls, so the composer keeps its place. */}
       <div className="flex max-h-[4.75rem] flex-col gap-1 overflow-y-auto">
         {picks.map((pick, index) => (
@@ -52,7 +52,7 @@ function PickedElementCard({ pick, label, note, remove }: { pick: Pick; label: s
   const card = pickedCard(pick.element);
   const where = [card.component, card.source].filter(Boolean).join(" · ");
   return (
-    <div aria-label={label ?? "Picked element"} title="Picked in the preview. Goes with your next message to this lane."
+    <div aria-label={label ?? "Picked element"} title="Picked in the preview. Goes with your next message to this agent."
       className={`${OBJECT} flex h-9 min-w-0 shrink-0 items-center gap-2 pr-1 pl-1 text-xs`}>
       <PickPicture shot={pick.shot} />
       <span className="sr-only">Picked in the preview:</span>
@@ -67,7 +67,7 @@ function PickedElementCard({ pick, label, note, remove }: { pick: Pick; label: s
       <input type="text" className={`${FIELD} min-w-24 flex-1`} value={pick.note} maxLength={NOTE_LIMIT}
         aria-label={label ? `Note for ${label.toLowerCase()}` : "Note for this element"} placeholder="What should change here?"
         onChange={(event) => note(event.target.value)} />
-      <span className="sr-only">Goes with your next message to this lane.</span>
+      <span className="sr-only">Goes with your next message to this agent.</span>
       <Button variant="plain" size="sm" className="shrink-0" onClick={remove}>Remove</Button>
     </div>
   );

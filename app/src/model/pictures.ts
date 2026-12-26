@@ -36,6 +36,6 @@ export function shownSides({ type, base, before, now }: FileSides): [ShownSide, 
   };
   return [
     one(base ? `Before, on ${base}` : "Before", before, base ? `Not on ${base}: this file is new.` : "No main branch to compare with."),
-    one("Now, in this lane’s copy", now, "Deleted in this change."),
+    one("Now, in this agent’s copy", now, "Deleted in this change."),
   ];
 }

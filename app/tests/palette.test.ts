@@ -145,7 +145,7 @@ test("the palette lists needs you, requests, lanes, this lane, bots and the app'
   // With no query: what was opened most recently first (Jump to), then what waits on you, this lane and the app; every
   // request and lane, projects, Settings' pages and routines are found by name.
   assert.deepEqual(rankPalette(items, "").map((section) => [section.group, section.label]), [
-    ["recent", "Recent requests"], ["projects", "Recent projects"], ["needs-you", "Needs you"], ["lane", "This lane"], ["commands", "App"],
+    ["recent", "Recent requests"], ["projects", "Recent projects"], ["needs-you", "Needs you"], ["lane", "This agent"], ["commands", "App"],
   ]);
   const needs = items.filter((item) => item.group === "needs-you");
   assert.deepEqual(labels(needs), ["Run `pnpm test`"]);
@@ -217,13 +217,14 @@ test("j / k go from request to request, and from agent to agent while one is ope
   } finally { rightPanel.close(open().lanes); }
 });
 
-test("plans: a lane's plan is approved directly, the request's plan through its own Approve button", async () => {
+test("plans: each is approved through its own Approve button, and one that isn't on screen is only opened", async () => {
   const fake = ports();
   const store = createStore(fake);
   await store.load();
   const id = await store.startRequest(project, "Refund part of an order", "alwaysAsk");
-  let pressed = 0;
-  const env = () => context(store, { pressApprove: () => { pressed += 1; return true; } });
+  let pressed = 0, seen = true;
+  const threads: unknown[] = [];
+  const env = () => context(store, { pressApprove: (thread) => { if (seen) { pressed += 1; threads.push(thread); } return seen; } });
   assert.equal(commandSpecs(env())["approve-plan"].detail, "3 agents");
   assert.equal(runCommand("approve-plan", env()), true);
   assert.equal(pressed, 1);
@@ -235,10 +236,17 @@ test("plans: a lane's plan is approved directly, the request's plan through its 
   });
   const spec = commandSpecs(env())["approve-plan"];
   assert.equal(spec.disabled, undefined, JSON.stringify(store.get().threads.t3?.task));
-  assert.equal(runCommand("approve-plan", env()), true);
-  await new Promise((resolve) => setTimeout(resolve, 0));
-  assert.ok(fake.calls.includes("approve t3"));
-  assert.equal(pressed, 1);
+  // Another agent's plan stands there: this one comes up with its conversation, and nothing is approved unseen.
+  seen = false;
+  try {
+    assert.equal(runCommand("approve-plan", env()), true);
+    assert.equal(store.get().requests[id]!.followed, "t3");
+    assert.ok(rightPanel.isOpen([{ threadId: "t3" }]));
+    seen = true;
+    assert.equal(runCommand("approve-plan", env()), true);
+    assert.deepEqual([pressed, threads], [2, [undefined, "t3"]]);
+    assert.ok(!fake.calls.includes("approve t3"), "the button approves, with what was typed beside it");
+  } finally { rightPanel.close(store.get().requests[id]!.lanes); }
 });
 
 test("publish waits for a ready review; review needs something to look at", async () => {
@@ -327,7 +335,7 @@ test("the keys' commands: . stops and ⇧. resumes the followed lane, G-letters 
   const specs = commandSpecs(context(store));
   assert.equal(specs["stop-lane"].shortcut, "stopLane");
   assert.equal(specs["resume-lane"].shortcut, "resumeLane");
-  assert.equal(specs["resume-lane"].disabled, "This lane isn't stopped");
+  assert.equal(specs["resume-lane"].disabled, "This agent isn't stopped");
   assert.equal(runCommand("stop-lane", context(store)), true);
   assert.ok(fake.calls.includes(`stop ${thread}`));
   store.notification("thread.task", { thread, status: "needsReview", state: "cancelled" });

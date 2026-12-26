@@ -92,7 +92,7 @@ export function HostingSettings() {
         {account?.signedIn && host.moveSupported && (
           <Setting label="Offer to move running agents before sleep"
             detail="Nothing moves until you confirm the cost and contents."
-            more="Asks before this Mac sleeps. Only eligible team lanes are included.">
+            more="Asks before this Mac sleeps. Only eligible team agents are included.">
             <SettingSwitch label="Offer to move running agents before sleep" on={moves.offerOnSleep} onChange={(on) => store.moving.setSleep(on)} />
           </Setting>
         )}

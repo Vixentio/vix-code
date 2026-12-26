@@ -12,7 +12,8 @@ import { oneAgent } from "../model/coordinator.ts";
 import { oneChange } from "../model/oneChange.ts";
 import { afterWork, baseBranch, canWaitForBase } from "../model/baseSync.ts";
 import { syncsBaseHere } from "../model/engineFeatures.ts";
-import { summariseRequest, visiblePublication, type Request } from "../model/request.ts";
+import { stoppable } from "../model/finish.ts";
+import { visiblePublication, type Request } from "../model/request.ts";
 import { shareProblem } from "../model/shareSession.ts";
 import { hostedHere, opensWebInPage, teamRequestPage } from "../model/teamRequest.ts";
 import { currentWork } from "../model/work.ts";
@@ -608,12 +609,10 @@ const newestBase = (request: Request, state: State) =>
 
 function RequestItems({ request }: { request: Request }) {
   const [state, store] = useStore();
-  const { counts } = summariseRequest(request);
   const base = newestBase(request, state);
   return (
     <>
-      <MenuItem disabled={!counts.running && !counts.needsYou && !counts.waiting && !counts.ready}
-        onClick={() => void store.stopAll(request.id)}>Stop all</MenuItem>
+      <MenuItem disabled={!stoppable(request)} onClick={() => void store.stopAll(request.id)}>Stop all</MenuItem>
       {offersMessageAll(request) && <MenuItem onClick={() => store.askMessageAll(request.id)}>Message every agent…</MenuItem>}
       {messagesHere(state.engine) && offersLaneMessages(request) && (
         <MenuItem role="menuitemcheckbox" aria-checked={!!request.talks} onClick={() => void store.laneMessages.toggle(request.id)}>

@@ -60,7 +60,10 @@ Some parts of the webview are shared by every screen:
   most twice for one version of what the person asked, then the person is asked. It ends what it tried with a line for
   each thing (`tried()` reads them), and one that doesn't work keeps the request from being ready. Packages that don't
   exist or don't go together are its to fix; ones that can't be installed for another reason never go to an agent. An app
-  with no page at `/` isn't an error. The report (`report()`) says only what ran, and names a task that was stopped before
+  with no page at `/` isn't an error. How the app's pages fit a phone is measured, not asked of an agent
+  (`browser_check_page`: its own pages at 390 points): a page that scrolls sideways is named, by how much and because of
+  what, to the final pass that tries the app anyway, is measured again after it, and is said in the report. It starts no
+  agent by itself and keeps nothing from being ready: the page may have been like that before. The report (`report()`) says only what ran, and names a task that was stopped before
   it began. A reply to finished work goes to one agent with everyone's work (`replyTo`), and ends the checks under way;
   so do Publish and archiving, which also closes the finished app's copy (what was found stays said, and Try it makes the
   app again). Always Ask starts none of this by itself. The person's folder and branch aren't touched.
@@ -166,7 +169,7 @@ read the minor version: everything added after the base protocol is gated by a c
 `capabilities` (`features.rs`), including `hostV1`, `publishV1`, `moveV1`, `sideChatV1`, `forkV1`, `pauseV1`,
 `usageV1`, `botsV1`, `connectorReadsV1`, `attachmentsV1`, `attachmentSecretsV1`, `publishFollowUpV1`, `baseRefV1`,
 `publishBaseRefV1`, `updateBranchV1`, `syncBaseV1`, `laneConflictsV1`, `projectRunsV1`, `startProgressV1`, `restorePatchV1`, `agentLimitsV1`, `agentModelsV1`, `rawOutputV1`,
-`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `toolResultV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1`, `finishedAppV1`, `finishedChecksV1`, `settlesV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
+`aiReviewV1`, `coordinateV1`, `laneBrowserV1`, `botMemoryV1`, `botChatV1`, `botAgentsV1`, `claudeProvidersV1`, `claudeGatewaysV1`, `revertFileV1`, `contextUsageV1`, `teardownV1`, `laneMessagesV1`, `summariseV1`, `backgroundStopV1`, `subagentStepsV1`, `toolResultV1`, `gitlabPublishV1`, `pushOnlyPublishV1`, `planAcrossV1`, `planHereV1`, `finishedAppV1`, `finishedChecksV1`, `settlesV1`, `plansV2`, `stopTaskV1`, `retryFailedV1` and `sessionSearchV1`. `features.rs` turns these into `Features`, sent to the window with
 the engine's status: each is available, withheld by the platform, or missing because the engine is older. A Windows
 engine withholds hosting, Publish and Move to cloud (`notOnWindows`). Side chats, fork, pause, usage, bots and other
 lane features are never withheld by platform: a missing word is always an older engine, and the window says "Update
@@ -400,7 +403,8 @@ select's list, the windowed list's gaps) are set through the CSSOM, never as a `
      (`extrasOf` in `app/src/model/usage.ts`), as a coordinator's is. It goes with the request when that is removed.
 3. **Lanes.** `one_agent` starts at once. In Auto a plan of several agents starts at once too, and in Never ask after its
    native question; the page says "Started 3 agents" with what each was asked. In Always Ask the plan waits for Approve
-   (`approveRequest`). A question waits in Always Ask and Auto. One lane is built per planned agent (`approvePlan` and
+   (`approveRequest`), and so it does in every mode when the person asked to see one (`plan_first`; one agent then starts
+   with `planFirst` and shows its own). A question waits in Always Ask and Auto. One lane is built per planned agent (`approvePlan` and
    `lanesFromPlan` in `app/src/model/request.ts`), on the agent the person sent the request to unless they chose another for
    its row. `launch` asks the environment store to inspect the project file
    (`environment_inspect`, and `environment_trust` when it needs trusting), then `startReady` starts the lanes that
@@ -473,6 +477,56 @@ ask for; Review says it too, because such a request has no one pull request to o
 newer result that isn't published, a playbook, or another agent's pull request. The writers' lanes have no pull request.
 
 A cloud round never brings the base in: a conflict waits for the person.
+
+### Splitting a request, and what happens when a part goes wrong
+
+**The planner on this computer** (engine, `HerePlanner.swift`) is asked questions, not given shapes: what does the person
+want, which pieces could be done and checked on their own, what does each really need from another, does something in it
+always get a review, and is it clear. Sharing data, a menu, a look or a file is no reason to wait: every agent has a copy of
+its own and the copies are put together. A base that isn't there yet is made by one agent first, and everybody else starts on
+it at once. No app, count or number of files decides anything. It gets an outline of the project (names only). A plan that
+can't run (a circle, an unknown name, too many agents) or that is only a line of agents, each waiting for the one before, goes
+back once with the reason; both questions end within 90 seconds.
+
+**It talks like a colleague.** Before its answer the planner says in one to three sentences what is going to happen, in the
+first person and in the person's language: the work and its order. How the work is staffed is its own business: nothing about
+agents, splitting, or why there is one or there are several (the plan below shows who does what). The coordinator's first
+words follow the same rule, and so does the line under a plan whose planner says nothing (`planReason`).
+
+**A plan the person asked to see is always shown**, whoever plans and also when nobody does. A planner that knows `plan_first`
+reads the wish from the request; where none did (Vixentio's own planner, a failed plan, a race, an automation, one run in the
+cloud), `asksForPlan` (`model/plan.ts`) finds it in the words, in the languages the app is used in most. A long request goes
+to Vixentio's planner cut to its limit, with the rest as context (`serverPlan`), and the request there says so.
+
+**One plan is approved once.** In Auto and Never ask no agent stops at a plan of its own, whatever words the request holds;
+only Always ask does for a request that reaches across the project, and any mode does when the person asked for it. An agent
+of a request whose plan was approved or started runs at once (`planApproved`). A waiting plan has an id: Approve names it, so
+one that changed meanwhile is never run (`planChanged`); words to it make a new plan with them added; its questions take
+answers, and one left empty goes with what the question says it will do. Approve says so once the agent really went on.
+
+A plan of several agents is changed the same way: words at the message box (`revisePlan`) take the plan off the screen at once,
+so it can't be approved any more, and go to the planner with the plan so far (`Request.planBefore`; the agents never get it).
+From then on that request always shows its plan or the planner's question, whatever the mode and also after a restart, and
+when no planner answers nothing starts. A plan that is being started in the cloud (`startingCloud`) is approved: until that
+ends it can't be changed, cancelled or started here as well. When the answer to such a start never came, its agents may run
+there all the same, so the plan going any other way (changed, cancelled, run on this computer) withdraws and stops them first
+(`leaveCloudStart`); approving again repeats the same start under the same ids.
+
+**Stop ends with the engine's answer** (`stopTaskV1`), never with a timer in the window: `thread.stop` cancels a lane that
+runs, that waits at its plan or that is still being made, and answers with where its task stands.
+
+**When an agent fails** (`Lane.leftOut`, `Lane.retried` in `app/src/model/request.ts`): a run that broke off (its program
+ended, didn't start) is tried once more by itself, once per agent, noted on disk before the engine is asked, so a restart
+can't repeat it. After that, and for every other failure, the person has **Try again** (`retryFailedV1`: the same copy, told to
+look at what is there) and **Go on without it**: its changes are left out of what is put together, checked and published,
+whoever waited for it starts and is told what is missing, and the last words of the request name it. Finished work is never
+done again. A message to every agent also reaches those that haven't started.
+
+**When the finished work fails a check**, an agent gets it only when it can be the code's. What the engine knows to be this
+computer's (a command that was refused, a missing program, a port somebody else has) goes to the person in a sentence.
+
+**What happened, afterwards:** `runs.log` in the settings folder (`src-tauri/src/run_log.rs`, `app/src/model/runNotes.ts`)
+has each request's steps in code words and numbers; Export diagnostics shows them.
 
 ### One change across repositories
 
@@ -599,8 +653,9 @@ whose id is the lane its page has in Rust; `state.browser.pages` lists them. The
   window. It isn't a window on top: this way there is one window with the keyboard, native questions stay above it, and the
   page moves and resizes with the window. To Tauri it stays a window of its own with no permissions
   (`docs/security-notes.md`, the lane browser).
-- **A lane's Browser view draws pages the same way**: those an agent opened (`app/src/ui/PageArea.tsx` for both). Put
-  aside, such a page goes back into its own window, which nobody sees, and the agent goes on in it.
+- **A lane's Browser view draws pages the same way**, an agent's and the person's (`app/src/ui/PageArea.tsx` for all). Put
+  aside, such a page goes back into its own window, which nobody sees, and the agent goes on in it. An agent's page comes
+  to the front of the view, but not while the person types in one there (`typing_in`): their keys would go to the app.
 - **It covers what the window draws.** `app/src/ui/pagePlace.ts` asks the window what is on top at points across the area
   whenever anything changes. When something is (a menu, a sheet, the palette), the page gives its place to a picture of
   itself, and comes back when that is gone. Nothing that opens a menu needs to know about it. Something drawn with

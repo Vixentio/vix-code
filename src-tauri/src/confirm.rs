@@ -551,9 +551,9 @@ pub(crate) fn start_question(failure: &Failure) -> Question {
     };
     let lines: Vec<String> = failure.lines.iter().map(|line| shown(line)).collect();
     Question {
-        title: "Start this lane’s dev server?".into(),
+        title: "Start this agent’s dev server?".into(),
         message: format!(
-            "{} This lane’s agent works without asking, so it may have changed what runs.\n\n{}",
+            "{} This agent works without asking, so it may have changed what runs.\n\n{}",
             shown(&failure.message),
             lines.join("\n")
         ),

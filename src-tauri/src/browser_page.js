@@ -382,6 +382,33 @@ const answer = (value) => JSON.stringify(value);
 // The tab can go to another page between Rust's check and this script: then nothing is read or done here.
 if (new URL(document.URL).origin !== origin) return answer({ error: "moved" });
 
+// How far the page scrolls sideways and what reaches out furthest: what a page that doesn't fit its width is told by.
+function sideways() {
+  const root = document.scrollingElement ?? document.documentElement;
+  const overflow = (element) => (element ? getComputedStyle(element).overflowX : "visible");
+  const whole = overflow(document.documentElement);
+  // What the page itself cuts off at its edge, such as a decoration, nobody can scroll to.
+  const over = /hidden|clip/.test(whole === "visible" ? overflow(document.body) : whole) ? 0 : Math.max(0, root.scrollWidth - root.clientWidth);
+  if (over < 2) return { sideways: 0, widest: "" };
+  let widest = null, edge = root.clientWidth + 1, left = 5000;
+  const walk = (parent) => {
+    for (const element of parent.children) {
+      if (left-- <= 0) return;
+      const { width, height, right } = element.getBoundingClientRect();
+      if (width && height && right + root.scrollLeft > edge) [widest, edge] = [element, right + root.scrollLeft];
+      // A box that scrolls or cuts off by itself keeps what is in it.
+      if (overflow(element) === "visible") walk(element);
+    }
+  };
+  if (document.body) walk(document.body);
+  const name = widest && widest.localName + (widest.id ? `#${widest.id}` : widest.classList[0] ? `.${widest.classList[0]}` : "");
+  return { sideways: over, widest: oneLine(name, 60) };
+}
+
+// The app's own pages this one links to. A place on a page isn't one, unless the app keeps its pages behind the #.
+const pages = () => [...new Set([...document.links].filter((link) => link.origin === new URL(document.URL).origin && !link.hasAttribute("download"))
+  .map((link) => (link.hash.startsWith("#/") ? link.href : link.href.split("#")[0])))].slice(0, 40);
+
 switch (op) {
   case "snapshot":
     return answer(snapshot());
@@ -433,7 +460,7 @@ switch (op) {
     return answer((await drag(element, onto)) ? { ok: true } : { error: "noDrop" });
   }
   case "viewport":
-    return answer({ width: innerWidth, height: innerHeight });
+    return answer({ width: innerWidth, height: innerHeight, ...sideways(), pages: pages() });
   case "press":
     press(String(key));
     return answer({ ok: true });

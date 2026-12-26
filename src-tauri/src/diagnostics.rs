@@ -111,15 +111,20 @@ fn finish_log() -> &'static Mutex<VecDeque<(u64, FinishStep)>> {
     LOG.get_or_init(|| Mutex::new(VecDeque::new()))
 }
 
-/// Notes a step for Diagnostics export; it is never sent anywhere.
+/// Notes a step for Diagnostics export (run_log.rs); it is never sent anywhere.
 #[tauri::command]
-pub fn diagnostics_finish(step: FinishStep) {
-    if let Ok(mut log) = finish_log().lock() {
+pub async fn diagnostics_finish(runs: State<'_, crate::run_log::RunLog>, step: FinishStep) -> Result<(), Failure> {
+    let line = finish_log().lock().ok().and_then(|mut log| {
         if log.len() >= MAX_FINISH_STEPS {
             log.pop_front();
         }
         log.push_back((now_unix_secs(), step));
+        finish_lines(log.make_contiguous()).pop()
+    });
+    if let Some(line) = line {
+        runs.add(line);
     }
+    Ok(())
 }
 
 /// One line per step, each with how long the one before it took.
@@ -159,7 +164,7 @@ fn finish_lines(steps: &[(u64, FinishStep)]) -> Vec<String> {
         .collect()
 }
 
-fn now_unix_secs() -> u64 {
+pub(crate) fn now_unix_secs() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|duration| duration.as_secs())
@@ -462,7 +467,7 @@ pub(crate) struct DiagnosticsSnapshot {
     pub engine_status: EngineStatus,
     pub agents: Option<Vec<AgentDiag>>,
     pub recent_errors: Vec<ErrorRecord>,
-    pub finish_steps: Vec<(u64, FinishStep)>,
+    pub runs: Vec<String>,
 }
 
 /// Renders the diagnostics report as plain text. Every field is allowlisted or sanitized; never includes project names,
@@ -555,18 +560,18 @@ pub(crate) fn format_report(snapshot: &DiagnosticsSnapshot) -> String {
         }
     }
 
-    out.push_str("\nFinishing requests\n");
-    if snapshot.finish_steps.is_empty() {
+    out.push_str("\nRequests, step by step\n");
+    if snapshot.runs.is_empty() {
         out.push_str("None recorded.\n");
     }
-    for line in finish_lines(&snapshot.finish_steps) {
+    for line in &snapshot.runs {
         out.push_str(&format!("{line}\n"));
     }
 
     out
 }
 
-async fn collect_report(state: &AppState) -> String {
+async fn collect_report(state: &AppState, runs: &crate::run_log::RunLog) -> String {
     let engine_status = state.engine.status().await;
     let engine_version = state.engine.version();
     let agents = if engine_status.state == "ready" {
@@ -588,22 +593,26 @@ async fn collect_report(state: &AppState) -> String {
         engine_status,
         agents,
         recent_errors,
-        finish_steps: finish_log().lock().map(|log| log.iter().copied().collect()).unwrap_or_default(),
+        runs: runs.lines(),
     };
     format_report(&snapshot)
 }
 
 /// Returns the plain-text diagnostics report so the person can read it before saving. Takes nothing from the webview.
 #[tauri::command]
-pub async fn diagnostics_preview(state: State<'_, AppState>) -> Result<String, Failure> {
-    Ok(collect_report(&state).await)
+pub async fn diagnostics_preview(state: State<'_, AppState>, runs: State<'_, crate::run_log::RunLog>) -> Result<String, Failure> {
+    Ok(collect_report(&state, &runs).await)
 }
 
 /// Saves the plain-text diagnostics report to a file the person chooses in the native Save dialog.
 /// Returns true if saved, false if cancelled. Never returns the chosen path to the webview.
 #[tauri::command]
-pub async fn diagnostics_export(app: AppHandle, state: State<'_, AppState>) -> Result<bool, Failure> {
-    let report = collect_report(&state).await;
+pub async fn diagnostics_export(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    runs: State<'_, crate::run_log::RunLog>,
+) -> Result<bool, Failure> {
+    let report = collect_report(&state, &runs).await;
     let (sender, receiver) = tokio::sync::oneshot::channel();
     let mut dialog = app
         .dialog()
@@ -881,7 +890,7 @@ mod tests {
             engine_status: dirty_status,
             agents: Some(parse_agents_for_diagnostics(&dirty_agents)),
             recent_errors: clean_log.snapshot(),
-            finish_steps: vec![],
+            runs: vec![],
         });
 
         // Expected safe content is present.

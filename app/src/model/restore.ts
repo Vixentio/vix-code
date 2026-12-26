@@ -13,7 +13,7 @@ import { agentWords } from "./agentWords.ts";
 import { toolLine } from "./toolLine.ts";
 import { agentKindOf, agentVoice, DEFAULT_AGENT, type AgentKind } from "./agents.ts";
 import { parseChoice, type LaneChoice } from "./laneOptions.ts";
-import { cleanName, NOTES_LIMIT, type Request, type Lane, type RequestPhase } from "./request.ts";
+import { cleanName, NOTES_LIMIT, PLAN_BEFORE, TOLD_KEPT, type Request, type Lane, type RequestPhase } from "./request.ts";
 import { copyBranch, duration, failedStart, idOf, isRunning, itemID, savedSender, taskInfo, timestamp, type ChatItem, type TaskInfo, type Thread } from "./thread.ts";
 import { restoredQueue } from "./queue.ts";
 import { parseIssueRef } from "./issues.ts";
@@ -221,7 +221,7 @@ function savedThread(value: unknown, now: number): Thread | null {
   const earlier = typeof raw.earlier === "number" && Number.isSafeInteger(raw.earlier) && raw.earlier > 0 ? raw.earlier : 0;
   const task = object(raw.task);
   const agent = agentKindOf(raw.agent);
-  const { agent: _agent, branch, turnStartedAt, forkWaiting: _waiting, earlier: _earlier, todos: _todos, background: _background, creating: _creating, memoryPass: _memoryPass, summarising: _summarising, setupLog: _setupLog, ...rest } = raw as unknown as Thread;
+  const { agent: _agent, branch, turnStartedAt, forkWaiting: _waiting, earlier: _earlier, todos: _todos, background: _background, creating: _creating, memoryPass: _memoryPass, summarising: _summarising, setupLog: _setupLog, again: _again, ...rest } = raw as unknown as Thread;
   return {
     ...rest,
     ...restoredWork(raw.todos, raw.background),
@@ -248,7 +248,7 @@ function savedLane(value: unknown, now: number): Lane | null {
   const threadId = idOf(raw?.threadId);
   if (!raw || !threadId || typeof raw.id !== "string" || typeof raw.name !== "string") return null;
   // Queued follow-ups come back held: nothing is sent on launch.
-  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, replaced: _replaced, holds: _holds, asked: _asked, attached: _attached, ...lane } = raw as unknown as Lane;
+  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, told: _told, leftOut: _leftOut, retried: _retried, replaced: _replaced, counted: _counted, holds: _holds, asked: _asked, attached: _attached, ...lane } = raw as unknown as Lane;
   const attached = savedAttachments(raw.attached);
   const queued = restoredQueue(raw.queued);
   const usage = keptUsage(raw.usage);
@@ -263,7 +263,11 @@ function savedLane(value: unknown, now: number): Lane | null {
     dependsOn: strings(raw.dependsOn),
     dependsOnLaneIds: strings(raw.dependsOnLaneIds),
     ...(typeof raw.task === "string" && raw.task ? { task: text(raw.task, 80) } : {}),
+    ...(strings(raw.told).length ? { told: strings(raw.told).slice(-TOLD_KEPT).map((words) => text(words, 4_000)) } : {}),
+    ...(raw.leftOut === true ? { leftOut: true } : {}),
+    ...(raw.retried === true ? { retried: true } : {}),
     ...(raw.replaced === true ? { replaced: true } : {}),
+    ...(raw.counted === true ? { counted: true } : {}),
     ...(typeof raw.holds === "string" ? { holds: text(raw.holds, 4_000) } : {}),
     ...(typeof raw.asked === "string" && raw.asked ? { asked: text(raw.asked, 20_000) } : {}),
     ...(attached ? { attached } : {}),
@@ -293,7 +297,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
   if (lanes.some((lane) => !lane)) return null;
   const phase = PHASES.has(raw.phase as RequestPhase) ? (raw.phase as RequestPhase) : "active";
   const followed = idOf(raw.followed);
-  const { proposalAt, forkedFrom: _from, attachments: _attached, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, ...rest } = raw as unknown as Request;
+  const { proposalAt, forkedFrom: _from, planBefore: _before, attachments: _attached, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, ...rest } = raw as unknown as Request;
   const race = parseRace(raw.race, lanes.map((lane) => lane!.id));
   // A coordinator that ran when the app closed ran in the engine that closed with it: it comes back stopped.
   const coordinator = parseCoordinator(raw.coordinator, now);
@@ -324,6 +328,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
     ...(across ? { across } : {}),
     ...(planCosts.length ? { planCosts } : {}),
     ...(planRun ? { herePlan: planRun } : {}),
+    ...(typeof raw.planBefore === "string" && raw.planBefore ? { planBefore: raw.planBefore.slice(0, PLAN_BEFORE) } : {}),
     ...(typeof raw.name === "string" && cleanName(raw.name) ? { name: cleanName(raw.name) } : {}),
     ...(typeof raw.renamed === "string" && cleanName(raw.renamed) ? { renamed: cleanName(raw.renamed) } : {}),
     ...(typeof raw.notes === "string" && raw.notes ? { notes: raw.notes.slice(0, NOTES_LIMIT) } : {}),
@@ -410,7 +415,7 @@ export function orphanRequest(listed: ListedLane, now: number, quit = false): Re
     task: listed.task, stopping: false, written: [],
     ...(listed.agent !== DEFAULT_AGENT ? { agent: listed.agent } : {}),
     ...((listed.forkedFrom || listed.waiting) && !listed.task ? { forkWaiting: true } : {}),
-    items: [{ kind: "notice", id: `${listed.thread}:notice:0`, tone: "info", text: `This request’s words weren’t saved on ${THIS_HOST.inSentence}. Its lane and changes are here.` }],
+    items: [{ kind: "notice", id: `${listed.thread}:notice:0`, tone: "info", text: `This request’s words weren’t saved on ${THIS_HOST.inSentence}. Its agent and changes are here.` }],
   };
   const lane: Lane = {
     id: "main", threadId: listed.thread, name: listed.agentName || agentVoice(listed.agent), responsibility: "implement", writes: true, brief: "",
@@ -429,9 +434,9 @@ export function orphanRequest(listed: ListedLane, now: number, quit = false): Re
  * hadn't started reads as a failed start. The engine's own list wins again once it's back (`reconcileLane`).
  */
 export function stoppedWithEngine(lane: Thread): Thread {
-  // A memory pass or a summary went with it, on a lane that had already finished.
-  const { memoryPass, summarising, ...rest } = lane;
-  const thread = memoryPass || summarising ? rest : lane;
+  // A memory pass, a summary or another try went with it, on a lane that had already ended.
+  const { memoryPass, summarising, again, ...rest } = lane;
+  const thread = memoryPass || summarising || again ? rest : lane;
   // A start that was refused earlier never ran: it gets no line, however often the engine stops afterwards.
   if (thread.cloud || !isRunning(thread) || failedStart(thread)) return thread;
   const items = closeQuestions(thread.items, null);
@@ -441,10 +446,12 @@ export function stoppedWithEngine(lane: Thread): Thread {
   return { ...thread, stopping: false, task, items: [...items, notice("info", ENGINE_STOPPED)] };
 }
 
-/** True when a local lane stopped mid-turn and can go on with a follow-up (`thread.resume`). */
-export function resumable(lane: Pick<Lane, "gone" | "thread" | "cloud">): boolean {
+/** True when a local lane stopped mid-turn and can go on with a follow-up (`thread.resume`). `plans`: so can one whose plan
+ *  was cancelled, which the words make anew (the engine's `plans2`). */
+export function resumable(lane: Pick<Lane, "gone" | "thread" | "cloud">, plans = false): boolean {
   const task = lane.thread?.task;
-  return !lane.gone && !lane.cloud && !lane.thread?.cloud && !!task && !task.isDraft && (task.state === "interrupted" || task.state === "cancelled");
+  return !lane.gone && !lane.cloud && !lane.thread?.cloud && !!task &&
+    (task.isDraft ? plans && task.state === "cancelled" : task.state === "interrupted" || task.state === "cancelled");
 }
 
 /** What Remove request deletes and what it leaves, in plain words for the confirmation. */
