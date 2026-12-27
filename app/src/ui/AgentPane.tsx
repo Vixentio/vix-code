@@ -258,7 +258,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
   const body = !lane ? <Unstarted request={request} lane={laneRef} /> : chat ? (
     <div className="relative flex h-full min-h-0 flex-col" data-find-scope="">
       <LaneNotices laneId={laneId} gone={gone} />
-      <LaneFindBar items={lane.thread.items} lane />
+      <LaneFindBar items={lane.thread.items} />
       <Stream>
         <ol className={`${TALK} pt-5 pb-4`}>
           <EarlierItems thread={laneId} />

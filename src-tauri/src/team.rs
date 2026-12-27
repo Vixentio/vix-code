@@ -8,7 +8,6 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 use uuid::Uuid;
 
-use crate::engine::REQUEST_LANES;
 use crate::failure::Failure;
 use crate::host::TeamProjectLink;
 
@@ -17,6 +16,9 @@ const RESPONSIBILITIES: &[&str] = &["implement", "test", "review", "docs", "inve
 /// A request's title, as the engine checks it.
 const MAX_TITLE: usize = 4_000;
 const MAX_LOCAL_MATCHES: usize = 20;
+/// The most agents the server takes for one request (`execution.ts`): a plan's, and the one that settles what they made.
+/// A conversation has more here (`REQUEST_LANES`); the window sends this many at most.
+const TEAM_LANES: usize = 9;
 
 /// The webview's half of a team request: which team project and work, and this lane's place in the request.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
@@ -102,7 +104,7 @@ pub fn start_block(
     if title.is_empty() || title.chars().count() > MAX_TITLE || title.chars().any(char::is_control) {
         return Err(Failure::invalid("The request's title is empty or too long."));
     }
-    if !(1..=REQUEST_LANES).contains(&usize::from(input.lanes)) {
+    if !(1..=TEAM_LANES).contains(&usize::from(input.lanes)) {
         return Err(Failure::invalid("A request has one to nine agents."));
     }
     if let Some(job) = &input.responsibility {

@@ -5,6 +5,7 @@ import { useState, type ComponentProps } from "react";
 import { NOTE_MAX, type TeamNote } from "../model/teamNotes.ts";
 import { Composer } from "./Composer.tsx";
 import { MessageTime } from "./Events.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { useArrivals } from "./motion.ts";
 import { useStore } from "./useStore.ts";
 import { Voice } from "./Voice.tsx";
@@ -28,7 +29,7 @@ export function NoteRow({ note, entering }: { note: TeamNote; entering: boolean 
             onClick={() => setAsking(true)}>Delete…</button>
         )}
       </Voice>
-      <p className={WORDS}>{note.body}</p>
+      <LongMessage id={note.id}><p className={WORDS}>{note.body}</p></LongMessage>
       {asking && (
         <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-fg-secondary">
           <span>Delete this note for everyone? This can’t be undone.</span>

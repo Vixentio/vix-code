@@ -6,15 +6,15 @@ import { useWindow } from "@vixentio/ui/window";
 import { useContext, useEffect, useRef } from "react";
 
 import { StreamArea } from "./EventWindow.tsx";
-import { useStore } from "./useStore.ts";
+import { useActions, useStoreValue } from "./useStore.ts";
 
 /** Read a page a little before the row comes into view, so scrolling up rarely waits. */
 const AHEAD = "600px 0px 0px 0px";
 
 export function EarlierItems({ thread }: { thread: string }) {
-  const [state, store] = useStore();
-  const count = state.threads[thread]?.earlier ?? 0;
-  const reading = state.earlier[thread];
+  const store = useActions();
+  const count = useStoreValue((state) => state.threads[thread]?.earlier ?? 0);
+  const reading = useStoreValue((state) => state.earlier[thread]);
   const stream = useContext(StreamArea);
   const win = useWindow();
   const row = useRef<HTMLLIElement>(null);

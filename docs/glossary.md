@@ -16,8 +16,13 @@ notifications (`thread.task`, `thread.activity`, `thread.question` and others) u
 its state reads as waiting, running, needs you, review, done, failed, stopped or blocked.
 
 **Final pass.** One more agent of a request, started with everyone's work in its copy once the others are done: it
-settles what several of them changed at the same place, fixes what the checks on all of it found, tries what the plan
-says to try, and goes on with the person's reply. It isn't one of the request's tasks (`app/src/model/finish.ts`).
+settles what several of them changed at the same place, fixes what the checks on all of it found and tries what the plan
+says to try. It isn't one of the request's tasks, and what the person writes later doesn't go to it
+(`app/src/model/finish.ts`).
+
+**Exchange.** One message of the person that began a piece of work, with everything that came of it: its plan, agents,
+checks and end. A request is one or more of them; each stands on the work of those before it
+(`app/src/model/exchange.ts`).
 
 **Turn.** One stretch of an agent's work, from a message to where the agent stopped. The engine records a checkpoint
 where each turn ends, and the lane shows a divider there ("Turn 2 · 14:10 · 3 files").

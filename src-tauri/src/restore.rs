@@ -24,7 +24,8 @@ use crate::lane_history::History;
 pub(crate) const VERSION: u64 = 1;
 /// Requests kept; a save with more is refused (the previous file stays).
 const MAX_REQUESTS: usize = 300;
-const MAX_LANES: usize = 16;
+/// More than a request has (`REQUEST_LANES`): one saved with a few too many still opens.
+const MAX_LANES: usize = 48;
 /// The whole file, and one chat item. An item over its bound is left out whole, so the bound is the engine's own line
 /// (1 MiB): the longest message an agent can send (`AgentWords`, 100,000 characters) always comes back after a restart.
 const MAX_BYTES: usize = 8 * 1024 * 1024;
@@ -58,7 +59,7 @@ fn is_id(value: &Value) -> bool {
 }
 
 /// The webview's snapshot, checked and bounded: an object with the version, requests (each with a UUID id and up to
-/// sixteen lanes with UUID thread ids), the layouts of known requests and the selected request. Items past the
+/// 48 lanes with UUID thread ids), the layouts of known requests and the selected request. Items past the
 /// file's bounds are dropped (a saved file is read this way).
 pub(crate) fn prepare(snapshot: Value) -> Result<Value, Failure> {
     bound(check(snapshot)?, None)
@@ -246,7 +247,7 @@ fn fit(snapshot: &mut Value, history: Option<&History>) -> Result<(), Failure> {
             }
         }
     }
-    // Only ids, names and counts are left: more of them than 300 requests of 16 lanes come to in practice.
+    // Only ids, names and counts are left: more of them than 300 requests of 48 lanes come to in practice.
     Err(Failure::new(
         "requestsTooLarge",
         "Vix Code's requests are too large to save. Remove some old requests.",
@@ -861,7 +862,7 @@ mod tests {
             snapshot(vec![json!({ "id": id(), "lanes": [{ "threadId": "../x" }] })]),
             snapshot(vec![request(&t, &[&id()], 1, "x", 0), request(&t, &[&id()], 1, "x", 0)]),
             snapshot(vec![
-                json!({ "id": id(), "lanes": (0..17).map(|_| json!({ "threadId": id() })).collect::<Vec<_>>() }),
+                json!({ "id": id(), "lanes": (0..=MAX_LANES).map(|_| json!({ "threadId": id() })).collect::<Vec<_>>() }),
             ]),
         ] {
             assert_eq!(prepare(bad).unwrap_err().reason, "invalidInput");

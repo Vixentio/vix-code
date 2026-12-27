@@ -15,6 +15,7 @@ import { ContinueHere } from "./ContinueHere.tsx";
 import { Elapsed } from "./Elapsed.tsx";
 import { Stream } from "./Events.tsx";
 import { runPlaceOf } from "./Glance.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { InlineMarkdown, Markdown, useCopy } from "./Markdown.tsx";
 import { useArrivals } from "./motion.ts";
 import { PlanHeading, PlanRow, PlanRows } from "./RequestPlan.tsx";
@@ -69,7 +70,7 @@ export function TeamRequest({ item }: { item: WorkItem }) {
               </span>
               {page.chip && <StatusDot {...page.chip} className="ml-auto shrink-0" />}
             </Voice>
-            <Markdown className="selectable md-talk" text={page.words} />
+            <LongMessage id={item.id}><Markdown className="selectable md-talk" text={page.words} /></LongMessage>
           </li>
 
           <li className="message mt-2 empty:hidden"><SlackOriginLine work={item.id} /></li>

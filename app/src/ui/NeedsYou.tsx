@@ -5,7 +5,8 @@ import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react"
 import { oneAgent } from "../model/coordinator.ts";
 import { shortAge, type LocalBot } from "../model/localBots.ts";
 import { plainLine } from "../model/markdown.ts";
-import { oneChange, overviews } from "../model/oneChange.ts";
+import { newestSaid } from "../model/exchange.ts";
+import { oneChange } from "../model/oneChange.ts";
 import { cloudReviewLanes, reviewable } from "../model/publication.ts";
 import { laneStage, needsYouItems } from "../model/request.ts";
 import { originLabel, originOf } from "../model/slack.ts";
@@ -301,9 +302,9 @@ export function NeedsYou() {
 function ListRow({ row, current, now, onChoose, onOpen }: { row: ActivityRow; current: boolean; now: number; onChoose: () => void; onOpen: () => void }) {
   const [state] = useStore();
   const title = row.kind === "bot" ? row.bot.name : row.item.title;
-  // Finished work says what was done, in the agent's first words.
+  // Finished work says what came of the newest message.
   const done = row.kind === "ask" ? finishedRequest(state, row.item) : null;
-  const said = row.kind === "bot" ? row.bot.lastLine : done && overviews(done)[0]?.text;
+  const said = row.kind === "bot" ? row.bot.lastLine : done && newestSaid(done);
   const second = said ? plainLine(said) : row.kind === "ask" ? row.item.asked : "";
   const place = row.kind === "bot" ? row.bot.project?.name : row.item.project;
   const age = row.at === undefined ? null : shortAge(row.at, now);

@@ -3,7 +3,7 @@
 
 import { DEFAULT_CHOICE, optionsParam, parseAgentProfiles, parseChoice, parseProfiles, resumeDelay, usageLimitReset, type CloudNames, type GatewayNames, type LaneChoice } from "./model/laneOptions.ts";
 import {
-  branchUpdate, changedOutcome, checkedPublication, cloudReviewLanes, followUpReady, generateDraft, joinOpen, listedFiles, mergeOpen, reviewable, roundNote, takesFollowUp, writers, type BranchUpdate, type Draft,
+  allPublished, branchUpdate, changedOutcome, checkedPublication, cloudReviewLanes, followUpReady, generateDraft, joinOpen, listedFiles, mergeOpen, reopened, reviewable, roundNote, takesFollowUp, textOf, writers, type BranchUpdate, type Draft,
   type Publication,
 } from "./model/publication.ts";
 import { delivered, publishedAs } from "./model/pushOnly.ts";
@@ -56,7 +56,10 @@ import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/
 import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
 import { createFinishedApps } from "./finishedAppStore.ts";
-import { canGoOnWithout, isOver, making, parsePage, settleFirst } from "./model/finish.ts";
+import {
+  askedBefore, askedFor, basisThreads, checkUnfinished, exchangeNow, goOnUnfinished, goOnWith, inHand, leaveUnfinished, lostBase, nextExchange, putToWork, rests, saidMore, soFar, takesReply, waitsForAnswer, withAgents, withoutExchange,
+} from "./model/exchange.ts";
+import { canGoOnWithout, isOver, LANES, making, parsePage, passFits, settleFirst } from "./model/finish.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
 import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
@@ -106,6 +109,8 @@ import { acrossPlanLine, ASKED_LIMIT, canCross, partWords } from "./model/across
 import { asksForPlan, buildPlanContext, PLAN_WORDS, parsePlanProposal, plainProposal, type PlanProposal } from "./model/plan.ts";
 import { planMemoryLines } from "./model/teamMemory.ts";
 import {
+  resumable,
+  beingPlanned,
   approvePlan, chooseLaneAgent, coordinatorTeam, isFinalPass, laneAgent, laneInstruction, lanesFromCloudPlan, lanesFromPlan, laneStage, matchedTeam, namedInstruction, newRequest, NOTES_LIMIT, orderLanes, planAtStart, renamedRequest, startLane, startsWith, teamRefusal, teamStart, wordsOf, type LaneAgentChoice, type TeamStart,
   canRevisePlan, planSoFar, planWords, serverPlan, requestAgentChoice, hasRoomFor, TOLD_KEPT, updateLaneThread, upstreamThreads, visiblePublication, withPlanError, withPlanProposal, type Request,
   type Lane,
@@ -124,9 +129,7 @@ import { agentWords } from "./model/agentWords.ts";
 import { replies } from "./model/replies.ts";
 import { answeredTask, apply, copyBranch, idOf, isRunning, newThread, notice, said, stopSettled, withEarlier, type Sender, type Thread } from "./model/thread.ts";
 import { ATTACHMENT_LIMITS, refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
-import {
-  orphanRequest, parseEarlier, parseListed, parseSaved, parseStatuses, reconcileRequest, removalSummary, resumable, snapshotOf, stoppedWithEngine, holdIfStopped, type LaneStatus, type Snapshot,
-} from "./model/restore.ts";
+import { orphanRequest, parseEarlier, parseListed, parseSaved, parseStatuses, reconcileRequest, removalSummary, snapshotOf, stoppedWithEngine, holdIfStopped, type LaneStatus, type Snapshot } from "./model/restore.ts";
 import { currentWork, workItems, type WorkItem } from "./model/work.ts";
 import { requestOverlaps, type TeamOverlap } from "./model/overlaps.ts";
 import type { DraftComment } from "./model/diffComment.ts";
@@ -571,7 +574,6 @@ export interface Ports {
 const failureOf = (error: unknown): Failure =>
   error && typeof error === "object" && "reason" in error ? engineFailure(error as Failure) : { reason: "internal", message: "Something went wrong." };
 
-const textOf = ({ title, body, draft }: Draft): Draft => ({ title, body, draft });
 
 /** Whether a lane's change is another one than before, its status unchanged. */
 const changeDiffers = (before: Thread["task"] | undefined, after: Thread["task"] | undefined) => !!before && !!after && before.status === after.status &&
@@ -1338,8 +1340,10 @@ export function createStore(ports: Ports) {
   }
 
   async function launch(request: Request) {
-    if (request.cloud || !orderLanes(request.lanes).readyToStart.length) return;
+    const { readyToStart } = orderLanes(request.lanes);
+    if (request.cloud || (!readyToStart.length && state.requests[request.id] === request)) return;
     save(request);
+    if (!readyToStart.length) return;
     await environment.prepare(request.id);
   }
 
@@ -1355,24 +1359,35 @@ export function createStore(ports: Ports) {
     // approval must never start a lane twice. A response belongs to its request regardless of navigation.
     if (!readyToStart.length) return;
     for (const lane of readyToStart) request = startLane(request, lane.id, ports.now());
+    // What Review read is older than what this one changes. What is published stays: its change goes into the same pull request.
+    if (request.publication && request.publication.status !== "publishing" && readyToStart.some((lane) => lane.writes)) {
+      checks.delete(request.id);
+      request = reopened(request);
+    }
     save(request);
     const batch = request;
     await Promise.all(readyToStart.map(async (lane) => {
       try {
         if (failure) throw failure;
         environment.configure(lane.threadId, inspection);
-        const after = upstreamThreads(batch, lane), plan = planAtStart(batch, lane);
+        const after = upstreamThreads(batch, lane), asked = askedFor(batch, lane), plan = planAtStart(asked, lane), files = startsWith(asked, lane);
+        // A change that was taken over is in the copy of the agent that began with it. A later message's agents begin where
+        // the ones before them did: a branch may have moved since.
+        const point = after.length && (lane.exchange || batch.startPoint?.kind === "change") ? undefined : batch.startPoint;
         // Only the agent the request started with: one added later starts from the commit, or after another.
         const changes = lane.id === batch.lanes[0]?.id ? batch.changes : undefined;
         // The lane shows at once, with a progress row and Cancel, while its copy is made (model/workspaces.ts).
         updateThread(lane.threadId, (t) => ({ ...t, creating: { since: ports.now(), setup: !!(inspection.trusted && inspection.file?.setup) } }));
         const started = await ports.start(lane.threadId, batch.projectId, laneInstruction(batch, lane), batch.mode,
           after.length ? after : undefined, lane.name, inspection.trusted ? inspection.file?.sha256 : undefined, teamStart(batch, lane),
-          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, startsWith(batch, lane)?.length ? refsOf(startsWith(batch, lane)!) : undefined, batch.startPoint, undefined, changes,
+          { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, files?.length ? refsOf(files) : undefined, point, undefined, changes,
           // An agent that changes files settles what those before it overlap in, then builds on that.
           lane.writes && after.length > 1 && laneFeature(state.engine, "settles") ? true : undefined,
           plan === "first" || undefined, plan === "approved" || undefined);
         early.delete(lane.threadId);
+        if (lane.exchange && (started as { startedFrom?: unknown } | null)?.startedFrom === "earlierCommit") {
+          updateThread(lane.threadId, (t) => notice(t, "info", "Your project’s folder is on another branch now. This goes on from the commit the earlier work began at.", ports.now()));
+        }
         const overlaps = (started as { conflicts?: unknown } | null)?.conflicts;
         if (!isFinalPass(lane) && Array.isArray(overlaps) && overlaps.length) {
           updateThread(lane.threadId, (t) => notice(t, "info", `Starts by settling ${overlaps.length === 1 ? String(overlaps[0]) : `${overlaps.length} files`}, which earlier agents changed at the same place.`, ports.now()));
@@ -1396,7 +1411,7 @@ export function createStore(ports: Ports) {
         void workspaces.dependencies(lane.threadId);
         void laneMessages.joined(batch.id);
         // A copy that starts with a change waits for a message (`restorePatchV1`). Send was the person's go: it begins now.
-        if (batch.startPoint?.kind === "change") {
+        if (point?.kind === "change") {
           updateThread(lane.threadId, (t) => ({ ...t, task: null, forkWaiting: true }));
           await store.steer(lane.threadId, START_FROM_CHANGE, undefined, "app");
         }
@@ -1412,13 +1427,13 @@ export function createStore(ports: Ports) {
           return void apps.settled(id);
         }
         if (failure.reason !== "engineTimeout") environment.forget(lane.threadId);
-        const asked = early.get(lane.threadId) ?? 0;
+        const tries = early.get(lane.threadId) ?? 0;
         early.delete(lane.threadId);
-        if (failure.reason === "upstreamUnfinished" && current && asked < 6) {
+        if (failure.reason === "upstreamUnfinished" && current && tries < 6) {
           // It waits again, and the earlier agent's end starts it. One whose turn did end is closed by the engine a moment later.
           save({ ...current, lanes: current.lanes.map((other) => other.id === lane.id ? { ...other, started: false, thread: null, cancelled: !!other.thread?.stopping } : other) });
           if (orderLanes(state.requests[id]!.lanes).readyToStart.some((other) => other.id === lane.id)) {
-            early.set(lane.threadId, asked + 1);
+            early.set(lane.threadId, tries + 1);
             (ports.watchTimers?.schedule ?? setTimeout)(() => { const waiting = state.requests[id]; if (waiting && !isOver(waiting)) void launch(waiting); }, 500);
           }
           return void apps.settled(id);
@@ -1552,13 +1567,15 @@ export function createStore(ports: Ports) {
     if (state.localOnly || state.account?.signedIn === false) return null;
     const note = planNote(request.id, "server");
     try {
-      const asked = serverPlan(request, context);
+      const { title, description, text } = context ?? buildPlanContext(request.projectName);
+      const asked = serverPlan(request, exchangeNow(request) ? { title, description, text: `${askedBefore(request)}\n\n${text}` } : context);
       const result = await ports.planRequest(request.projectId, asked.words, asked.context);
       if (result.redactedSecrets > 0) prompts.forget(request.projectId, wordsOf(request));
       const read = parsePlanProposal(result.proposal), knows = "plan_first" in (result.proposal as object);
       const proposal = read.status !== "unclear" && !knows && asksForPlan(request.instruction) ? { ...read, planFirst: true as const } : read;
       note(planOutcome(proposal));
-      return { proposal, interactionId: result.interactionId };
+      // It reads neither the project nor what was made: what it can't tell from the words, the agent can.
+      return exchangeNow(request) && proposal.status === "unclear" ? null : { proposal, interactionId: result.interactionId };
     } catch (error) {
       note(planFailure(error));
       return null;
@@ -1569,12 +1586,19 @@ export function createStore(ports: Ports) {
    *  Only for a request that is Claude Code's: another agent's words never go to it. Null when it has no answer. */
   async function planHere(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
     if (!ports.herePlan || state.engine.features?.planHere !== "available" || requestAgentChoice(request).agent !== DEFAULT_AGENT) return null;
+    const later = exchangeNow(request) > 0;
+    if (later && !laneFeature(state.engine, "planFollowUps")) return null;
+    // Whoever didn't finish has nothing to read yet: the planner is told of them. Before anything changed there is only the
+    // project to read, and what was said.
+    const before = later ? soFar(request) : "", after = later ? basisThreads(leaveUnfinished(request)) : [];
+    const known = [context?.text, later && !after.length ? `Earlier in this conversation:\n${before}` : null].filter(Boolean).join("\n\n") || null;
     const id = ports.newID();
     const started = ports.now();
     const note = planNote(request.id, "here");
     save({ ...request, herePlan: { id } });
     try {
-      const answer = await ports.herePlan.make(id, request.projectId, planWords(request), context?.text ?? null);
+      const answer = await ports.herePlan.make(id, request.projectId, planWords(request), known,
+        ...(after.length ? [{ after, soFar: before }] : []));
       // Whatever became of the request meanwhile, the run cost what it cost.
       const current = state.requests[request.id];
       if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
@@ -1605,6 +1629,54 @@ export function createStore(ports: Ports) {
     save({ ...request, herePlan: { ...request.herePlan, ...(words ? { words } : {}), ...(reads ? { reads } : {}) } });
   }
 
+  const FULL = "This conversation has as many agents as it can hold. Publish what is here, or start a new request.";
+
+  /** Whether a later message's plan would take more agents than a conversation can hold. */
+  const tooMany = (request: Request): boolean => exchangeNow(request) > 0 && request.proposal?.status === "planned" && contenders(leaveUnfinished(request)).length + request.proposal.agents.length > LANES;
+
+  /** One agent takes the person's newest message: the one that has everyone's work in its hands goes on with it, and else a
+   *  new one starts on that work. */
+  async function oneGoesOn(request: Request) {
+    const plan = request.proposal?.status === "one_agent" ? request.proposal : null;
+    const ready = plan?.readOnly ? request : leaveUnfinished(request);
+    const lane = plan?.planFirst ? undefined : inHand(ready);
+    if (lane) {
+      return tellOne({ ...goOnWith(ready, [lane.threadId], !!plan?.readOnly), planError: null, updatedAt: ports.now() }, lane);
+    }
+    if (!passFits(ready)) return save(withPlanError(request, { reason: "local", message: FULL }, ports.now()));
+    await launch({ ...ready, phase: "active", planError: null, updatedAt: ports.now(), lanes: [...ready.lanes, ...withAgents(leaveUnfinished(ready), () => ports.newID(), { single: requestAgentChoice(request) })] });
+  }
+
+  /** The person's newest message goes to an agent that is there. When it can't take it now, that is said where the message
+   *  stands, with another try. */
+  async function tellOne(request: Request, lane: Lane) {
+    save(request);
+    if (await store.steer(lane.threadId, request.instruction, request.attachments)) return;
+    const now = state.requests[request.id];
+    if (now && exchangeNow(now) === exchangeNow(request)) save(withPlanError(now, { reason: "local", message: "This message couldn’t be sent on. Nothing was changed for it." }, ports.now()));
+  }
+
+  /** The person wants what was left unfinished: whoever broke off goes on where it stopped, and whoever waited for it starts
+   *  after it. */
+  async function unfinishedGoesOn(request: Request) {
+    const asked = waitsForAnswer(request);
+    if (asked) return tellOne({ ...goOnWith(request, [asked.threadId]), planError: null, updatedAt: ports.now() }, asked);
+    const unchecked = checkUnfinished(request);
+    if (unchecked) {
+      save({ ...unchecked, planError: null, updatedAt: ports.now() });
+      return apps.again(request.id);
+    }
+    const next = { ...goOnUnfinished(request), planError: null, updatedAt: ports.now() };
+    if (!next.goesOn?.length) return oneGoesOn(request);
+    const threads = new Set(next.goesOn.map(({ thread }) => thread));
+    save(next);
+    // They go on by themselves, and hear files only with a message of their own.
+    if (request.attachments?.length) for (const thread of threads) if (state.threads[thread]) updateThread(thread, (t) => notice(t, "info", ATTACHMENT_WORDS.resume, ports.now()));
+    await Promise.all(next.lanes.filter((lane) => threads.has(lane.threadId) && lane.started).map((lane) => startFailed(lane) ? store.retryLane(lane.threadId) : store.resume(lane.threadId, request.instruction)));
+    const now = state.requests[request.id];
+    if (now) await launch(now);
+  }
+
   /** The person won't wait for the plan: its run on this computer ends. */
   function stopPlanning(request: Request) {
     acrossPlans.stop(request);
@@ -1625,6 +1697,8 @@ export function createStore(ports: Ports) {
     const run = Symbol(id);
     planRuns.set(id, run);
     const asking = () => (planRuns.get(id) === run ? planningNow(id) : null);
+    const lost = asking() && lostBase(state.requests[id]!);
+    if (lost) return save(withPlanError(state.requests[id]!, { reason: "local", message: lost }, ports.now()));
     const context = await planContext(state.requests[id]!).catch(() => undefined);
     let request = asking();
     let answer = request && await planHere(request, context);
@@ -1635,12 +1709,15 @@ export function createStore(ports: Ports) {
     // They asked for a change to see what comes of it: without a new plan nothing starts, and a new one waits for them.
     if (!answer && request.planBefore) return save(withPlanError(request, { reason: "local", message: "The plan couldn’t be changed, and nothing started." }, ports.now()));
     if (!answer) noteRun({ step: "plan", request: id, source: "none", outcome: "one" });
+    const later = exchangeNow(request) > 0;
     const proposal = answer && (request.planBefore && answer.proposal.status !== "unclear" ? { ...answer.proposal, planFirst: true as const } : answer.proposal);
     const planned = answer && proposal ? withPlanProposal(request, proposal, answer.interactionId, ports.now()) : null;
     const split = planned?.proposal?.status === "planned" ? planned.proposal : null, several = !!split, unclear = planned?.phase === "unclear";
+    if (later && split && tooMany(planned!)) return save(withPlanError(planned!, { reason: "local", message: FULL }, ports.now()));
     if (planned && ((split && (planned.mode === "alwaysAsk" || split.planFirst)) || (unclear && (planned.mode !== "bypassPermissions" || request.planBefore)))) return save(planned);
     const starting = planned ?? request;
-    if (starting.mode === "bypassPermissions" && planned?.proposal?.status !== "one_agent") {
+    // Later messages go on under what the person confirmed for the request, unless that takes several new agents.
+    if (starting.mode === "bypassPermissions" && (later ? several : planned?.proposal?.status !== "one_agent")) {
       // A no leaves what there is: the plan to approve, the question, or one agent to start.
       if (planned) save(planned);
       if (!(await bypassConfirmed(starting))) {
@@ -1648,6 +1725,7 @@ export function createStore(ports: Ports) {
         return;
       }
     }
+    if (later && !several) return (starting.proposal?.status === "one_agent" && starting.proposal.continues) || (!answer && waitsForAnswer(starting)) ? unfinishedGoesOn(starting) : oneGoesOn(starting);
     if (!planned || unclear) await runSingle(starting);
     else await launch(approvePlan(planned, several ? () => ports.newID() : [planned.id], ports.now()));
   }
@@ -1760,12 +1838,8 @@ export function createStore(ports: Ports) {
 
   /** The work is about to change: what Review read of it is old, so it's read again before anything is published. */
   function readAnew(request: Request) {
-    const publication = request.publication!;
     checks.delete(request.id);
-    save(delivered(publication) ? { ...request, publication: {
-      ...publication, followUp: true, status: "published", error: undefined, conflicts: undefined,
-      files: undefined, truncated: undefined, preflight: undefined, merge: undefined,
-    } } : { ...request, publication: undefined, described: request.described ?? textOf(publication) });
+    save(reopened(request));
   }
 
   /** The follow-up never began: the published request is as it was. */
@@ -1890,7 +1964,7 @@ export function createStore(ports: Ports) {
       }) });
     }
     async function send(thread: string, message: QueuedMessage) {
-      if (await store.steer(thread, message.text, undefined, message.from)) return;
+      if (await store.steer(thread, message.text, undefined, message.from, true)) return;
       put(thread, sendFailed(laneOf(thread)?.lane.queued, message));
       // Nothing is on its way to it after all: what waited for its work goes on.
       const request = laneOf(thread)?.request;
@@ -1948,7 +2022,7 @@ export function createStore(ports: Ports) {
         const result = sendAll(queued);
         if ("refused" in result) return result.refused === "tooLong" ? SEND_ALL_TOO_LONG : null;
         put(thread, undefined);
-        if (await store.steer(thread, result.send.text, undefined, result.send.from)) return null;
+        if (await store.steer(thread, result.send.text, undefined, result.send.from, true)) return null;
         put(thread, { items: queued.items, held: "notSent" });
         return null;
       },
@@ -2015,6 +2089,14 @@ export function createStore(ports: Ports) {
     }
   }
 
+  /** An agent is put to work: by the person's own words once everything before them is done, that begins an exchange. */
+  function worksOn(thread: string, words?: string, attachments?: Attachment[]) {
+    const request = state.requests[owners.get(thread) ?? ""];
+    if (!request) return;
+    const next = putToWork(request, thread, words?.trim() ? { words, attachments, now: ports.now() } : undefined);
+    if (next !== request) save(next);
+  }
+
   /** An agent the person went on without works again because they asked it to: what it makes counts like the others'. */
   function countAgain(thread: string) {
     const request = state.requests[owners.get(thread) ?? ""];
@@ -2034,6 +2116,16 @@ export function createStore(ports: Ports) {
     if (before.kind === "thread" && (view.kind !== "thread" || view.id !== before.id)) markSeen(before.id);
     if (view.kind === "thread") markSeen(view.id);
     set({ view, banner: null, ...(history ? { history } : {}) });
+    readTurns();
+  }
+
+  /** The open conversation's agents say what their turns changed. One that ended before the app was opened is asked. */
+  function readTurns() {
+    const request = state.view.kind === "thread" ? state.requests[state.view.id] : undefined;
+    for (const { thread, gone } of request?.lanes ?? []) {
+      const kept = thread && state.checkpoints[thread.id];
+      if (thread && !thread.cloud && !gone && !kept?.turns && !kept?.unsupported) void checkpointing.load(thread.id);
+    }
   }
 
   const ships = createShips(ports, () => state, (next) => set({ ships: next }), {
@@ -2057,7 +2149,7 @@ export function createStore(ports: Ports) {
     },
     // As a message to an agent does: what Review checked is of the older work.
     note: (step) => void ports.diagnostics?.finish(step).catch(() => undefined),
-    reopened: (request) => (request.publication ? { ...request, publication: undefined, described: request.described ?? textOf(request.publication) } : request),
+    reopened,
     tell: (thread, words) => store.steer(thread, words, undefined, "app"),
     stopAgent: (thread) => void store.stop(thread),
     adopt: (app) => environment.adopt(app),
@@ -2402,6 +2494,8 @@ export function createStore(ports: Ports) {
           if (next !== request) save(next);
         }
         void restoreEnvironments(statuses);
+        // The app can be open before its engine is.
+        readTurns();
         return;
       }
       const now = ports.now();
@@ -2548,9 +2642,46 @@ export function createStore(ports: Ports) {
       }
       for (const lane of later) if (lane.started && lane.queued?.items.at(-1)?.text !== words) queueing.add(lane.threadId, words);
       const failed = full.map((lane) => lane.threadId);
+      // To several at once it's still one message.
+      const now = state.requests[id]!;
+      const opened = threads.length > 1 && rests(now);
+      if (opened) save(nextExchange(now, { words, attachments: attached, now: ports.now(), goesOn: threads }));
       // One after the other: each may take the request's publication back first.
-      for (const thread of threads) if (!await store.steer(thread, words, attached)) failed.push(thread);
+      let reached = 0;
+      for (const thread of threads) if (await store.steer(thread, words, attached)) reached += 1; else failed.push(thread);
+      // Nobody took it: it isn't a message of the conversation, and the words stay with the person.
+      const left = state.requests[id];
+      if (opened && !reached && left && exchangeNow(left) === exchangeNow(now) + 1) save(withoutExchange(left, now));
       return failed;
+    },
+
+    /** What the person writes in the conversation itself, to nobody in particular. Once everything before it is done it's a
+     *  message of its own (model/exchange.ts): it is planned like the first one, from the work as it is now. While that plan
+     *  is made it adds to it. False when it has to go to an agent. */
+    async reply(id: string, text: string, attachments?: Attachment[]): Promise<boolean> {
+      const request = state.requests[id], words = text.trim();
+      if (!request || !words || !takesReply(request)) return false;
+      const files = [...(request.attachments ?? []), ...(attachments ?? [])];
+      if (request.phase !== "active" && beingPlanned(request) && files.length > ATTACHMENT_LIMITS.count) { set({ banner: ATTACHMENT_WORDS.tooMany }); return false; }
+      if (request.phase === "unclear" && exchangeNow(request)) { void store.clarify(id, words, attachments); return true; }
+      if (request.phase === "planning") {
+        stopPlanning(request);
+        const next: Request = { ...saidMore(request, words, ports.now()), ...(files.length ? { attachments: files } : {}), herePlan: undefined, updatedAt: ports.now() };
+        save(next);
+        void askPlanner(next);
+        return true;
+      }
+      // What is being checked is of the work before this message.
+      const cut = making(request.finish);
+      if (cut) void apps.stop(id);
+      const before = state.requests[id]!, [only, ...others] = before.lanes;
+      const plans = laneFeature(state.engine, "planFollowUps") && laneFeature(state.engine, "planHere") && requestAgentChoice(before).agent === DEFAULT_AGENT;
+      // One agent's own conversation goes on with it when nobody here can tell whether the message takes more.
+      if (!plans && only && !others.length) return store.steer(only.threadId, words, attachments);
+      const next = nextExchange(before, { words, attachments, now: ports.now(), cut });
+      save(next);
+      void askPlanner(next);
+      return true;
     },
 
     /** Pin a lane to the top of its request's lanes, or unpin it. */
@@ -2653,6 +2784,7 @@ export function createStore(ports: Ports) {
         const lane = request.lanes.find((each) => each.threadId === thread);
         if (request.publication && (!before || (lane && takesFollowUp(request, lane, followUpsHere(state.engine))))) readAnew(state.requests[request.id]!);
       }
+      worksOn(thread, from ? undefined : words);
       if (words) updateThread(thread, (t) => said(t, words, ports.now(), undefined, from));
       if (state.threads[thread]?.task?.status === "failed") updateThread(thread, (t) => ({ ...t, again: true }));
       try {
@@ -2868,7 +3000,8 @@ export function createStore(ports: Ports) {
     async publish(id: string, round?: { url: string; head: string }) {
       const request = state.requests[id];
       const publication = request?.publication;
-      if (!request || !reviewable(request) || publication?.status !== "ready" || !ports.publishing) return;
+      // Nor while the person's next message is planned: what comes of it belongs to the same work.
+      if (!request || !reviewable(request) || beingPlanned(request) || publication?.status !== "ready" || !ports.publishing) return;
       // What the person saw is what goes: not while the copies move to another base, nor half moved or with markers.
       if (bases.changing(id) || laneConflicts.changing(id) || (!delivered(publication) && mergeOpen(publication)) || joinOpen(publication.joins)) return;
       // A follow-up goes only when its round changed something since the pull request's last commit.
@@ -2889,7 +3022,7 @@ export function createStore(ports: Ports) {
         // Without a base the call is the one an older engine always had.
         const made = publishedAs(await (round ? ports.publishing.publish(threads, text, base, round) : base === undefined
           ? ports.publishing.publish(threads, text) : ports.publishing.publish(threads, text, base)));
-        updatePublication(id, { ...made, status: "published", followUp: undefined, merge: undefined, joins: undefined });
+        updatePublication(id, { ...made, status: "published", at: ports.now(), followUp: undefined, merge: undefined, joins: undefined });
         // Keep it moving reads the pull request again now: its new commit ends the wait for the round.
         if (publication.followUp && made.pullRequest) ships.published(id, made.pullRequest.url, made.pullRequest.head);
         await Promise.all([apps.forget(id), ...request.lanes.map(lane => environment.archive(lane.threadId))]);
@@ -4165,11 +4298,11 @@ export function createStore(ports: Ports) {
       await askPlanner(next);
     },
 
-    async clarify(id: string, answer: string) {
+    async clarify(id: string, answer: string, attachments?: Attachment[]) {
       const request = state.requests[id];
       if (request?.phase !== "unclear" || request.proposal?.status !== "unclear" || !answer.trim()) return;
-      const instruction = [request.instruction, request.proposal.question, answer.trim()].join("\n");
-      const next = { ...request, instruction, phase: "planning" as const, proposal: null, herePlan: undefined, updatedAt: ports.now() };
+      const files = [...(request.attachments ?? []), ...(attachments ?? [])];
+      const next = { ...saidMore(request, answer.trim(), ports.now(), request.proposal.question), ...(files.length ? { attachments: files } : {}), phase: "planning" as const, proposal: null, herePlan: undefined, updatedAt: ports.now() };
       save(next);
       await askPlanner(next);
     },
@@ -4180,7 +4313,7 @@ export function createStore(ports: Ports) {
       // A plan on its way to the cloud is approved: what starts there is that plan, not the next one.
       if (!request || state.startingCloud?.request === id || !canRevisePlan(request) || request.proposal?.status !== "planned" || !words.trim()) return;
       leaveCloudStart(id);
-      const next = { ...request, instruction: [request.instruction, words.trim()].join("\n\n"), planBefore: planSoFar(request.proposal.agents),
+      const next = { ...saidMore(request, words.trim(), ports.now()), planBefore: planSoFar(request.proposal.agents),
         phase: "planning" as const, proposal: null, herePlan: undefined, cloudApprovalError: null, updatedAt: ports.now() };
       save(next);
       await askPlanner(next);
@@ -4201,6 +4334,8 @@ export function createStore(ports: Ports) {
         cloud: undefined,
         cloudApprovalError: null,
       };
+      // Agents can have joined since it was planned.
+      if (tooMany(localBase)) return save(withPlanError(request, { reason: "local", message: FULL }, ports.now()));
       await launch(approvePlan(localBase, () => ports.newID(), ports.now()));
     },
 
@@ -4214,6 +4349,7 @@ export function createStore(ports: Ports) {
         leaveCloudStart(id);
         stopPlanning(request);
         save({ ...request, phase: "cancelled", cloudApprovalError: null, updatedAt: ports.now() });
+        if (exchangeNow(request)) void apps.settled(id);
       }
     },
 
@@ -4224,6 +4360,7 @@ export function createStore(ports: Ports) {
       if (!request || request.acrossPlan || (request.phase !== "failed" && (request.phase !== "planning" || request.cloud))) return;
       if (request.mode === "bypassPermissions" && !(await bypassConfirmed(request, localProject))) return;
       stopPlanning(request);
+      if (exchangeNow(request)) return oneGoesOn(request);
       await runSingle({ ...request, ...(localProject ? { projectId: localProject.id, projectName: localProject.name } : {}) });
     },
 
@@ -4502,6 +4639,8 @@ export function createStore(ports: Ports) {
         // An agent's turn began or ended. Its numbers alone change when the person takes something back: nothing runs for that.
         // One that was just sent the person's next message isn't done: nothing is made of its work, and nobody starts on it.
         if (owner && !sent && (method === "thread.failed" || (method === "thread.task" && previousStatus !== params.status))) void apps.settled(owner);
+        // What a turn changed is counted after it ended (model/exchange.ts `changedFor`).
+        if (owner && method === "thread.checkpoints" && state.requests[owner]!.exchanges) void apps.settled(owner);
       });
       const request = owner && state.requests[owner];
       if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
@@ -4634,8 +4773,9 @@ export function createStore(ports: Ports) {
       return request.id;
     },
 
-    /** `from`: a coordinator's queued words, sent by the lane's queue (model/coordinator.ts), shown as from it. */
-    async steer(thread: string, text: string, attachments?: Attachment[], from?: Sender): Promise<boolean> {
+    /** `from`: a coordinator's queued words, sent by the lane's queue (model/coordinator.ts), shown as from it. `queued`: it
+     *  waited for the agent's turn to end, so it belongs to what the agent was at. */
+    async steer(thread: string, text: string, attachments?: Attachment[], from?: Sender, queued = false): Promise<boolean> {
       const attached = attachments?.length ? attachments : undefined;
       const cloud = state.threads[thread]?.cloud;
       if (cloud) {
@@ -4682,6 +4822,7 @@ export function createStore(ports: Ports) {
         }
         readAnew(request);
       }
+      worksOn(thread, from || queued ? undefined : text, attached);
       updateThread(thread, (t) => said(t, agentText(text.trim(), from), ports.now(), attached, from));
       try {
         await ports.steer(thread, text, attached && refsOf(attached));

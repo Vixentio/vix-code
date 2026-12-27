@@ -11,6 +11,7 @@ import { SIDE_NOT_SAVED, SIDE_PLACEHOLDER, SIDE_QUESTION_LIMIT, sideInFlight, ty
 import { LiveReply, useReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Stream } from "./Events.tsx";
+import { fitToWords } from "./messageBox.ts";
 import { sends, shortcutText } from "./shortcuts.ts";
 import { useStore } from "./useStore.ts";
 
@@ -26,10 +27,7 @@ export function SideChatSheet({ thread, agent }: { thread: string; agent: string
     field.current?.focus();
   }, [store, thread]);
   useLayoutEffect(() => {
-    const input = field.current;
-    if (!input) return;
-    input.style.height = "auto";
-    input.style.height = input.scrollHeight + "px";
+    if (field.current) fitToWords(field.current);
   }, [text]);
 
   if (!chat) return null;

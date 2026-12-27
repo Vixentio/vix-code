@@ -6,6 +6,9 @@
 //! As there, the window names the project by id and its folder comes from Rust's own registry. The proposal's fields are
 //! checked by the window's one parser (`app/src/model/plan.ts`), which checks the server's too; here only its size and
 //! its characters are.
+//!
+//! The next message of a conversation comes with the agents whose work counts and what was asked before (`FollowUp`,
+//! `planFollowUpsV1`): the engine then reads a copy that has all of that work, which isn't in the project's folder yet.
 
 use std::time::Duration;
 
@@ -15,16 +18,42 @@ use uuid::Uuid;
 
 use crate::across_plan::{chosen, readable, REASONS};
 use crate::commands::{bounded, AppState};
-use crate::engine::{Busy, Session};
+use crate::engine::{Busy, Session, REQUEST_LANES};
 use crate::failure::Failure;
 use crate::features::{self, Feature};
 use crate::projects::Projects;
 
 const INSTRUCTION_CHARS: usize = 20_000;
 const CONTEXT_CHARS: usize = 24_000;
+const SO_FAR_CHARS: usize = 12_000;
 const PROPOSAL_CHARS: usize = 16_000;
 /// The engine ends the run itself after 75 seconds.
 const DEADLINE: Option<Duration> = Some(Duration::from_secs(100));
+
+/// What a conversation's next message stands on: its finished agents in the order their work is put together, and what was
+/// asked, built and left unfinished before.
+struct FollowUp {
+    after: Vec<Uuid>,
+    so_far: String,
+}
+
+impl FollowUp {
+    /// Both or neither.
+    fn read(after: Option<Vec<Uuid>>, so_far: Option<String>) -> Result<Option<Self>, Failure> {
+        let (after, so_far) = match (after, so_far) {
+            (None, None) => return Ok(None),
+            (Some(after), Some(so_far)) => (after, bounded(&so_far, SO_FAR_CHARS, "What was asked before")?),
+            _ => return Err(Failure::invalid("Say which earlier threads count and what was asked before.")),
+        };
+        if !(1..REQUEST_LANES).contains(&after.len()) || after.iter().enumerate().any(|(i, id)| after[..i].contains(id)) {
+            return Err(Failure::invalid(&format!(
+                "Choose up to {} distinct earlier threads.",
+                REQUEST_LANES - 1
+            )));
+        }
+        Ok(Some(Self { after, so_far }))
+    }
+}
 
 async fn make(
     session: &Session,
@@ -33,10 +62,16 @@ async fn make(
     project: Uuid,
     instruction: &str,
     context: Option<&str>,
+    follow_up: Option<FollowUp>,
 ) -> Result<Value, Failure> {
     let instruction = bounded(instruction, INSTRUCTION_CHARS, "The request")?;
     if let Some(refusal) = features::refusal(Feature::PlanHere, session.features.plan_here) {
         return Err(refusal);
+    }
+    if follow_up.is_some() {
+        if let Some(refusal) = features::refusal(Feature::PlanFollowUps, session.features.plan_follow_ups) {
+            return Err(refusal);
+        }
     }
     let project = chosen(registry, &[project]).await?.remove(0);
     let mut entry = json!({ "id": project.id, "name": project.name, "root": project.root });
@@ -44,6 +79,10 @@ async fn make(
     let mut params = json!({ "plan": plan, "project": entry, "instruction": instruction });
     if let Some(context) = context.map(str::trim).filter(|text| !text.is_empty()) {
         params["context"] = json!(bounded(context, CONTEXT_CHARS, "The project's context")?);
+    }
+    if let Some(follow_up) = follow_up {
+        params["after"] = json!(follow_up.after);
+        params["soFar"] = json!(follow_up.so_far);
     }
     Ok(heard(&session.request("plan.here", params, DEADLINE).await?))
 }
@@ -84,12 +123,24 @@ pub async fn here_plan_make(
     project: Uuid,
     instruction: String,
     context: Option<String>,
+    after: Option<Vec<Uuid>>,
+    so_far: Option<String>,
 ) -> Result<Value, Failure> {
+    let follow_up = FollowUp::read(after, so_far)?;
     let session = state.engine.session().await?;
     state.engine.check_new_agents()?;
     // The request starts from its answer: the engine isn't replaced under it.
     let _starting = state.engine.busy(Busy::Starting);
-    make(&session, &state.projects, plan, project, &instruction, context.as_deref()).await
+    make(
+        &session,
+        &state.projects,
+        plan,
+        project,
+        &instruction,
+        context.as_deref(),
+        follow_up,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -116,11 +167,11 @@ mod tests {
         let answer = json!({ "plan": "x", "model": "m", "succeeded": true, "proposal": proposal(), "reads": 2, "usage": { "costUSD": 0.01, "inputTokens": 5 } });
         let (session, requests) = engine_answering(json!(WITH), answer);
         let plan = Uuid::new_v4();
-        let made = make(&session, &registry, plan, ids[0], " Fix it. ", Some(" Totals are in cents. "))
+        let made = make(&session, &registry, plan, ids[0], " Fix it. ", Some(" Totals are in cents. "), None)
             .await
             .unwrap();
         assert_eq!(made, json!({ "succeeded": true, "proposal": proposal(), "costUSD": 0.01 }));
-        make(&session, &registry, plan, ids[0], "Fix it.", Some(" ")).await.unwrap();
+        make(&session, &registry, plan, ids[0], "Fix it.", Some(" "), None).await.unwrap();
         let root = dunce::canonicalize(base.join("api")).unwrap();
         let project = json!({ "id": ids[0], "name": "api", "root": root, "folders": ["src"] });
         let sent = requests.lock().unwrap().clone();
@@ -140,7 +191,7 @@ mod tests {
     async fn an_older_engine_a_missing_project_and_no_words_send_nothing() {
         let (base, registry, ids) = registered(&["api"]).await;
         let (older, asked) = engine_answering(json!(["threadsV1", "planAcrossV1"]), json!({}));
-        let refused = make(&older, &registry, Uuid::new_v4(), ids[0], "Go", None).await.unwrap_err();
+        let refused = make(&older, &registry, Uuid::new_v4(), ids[0], "Go", None, None).await.unwrap_err();
         assert_eq!(
             refused,
             Failure::new("protocolMismatch", "Update the engine to plan a request on this computer.")
@@ -148,7 +199,7 @@ mod tests {
         let (session, requests) = engine_answering(json!(WITH), json!({}));
         for (project, words, reason) in [(Uuid::new_v4(), "Go", "projectMissing"), (ids[0], "  ", "invalidInput")] {
             assert_eq!(
-                make(&session, &registry, Uuid::new_v4(), project, words, None)
+                make(&session, &registry, Uuid::new_v4(), project, words, None, None)
                     .await
                     .unwrap_err()
                     .reason,
@@ -157,13 +208,58 @@ mod tests {
         }
         std::fs::remove_dir_all(base.join("api")).unwrap();
         assert_eq!(
-            make(&session, &registry, Uuid::new_v4(), ids[0], "Go", None)
+            make(&session, &registry, Uuid::new_v4(), ids[0], "Go", None, None)
                 .await
                 .unwrap_err()
                 .reason,
             "projectMissing"
         );
         assert!(asked.lock().unwrap().is_empty() && requests.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_next_message_names_the_agents_it_stands_on_and_what_was_asked() {
+        let (base, registry, ids) = registered(&["api"]).await;
+        let after: Vec<_> = (0..REQUEST_LANES).map(|_| Uuid::new_v4()).collect();
+        let read = |after: &[Uuid], so_far: &str| FollowUp::read(Some(after.to_vec()), Some(so_far.into()));
+        let mut said = proposal();
+        said["continues"] = json!(true);
+        let with = json!(["threadsV1", "planHereV1", "planFollowUpsV1"]);
+        let (session, requests) = engine_answering(with, json!({ "succeeded": true, "proposal": said }));
+        let next = read(&after[1..], " They asked for a tracker. ").unwrap();
+        let made = make(&session, &registry, Uuid::new_v4(), ids[0], "Go on", None, next)
+            .await
+            .unwrap();
+        assert_eq!(made["proposal"]["continues"], true);
+        let sent = requests.lock().unwrap()[0]["params"].clone();
+        assert_eq!(
+            (&sent["after"], &sent["soFar"]),
+            (&json!(after[1..]), &json!("They asked for a tracker."))
+        );
+
+        // An engine that only plans first requests isn't asked: it would read a folder without the work.
+        let (older, asked) = engine_answering(json!(WITH), json!({}));
+        let next = read(&after[..1], "Before").unwrap();
+        let refused = make(&older, &registry, Uuid::new_v4(), ids[0], "Go on", None, next)
+            .await
+            .unwrap_err();
+        assert_eq!(refused.reason, "protocolMismatch");
+        assert!(asked.lock().unwrap().is_empty());
+
+        assert!(FollowUp::read(None, None).unwrap().is_none());
+        let long = "w".repeat(SO_FAR_CHARS + 1);
+        for wrong in [
+            read(&[], "Before"),
+            read(&after, "Before"),
+            read(&[after[0], after[0]], "Before"),
+            read(&after[..1], "  "),
+            read(&after[..1], &long),
+            FollowUp::read(Some(after[..1].to_vec()), None),
+            FollowUp::read(None, Some("Before".into())),
+        ] {
+            assert_eq!(wrong.err().unwrap().reason, "invalidInput");
+        }
         std::fs::remove_dir_all(base).unwrap();
     }
 

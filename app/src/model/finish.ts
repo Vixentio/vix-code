@@ -5,12 +5,13 @@
 // here only reads. Pure.
 
 import { coordinatorActive } from "./coordinator.ts";
+import { aloneAt, askedAt, exchangeNow, lanesNow } from "./exchange.ts";
 import { failKind, type Environment, type FailKind } from "./environment.ts";
 import { lastWords } from "./oneChange.ts";
 import { neverBegan, reviewable, writers } from "./publication.ts";
 import { delivered } from "./pushOnly.ts";
 import { contenders, racing } from "./race.ts";
-import { cutShort, isFinalPass, laneStage, setAside, summariseRequest, upstreamThreads, type Lane, type Request } from "./request.ts";
+import { cutShort, isFailedOrStopped, isFinalPass, laneStage, setAside, summariseRequest, upstreamThreads, type Lane, type Request } from "./request.ts";
 import { requestTasks } from "./requestTasks.ts";
 import type { ChatItem } from "./thread.ts";
 
@@ -79,12 +80,15 @@ export interface Finish {
   /** Why it waits for the person, or didn't work. */
   why?: string;
   lines?: string[];
+  /** The app was made again for a look at it, and the person's newest message had changed nothing: it is the work of an
+   *  earlier one, so nothing is said of it under the newest (model/exchange.ts). */
+  quiet?: true;
 }
 
 /** How often the final pass is sent for one version of the person's request. */
 export const ROUNDS = 2;
 /** The engine puts at most this many copies together. */
-export const LANES = 9;
+export const LANES = 32;
 
 type Making = "joining" | "checking";
 type Passing = "settling" | "fixing" | "trying";
@@ -100,20 +104,31 @@ export function stoppable(request: Request): boolean {
 export const passing = (finish: Finish | undefined): finish is Finish & { phase: Passing } =>
   finish?.phase === "settling" || finish?.phase === "fixing" || finish?.phase === "trying";
 
+/** How long the name of a version gets with `LANES` agents in it, with room to spare. */
+export const VERSION_ROOM = 12_000;
 /** The request's own agents. */
 export const builders = (request: Pick<Request, "lanes">): Lane[] => request.lanes.filter((lane) => !isFinalPass(lane));
 
 const about = ({ threadId, thread }: Lane) =>
   [threadId, thread?.items.findLast((item) => item.kind === "you")?.id, thread?.task?.files, thread?.task?.added, thread?.task?.removed].join(":");
 export const version = (request: Request): string => writers(request).map(about).join(" ");
-export const base = (request: Request): string => writers(request).filter((lane) => !isFinalPass(lane)).map(about).join(" ");
-/** The person's own messages to the final pass: its first is what it was sent for. */
-export const told = (request: Request): number => request.lanes.filter(isFinalPass)
-  .reduce((n, lane) => n + (lane.thread?.items.filter((item, index) => index > 0 && item.kind === "you" && !item.from).length ?? 0), 0);
+export function base(request: Request): string {
+  const alone = aloneAt(request);
+  return writers(request).filter((lane) => !isFinalPass(lane) && lane !== alone).map(about).join(" ");
+}
+/** The person's own messages to the final pass, or to the one agent that takes its place: its first is what it was sent for. */
+export function told(request: Request): number {
+  const alone = aloneAt(request), from = askedAt(request);
+  return lanesNow(request).filter((lane) => isFinalPass(lane) || lane === alone).reduce((n, lane) => {
+    const mine = (lane.thread?.items ?? []).filter((item) => item.kind === "you" && !item.from && (lane !== alone || (item.at ?? from) >= from));
+    return n + Math.max(0, mine.length - 1);
+  }, 0);
+}
 
-/** The final pass that has the agents' work in its copy as it is now. */
-export const passInHand = (request: Request): Lane | undefined =>
-  request.lanes.findLast((lane) => isFinalPass(lane) && !setAside(lane) && lane.holds === base(request));
+/** The agent that has everyone's work in its copy as it is now, and puts right what is found in it: this message's own
+ *  final pass, or the one agent that works on it by itself. One that was sent for an earlier message is done. */
+export const passInHand = (request: Request): Lane | undefined => aloneAt(request) ??
+  request.lanes.findLast((lane) => isFinalPass(lane) && (lane.exchange ?? 0) === exchangeNow(request) && !setAside(lane) && lane.holds === base(request));
 
 /** Finished work that is in no single copy: more than one agent changed something. */
 export const together = (request: Request): boolean => reviewable(request) && !racing(request) && writers(request).length > 1;
@@ -145,7 +160,9 @@ export function verdicts(finish: Finish, env?: Pick<Environment, "state" | "line
     list.push({ id: packages ? "packages" : "setup", label: packages ? "Packages install" : "Setup", state: "failed", ...kind, ...(finish.lines?.length ? { lines: finish.lines } : {}) });
   }
   for (const [index, check] of (finish.checks ?? []).entries()) {
-    list.push({ id: `check:${index}`, label: check.role ? ROLE[check.role] : check.name, state: ended && check.state === "running" ? "notRun" : check.state,
+    // The engine says "not run" both of a check whose turn hasn't come and of one that never ran: only the end tells.
+    const state = ended ? (check.state === "running" ? "notRun" : check.state) : check.state === "notRun" && !check.lines?.length ? "waiting" : check.state;
+    list.push({ id: `check:${index}`, label: check.role ? ROLE[check.role] : check.name, state,
       ...(check.kind ? { kind: check.kind } : {}), ...(check.role ? { detail: check.name } : {}), ...(check.seconds !== undefined ? { seconds: check.seconds } : {}), ...(check.lines?.length ? { lines: check.lines } : {}) });
   }
   if (finish.server) {
@@ -216,23 +233,32 @@ export function failures(list: readonly Verdict[]): string {
 
 /** How many tasks the request was split into, with its verb, and which of them were stopped before they began or left out by
  *  the person: those aren't part of what was done. A task with several agents is done when they are. */
-function said(request: Request): { all: string; left: string[] } {
+function said(request: Request): { all: string; left: string[]; halted: boolean } {
   const tasks = requestTasks(request);
-  const never = (lane: Lane) => !lane.leftOut && neverBegan(lane);
-  const missing = request.race ? [] : tasks.filter((task) => task.lanes.some((lane) => lane.leftOut || neverBegan(lane)));
+  const out = (lane: Lane) => lane.leftOut === true, never = (lane: Lane) => !out(lane) && neverBegan(lane);
+  // The person went on without waiting for these.
+  const broke = (lane: Lane) => !out(lane) && !neverBegan(lane) && !cutShort(lane) && isFailedOrStopped(lane), failed = (lane: Lane) => broke(lane) && laneStage(lane, request.lanes) === "failed";
+  const missing = request.race ? [] : tasks.filter((task) => task.lanes.some((lane) => lane.leftOut || neverBegan(lane) || broke(lane)));
   const done = tasks.length - missing.length;
   const names = missing.flatMap((task) => (task.lanes.every(never) ? [task.title] : task.lanes.filter(never).map(({ name }) => name)));
-  const out = missing.flatMap((task) => task.lanes.filter((lane) => lane.leftOut).map(({ name }) => name));
+  const without = missing.flatMap((task) => task.lanes.filter(out).map(({ name }) => name));
+  const failures = missing.flatMap((task) => task.lanes.filter(failed).map(({ name }) => name)), stops = missing.flatMap((task) => task.lanes.filter((lane) => broke(lane) && !failed(lane)).map(({ name }) => name));
   return {
     all: racing(request) || tasks.length === 1 ? "Everyone’s work is" : missing.length ? `${done} of ${tasks.length} tasks ${done === 1 ? "is" : "are"}`
       : tasks.length === 2 ? "Both tasks are" : `All ${tasks.length} tasks are`,
     left: [...(names.length ? [`${and.format(names)} ${names.length === 1 ? "was stopped before it" : "were stopped before they"} began.`] : []),
-      ...(out.length ? [`${and.format(out)} ${out.length === 1 ? "was" : "were"} left out.`] : [])],
+      ...(failures.length ? [`${and.format(failures)} failed.`] : []), ...(stops.length ? [`${and.format(stops)} ${stops.length === 1 ? "was stopped before it was" : "were stopped before they were"} done.`] : []),
+      ...(without.length ? [`${and.format(without)} ${without.length === 1 ? "was" : "were"} left out.`] : [])],
+    halted: !done && !failures.length && !without.length,
   };
 }
 
-/** What the plan says to try once everyone's work is in one app. */
-export const triesOf = ({ proposal }: Pick<Request, "proposal">): string[] => (proposal?.status === "planned" ? proposal.tries ?? [] : []);
+/** What the plan says to try once everyone's work is in one app. When the person had its unfinished work go on, that plan. */
+export function triesOf(request: Request): string[] {
+  const since = new Set(request.goesOn?.flatMap((on) => on.since ?? []));
+  const { proposal } = request.exchanges?.findLast((past, index) => since.has(askedAt(request, index)) && past.proposal?.status === "planned") ?? request;
+  return proposal?.status === "planned" ? proposal.tries ?? [] : [];
+}
 
 const TRY = "Try the tasks together.";
 /** What the final pass says of the things it tried; `words`: all it said. With none of the three, its words can't be read that way. */
@@ -241,7 +267,7 @@ interface Tried { works: string[]; broken: string[]; not: string[]; words: strin
 /** Read from the last words of the turn it tried them in: a later turn, such as a fix, is about something else. Null when it
  *  didn't try or didn't finish, and once the person asked for more. */
 export function tried(request: Request): Tried | null {
-  const passes = request.lanes.filter((lane) => isFinalPass(lane) && !setAside(lane) && !cutShort(lane));
+  const passes = lanesNow(request).filter((lane) => isFinalPass(lane) && !setAside(lane) && !cutShort(lane));
   const at = passes.findLastIndex(({ thread }) => thread?.items.some(isTry));
   const items = passes[at]?.thread?.items ?? [];
   const since = items.slice(items.findLastIndex(isTry) + 1);
@@ -266,6 +292,8 @@ const UNTRIED = /^(?:[^.:;,]*(?:\bnot|n['’]t)(?: been)? (?:checked|verified|te
 const WENT_WRONG = /\b(?:errors?|fail(?:s|ed|ing)?|broken?|crash\w*|blank|empty|missing|wrong|nothing|instead|stuck|lost|gone|disappear\w*|shows?|stays?|disabled|gr[ae]yed|unresponsive|hidden|covered|can(?:not|['’]t)|couldn['’]t|won['’]t|doesn['’]t)\b/i;
 const isTry = (item: ChatItem) => item.kind === "you" && item.text.startsWith(TRY);
 const listed = (all: readonly string[]) => all.slice(0, 8).join("; ");
+/** What wasn't tried comes last: one thing in the sentence, and a line for each when there are more or one says why. */
+const notTried = (all: readonly string[]) => (all.length > 1 || /[.;:]\s/.test(all[0]!) ? `\nI didn’t try:${all.slice(0, 8).map((each) => `\n• ${cap(each)}`).join("")}` : ` I didn’t try: ${all[0]}.`);
 
 /** Why finished work isn't ready although every check passed. */
 export function broken(request: Request): string | null {
@@ -295,15 +323,16 @@ function reviewed(request: Request): string[] {
 }
 
 /** Vix Code's last words on finished work, from what really ran. */
-export function report(request: Request): Report {
+export function report(request: Request, ended = false): Report {
   const finish = finishOf(request);
-  const { all, left } = said(request);
+  const { all, left, halted } = said(request);
+  if (halted) return { tone: "done", lead: "Stopped before it was done.", words: writers(request).length ? "What was changed so far is kept." : "No files were changed." };
   const notes = reviewed(request);
   if (!finish) {
     const made = writers(request).length, cut = request.lanes.findLast(cutShort);
     const why = !made ? "No files were changed." : made === 1 ? "There was nothing to put together, and I ran no checks."
-      : isOver(request) ? "It wasn’t checked together."
-      : cut ? `The last change ${cut.thread?.task?.status === "failed" ? "broke off" : "was stopped"} halfway, so it isn’t checked yet. Try it brings the app up to date and checks it.`
+      : isOver(request) || (ended && !cut) ? "It wasn’t checked together."
+      : cut ? `The last change ${cut.thread?.task?.status === "failed" ? "broke off" : "was stopped"} halfway, so ${ended ? "it wasn’t checked." : "it isn’t checked yet. Try it brings the app up to date and checks it."}`
       : request.mode === "alwaysAsk" ? "Nothing was checked together: this request asks before every command. Try it puts the work together and starts the app." : "It wasn’t checked together yet.";
     return { tone: "done", lead: `${all} done.`, words: [...left, why, ...notes].join(" ") };
   }
@@ -329,11 +358,10 @@ export function report(request: Request): Report {
   if (finish.why) sentences.push(finish.why);
   const tries = tried(request);
   if (tries?.works.length) sentences.push(tries.works.length === 1 ? "I tried one thing in it, and it works." : `I tried ${tries.works.length} things in it, and they work.`);
-  if (tries?.not.length) sentences.push(`I didn’t try: ${listed(tries.not)}.`);
   sentences.push(...notes);
   const free = !!tries && !tries.works.length && !tries.not.length;
   if (free) sentences.push("I tried the tasks together. Here’s how that went:");
-  return { tone: "ready", lead: finish.server && !none ? "It’s ready to try." : "It’s ready.", words: sentences.join(" "), ...(free ? { passWords: true as const } : {}) };
+  return { tone: "ready", lead: finish.server && !none ? "It’s ready to try." : "It’s ready.", words: sentences.join(" ") + (tries?.not.length ? notTried(tries.not) : ""), ...(free ? { passWords: true as const } : {}) };
 }
 
 // MARK: - What the final pass is told
@@ -353,14 +381,14 @@ export function settleBrief(files: readonly string[], tries: readonly string[] =
 }
 
 /** What the checks found, with their own last lines. */
-export function fixBrief(list: readonly Verdict[]): string {
+export function fixBrief(list: readonly Verdict[], alone = false): string {
   const found = list.filter(({ state }) => state === "failed").map(({ label, detail, id, lines }) => {
     const head = id === "app" ? "The app doesn’t start." : id === "packages" ? "The project’s packages don’t install." : id === "setup" ? "The project’s setup fails." : id === "page" ? (detail === "Nothing on it" ? "The app’s page is blank." : "The app’s page has errors.") : `${label} failed${detail && detail !== label ? ` (${detail})` : ""}.`;
     return lines?.length ? `${head}\n\`\`\`\n${lines.slice(-LINES).join("\n")}\n\`\`\`` : head;
   });
   let words = found.join("\n\n");
   if (words.length > ROOM) words = words.slice(0, ROOM) + "\n```\n(shortened)";
-  return ["Fix what the checks found.", PASS, `Vix Code checked it like that, and this is what it found:\n\n${words}`,
+  return ["Fix what the checks found.", alone ? "Vix Code put your change together with everything that was there before it." : PASS, `Vix Code checked it like that, and this is what it found:\n\n${words}`,
     "Find why, fix it here, and run what failed again before you finish. Something that already failed before this request isn’t yours to fix: say so and leave it.", END].join("\n\n");
 }
 
@@ -386,11 +414,12 @@ export function finalPass(request: Request, brief: string, threadId: string, aft
     ...(like?.agent ? { agent: like.agent } : {}), ...(like?.model ? { model: like.model } : {}), ...(like?.options ? { options: like.options } : {}),
     id: before ? `final-${before + 1}` : "final", threadId, name: before ? `Final pass ${before + 1}` : "Final pass", responsibility: "integrate", writes: true, brief,
     dependsOn: after.map(({ name }) => name), dependsOnLaneIds: after.map(({ id }) => id), areas: [], started: false, thread: null, holds: base({ ...request, lanes: after }),
+    ...(exchangeNow(request) ? { exchange: exchangeNow(request) } : {}),
   };
 }
 
-/** Its pull request is out, or on its way: no agent joins it any more. */
-export const isOut = (request: Pick<Request, "publication">): boolean => !!delivered(request.publication) || request.publication?.status === "publishing";
+/** Its pull request is out with all of its work, or on its way. Once the person goes on with it, its work is open again. */
+export const isOut = ({ publication }: Pick<Request, "publication">): boolean => publication?.status === "publishing" || (!!delivered(publication) && !publication!.followUp);
 
 /** Published, on its way there, or put away: nothing more is made of its work. */
 export const isOver = (request: Pick<Request, "publication" | "archived">): boolean => !!request.archived || isOut(request);
@@ -479,9 +508,9 @@ export function savedFinish(value: unknown): Finish | undefined {
   const why = words(raw.why, 1_000), by = words(raw.by, 64), lines = strings(raw.lines, LINES, 400), overlaps = strings(raw.overlaps, 50, 1_000), kept = strings(raw.kept, 50, 1_000);
   const count = (each: unknown) => (typeof each === "number" && Number.isInteger(each) && each >= 0 ? each : 0);
   return rested({
-    app: raw.app.slice(0, 64), phase: raw.phase as FinishPhase, of: raw.of.slice(0, 4_000), base: words(raw.base, 4_000), told: count(raw.told), rounds: count(raw.rounds),
+    app: raw.app.slice(0, 64), phase: raw.phase as FinishPhase, of: raw.of.slice(0, VERSION_ROOM), base: words(raw.base, VERSION_ROOM), told: count(raw.told), rounds: count(raw.rounds),
     checks: Array.isArray(raw.checks) ? parseChecks(raw.checks) : null, checked: raw.checked === true,
-    ...(by ? { by } : {}), ...(raw.tried === true ? { tried: true } : {}), ...(typeof raw.server === "boolean" ? { server: raw.server } : {}),
+    ...(by ? { by } : {}), ...(raw.quiet === true ? { quiet: true } : {}), ...(raw.tried === true ? { tried: true } : {}), ...(typeof raw.server === "boolean" ? { server: raw.server } : {}),
     ...(typeof raw.started === "boolean" ? { started: raw.started } : {}), ...(raw.page === null ? { page: null } : raw.page ? { page: parsePage(raw.page) } : {}),
     ...(overlaps.length ? { overlaps } : {}), ...(kept.length ? { kept } : {}), ...(why ? { why } : {}), ...(lines.length ? { lines } : {}),
   });

@@ -11,7 +11,8 @@ import { MODES } from "../model/words.ts";
 import { Voice } from "./Voice.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
-import { PlanCost, PlanHeading, useActionKeys } from "./RequestPlan.tsx";
+import { PlanCost } from "./PlanCost.tsx";
+import { PlanHeading, useActionKeys } from "./RequestPlan.tsx";
 import { requestTitle } from "./selectors.ts";
 import { useStore } from "./useStore.ts";
 

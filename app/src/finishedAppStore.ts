@@ -10,13 +10,14 @@ import type { Attachment } from "./model/attachments.ts";
 import { devServerTab } from "./model/browser.ts";
 import { coordinatorActive } from "./model/coordinator.ts";
 import { laneFeature } from "./model/engineFeatures.ts";
+import { aloneAt, changedNow, exchangeNow, lanesNow, stillOut, wasCut, withoutStopped, work } from "./model/exchange.ts";
 import {
   base, broken, failures, finalPass, finishOf, finishStep, fixBrief, goOnBrief, isOver, making, outside, parseChecks, passFits, passInHand, passing, rested, ROUNDS, settleBrief, told, together, triesOf, tryBrief,
   unsolved, verdicts, version, wrongPackages, type Finish, type FinishPage, type FinishPhase, type FinishStep,
 } from "./model/finish.ts";
 import { writers } from "./model/publication.ts";
 import { contenders } from "./model/race.ts";
-import { cutShort, isFinalPass, laneStage, setAside, type Lane, type Request } from "./model/request.ts";
+import { beingPlanned, cutShort, isFinalPass, laneStage, setAside, type Lane, type Request } from "./model/request.ts";
 import type { Ports, State } from "./store.ts";
 
 const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
@@ -93,7 +94,7 @@ export function createFinishedApps(
     const by = passOf(request);
     // The person wrote before the work was ready, or to what didn't work: what was tried is tried again.
     const retry = same && told(request) > before.told && before.phase !== "ready";
-    const app = before?.app ?? ports.newID();
+    const app = before?.app ?? request.candidate?.app ?? ports.newID();
     const run = Symbol(id);
     runs.set(id, run);
     if (open || pagesOf(app).length) opening.set(app, open || opening.get(app) === true);
@@ -103,15 +104,15 @@ export function createFinishedApps(
       app, phase: "joining", of: version(request), base: base(request), told: told(request), checks: check ? [] : null, checked: !check,
       rounds: same && told(request) <= before.told ? before.rounds : 0,
       ...(same && by && !setAside(by) ? { by: by.threadId } : {}), ...(same && before.tried && !retry ? { tried: true } : {}), ...(same && before.overlaps ? { overlaps: before.overlaps } : {}),
-      ...(mend ? { mend: true } : {}),
+      ...(mend ? { mend: true } : {}), ...(exchangeNow(request) && !changedNow(request) ? { quiet: true } : {}),
     } });
     const lanes = contenders(request).filter((lane) => lane.thread && !lane.thread.cloud).map((lane) => lane.threadId);
     const pages = lanes.flatMap((thread) => pagesOf(thread).map((tab) => ({ thread, tab })));
     try {
       const { server, kept } = await call.run(app, request.projectId, writers(request).map((lane) => lane.threadId), lanes, check);
       if (runs.get(id) !== run) return;
-      const now = read().requests[id]!, inIt = new Set(writers(request).filter(isFinalPass).map((lane) => lane.threadId));
-      save({ ...now, lanes: now.lanes.map((lane) => (inIt.has(lane.threadId) && !lane.counted ? { ...lane, counted: true as const } : lane)),
+      const now = read().requests[id]!, alone = aloneAt(request)?.threadId, inIt = new Set(writers(request).filter(isFinalPass).map((lane) => lane.threadId));
+      save({ ...now, lanes: now.lanes.map((lane) => (inIt.has(lane.threadId) && !lane.counted ? { ...lane, counted: true as const } : lane.threadId === alone && !lane.finished ? { ...lane, finished: true as const } : lane)),
         finish: { ...now.finish!, phase: "checking", server, ...(kept.length ? { kept } : {}) } });
     } catch (error) {
       if (runs.get(id) === run) apart(id, failureOf(error));
@@ -178,7 +179,7 @@ export function createFinishedApps(
     // Nothing an agent could change: the registry didn't answer, or there is no network.
     if ((finish.server ? env(finish.app)?.step === "installing" : list[0]!.id === "packages") && !wrongPackages(finish.lines)) return put(id, { phase: "failed", why: "The project’s packages couldn’t be installed, so nothing could be checked.", mend: undefined });
     const code = list.filter((each) => each.state === "failed" && !outside(each));
-    if (code.length && finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(code));
+    if (code.length && finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(code, !!aloneAt(request)));
     ask(id, unsolved(list, finish.rounds ? `, after ${finish.rounds === 1 ? "one try" : `${finish.rounds} tries`} to fix it` : ""));
   }
 
@@ -207,15 +208,21 @@ export function createFinishedApps(
     }
   }
 
-  const owner = (app: string) => Object.values(read().requests).find((request) => request.finish?.app === app);
+  const owner = (app: string) => Object.values(read().requests).find((request) => request.finish?.app === app || request.candidate?.app === app);
 
   return {
     owns: (app: string): boolean => !!owner(app),
     /** An agent's turn ended. When it was the last one, everyone's work is put together and checked, once for each version
      *  of it; when it was the final pass, what it did is. */
     async settled(id: string) {
-      const request = read().requests[id];
-      if (!request || isOver(request)) return;
+      let request = read().requests[id];
+      // While the person's next message is planned, nothing is made of the work before it: what they ask may change it.
+      if (!request || beingPlanned(request)) return;
+      const out = stillOut(request);
+      if (out !== request) save(request = out);
+      if (isOver(request)) return;
+      const without = withoutStopped(request);
+      if (without !== request) save(request = without);
       const { finish } = request;
       if (!together(request)) {
         // Somebody goes on, so what is being made of the work is of no use.
@@ -250,6 +257,11 @@ export function createFinishedApps(
         return ask(id, `The final pass ${how(pass)} before it was done.`, { by: undefined, told: told(request), ...without });
       }
       if (finish?.of === version(request) || request.mode === "alwaysAsk" || coordinatorActive(request)) return;
+      // The person's newest message changed nothing, such as a question: what there is was checked. One that broke off
+      // halfway is theirs to go on with.
+      if (exchangeNow(request) && lanesNow(request).some(cutShort)) return;
+      // Its checks ended because the person wrote: they go on, for the message they belong to.
+      if (exchangeNow(request) && !changedNow(request)) return wasCut(request) ? make(id) : undefined;
       await make(id, { mend: true });
     },
     /** Its server's state changed: the page opens when it answers, and is looked at. */
@@ -289,6 +301,11 @@ export function createFinishedApps(
         if (now?.state === "running") return hooks.openPage(finish.app, now.port, false, true);
         if (making(finish) || now?.state === "starting") return void opening.set(finish.app, true);
         if (passing(finish)) return;
+      } else if (request.candidate && request.candidate.of === work(request)) {
+        // It was made before the person's newest message, and nothing changed since.
+        const { app } = request.candidate, now = env(app);
+        if (now?.state === "running") return hooks.openPage(app, now.port, false, true);
+        if (now?.state === "starting") return void opening.set(app, true);
       }
       await make(id, { open: true });
     },
@@ -334,23 +351,24 @@ export function createFinishedApps(
      *  said; Try it, once the request is back, makes the app again, under an id the engine hasn't closed. */
     async archive(id: string) {
       for (const lane of read().requests[id]?.lanes ?? []) if (isFinalPass(lane) && !lane.started && !lane.cancelled) hooks.stopAgent(lane.threadId);
-      const finish = read().requests[id]?.finish;
-      if (!finish) return;
+      const request = read().requests[id], finish = request?.finish, app = finish?.app ?? request?.candidate?.app;
+      if (!request || !app) return;
       runs.delete(id);
-      opening.delete(finish.app);
-      put(id, { app: ports.newID(), ...(making(finish) ? { phase: "stopped", mend: undefined } : {}) });
-      await hooks.stop(finish.app).catch(() => undefined);
-      await hooks.archive(finish.app);
+      opening.delete(app);
+      const { candidate: _candidate, ...rest } = request;
+      save(finish ? { ...rest, finish: { ...finish, app: ports.newID(), ...(making(finish) ? { phase: "stopped", mend: undefined } : {}) } } : rest);
+      await hooks.stop(app).catch(() => undefined);
+      await hooks.archive(app);
     },
     /** The request was published or went away. */
     async forget(id: string) {
-      const request = read().requests[id];
-      if (!request?.finish) return;
-      const { finish, ...rest } = request;
+      const request = read().requests[id], app = request?.finish?.app ?? request?.candidate?.app;
+      if (!request || !app) return;
+      const { finish: _finish, candidate: _candidate, ...rest } = request;
       runs.delete(id);
-      opening.delete(finish.app);
+      opening.delete(app);
       save(rest);
-      await hooks.archive(finish.app);
+      await hooks.archive(app);
     },
   };
 }

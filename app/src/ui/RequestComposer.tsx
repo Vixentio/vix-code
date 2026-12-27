@@ -4,11 +4,11 @@ import { useState } from "react";
 
 import { attachOff, textOff } from "../model/attachments.ts";
 import { followUpsHere, laneFeature } from "../model/engineFeatures.ts";
-import { replyTo } from "../model/finish.ts";
+import { lanesNow, takesReply } from "../model/exchange.ts";
+import { replyTo, stoppable } from "../model/finish.ts";
 import { GUIDANCE_PICTURES } from "../model/guidancePictures.ts";
 import { messageAll } from "../model/messageAll.ts";
-import { resumable } from "../model/restore.ts";
-import type { Lane, Request } from "../model/request.ts";
+import { laneStage, resumable, type Lane, type Request } from "../model/request.ts";
 import { COMPOSER_CONTROL } from "./Composer.tsx";
 import { TeamComposer } from "./TeamNotes.tsx";
 import { Typing } from "./Team.tsx";
@@ -25,8 +25,12 @@ export function RequestComposer({ request }: { request: Request }) {
   const [to, setTo] = useState(PICKS);
   // After a send that reached only some, the next one goes to those it missed.
   const [missed, setMissed] = useState<string[]>([]);
-  const { gets } = messageAll(request, followUpsHere(engine), laneFeature(engine, "plans2"));
-  const picks = replyTo(request, laneFeature(engine, "finishedApp"));
+  // Agents of earlier messages have their own box in the panel: what's written here is about what goes on now.
+  const now = new Set(lanesNow(request));
+  const gets = messageAll(request, followUpsHere(engine), laneFeature(engine, "plans2")).gets.filter((lane) => now.has(lane));
+  // Once everything is done, it's the next thing the person asks for: Vix Code sees who does it.
+  const next = takesReply(request);
+  const picks = next ? null : replyTo(request, laneFeature(engine, "finishedApp"));
   // While they work, a reply is for every agent, unless the person says whom.
   const chosen = to === PICKS && picks === "all" ? EVERY : to;
   const one = chosen === PICKS ? picks as Lane | null : undefined;
@@ -36,6 +40,9 @@ export function RequestComposer({ request }: { request: Request }) {
   const cloud = target.some((lane) => lane.thread?.cloud);
   const off = target.map((lane) => attachOff({ cloud: false, engine: engine.features?.attachments, resumable: resumable(lane) })).find(Boolean) ?? null;
   const atPlan = target.length > 0 && target.every((lane) => lane.thread?.task?.attention === "planApproval");
+  const takes = next || gets.length > 0;
+  // One that is starting takes the next message in a moment: what is being written stays under the person's hands.
+  const soon = !takes && lanesNow(request).some((lane) => ["running", "waiting", "ready"].includes(laneStage(lane, request.lanes)));
   const word = one !== undefined ? "Vix Code" : picked?.name ?? (left.length ? nameList.format(left.map((lane) => lane.name)) : "Every agent");
   return (
     <>
@@ -47,17 +54,19 @@ export function RequestComposer({ request }: { request: Request }) {
         onTyping={(typing) => store.typing(request.cloud?.work ?? request.id, typing)}
         draft={{ text: drafts[request.id]?.[request.id] ?? "", edit: (text) => store.editDraft(request.id, request.id, text) }}
         runOn={null}
-        placeholder={atPlan ? `Ask for a change to ${target.length === 1 ? "the plan" : "their plans"}` : gets.length ? "Reply, or ask for a change" : "No agent takes a message now"}
-        disabled={!gets.length}
+        placeholder={atPlan ? `Ask for a change to ${target.length === 1 ? "the plan" : "their plans"}` : takes || soon ? "Reply, or ask for a change" : "No agent takes a message now"}
+        disabled={!takes}
+        writable={soon}
+        stop={request.phase === "planning" ? { label: "Cancel", act: () => store.cancelRequest(request.id) } : stoppable(request) ? { label: "Stop. What was made stays.", act: () => void store.stopAll(request.id) } : undefined}
         mode={request.cloud ? undefined : request.mode}
         attach={cloud ? { off: null, pictures: GUIDANCE_PICTURES } : { off, text: textOff(engine.features?.attachmentSecrets) }}
         agentControls={gets.length > 0 && (
-          <Select label="Who it goes to" title={one !== undefined ? "One agent goes on with everyone’s work" : "Who it goes to"} value={one !== undefined ? PICKS : picked ? chosen : EVERY} onChange={(next) => { setTo(next); setMissed([]); }} width="w-56"
+          <Select label="Who it goes to" title="Who it goes to" value={one !== undefined ? PICKS : picked ? chosen : EVERY} onChange={(next) => { setTo(next); setMissed([]); }} width="w-56"
             triggerClassName={COMPOSER_CONTROL} trigger={<><span className="max-w-40 truncate">{word}</span><ChevronDown size={12} aria-hidden /></>}
             options={[...(picks === "all" ? [] : [{ value: PICKS, label: "Vix Code" }]), { value: EVERY, label: "Every agent" }, ...gets.map((lane) => ({ value: lane.threadId, label: lane.name }))]} />
         )}
         onSend={async (text, attachments) => {
-          if (one === null) return store.apps.goOn(request.id, text, attachments);
+          if (one === null) return next ? store.reply(request.id, text, attachments) : store.apps.goOn(request.id, text, attachments);
           const threads = target.map((lane) => lane.threadId);
           // What every agent is told, the ones that haven't started read when they do.
           const failed = target === gets ? await store.tellAll(request.id, text, threads, attachments)

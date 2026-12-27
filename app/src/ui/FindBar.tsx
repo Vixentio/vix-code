@@ -250,6 +250,14 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
       await frame();
       if (gone) return;
       const row = root.querySelector<HTMLElement>(`[data-key="${CSS.escape(match.key)}"]`);
+      // A long message shows its first lines (LongMessage.tsx): a match further down is in the page, but can't be seen.
+      const long = row?.querySelector<HTMLElement>("[data-long-message][aria-expanded='false']");
+      if (long) {
+        long.click();
+        await frame();
+        await frame();
+        if (gone) return;
+      }
       // The match is in a fold (a group of reads, a tool's detail): open the outermost closed one, then look again.
       for (let depth = 0; row && depth < 3 && !rowRanges(row, query, matchCase).length; depth += 1) {
         const fold = [...row.querySelectorAll<HTMLElement>("details:not([open]),[aria-expanded='false']")]
@@ -299,7 +307,7 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
   if (!open) return <span ref={anchor} hidden />;
   const count = findCount(query, matches.length, shown);
   return (
-    <search ref={bar} aria-label="Find in this agent"
+    <search ref={bar} aria-label="Find in the conversation"
       className="absolute top-2 right-4 z-10 flex items-center gap-0.5 rounded-panel border border-edge bg-surface-raised py-1 pr-1 pl-2.5 shadow-raised"
       onKeyDown={(event) => {
         if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
@@ -307,7 +315,7 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
       }}>
       <span ref={anchor} hidden />
       <Search size={14} className="shrink-0 text-fg-tertiary" aria-hidden />
-      <input ref={input} type="search" value={text} aria-label="Find in this agent" placeholder="Find in this agent"
+      <input ref={input} type="search" value={text} aria-label="Find in the conversation" placeholder="Find in the conversation"
         title="Finds in the conversation. Diffs have their own tab." spellCheck={false} autoComplete="off"
         className="h-7 w-48 bg-transparent px-2 text-[13px] text-fg outline-none placeholder:text-fg-tertiary"
         onChange={(event) => setText(event.target.value)}
@@ -342,23 +350,20 @@ export function FindBar({ rows, lane }: { rows: readonly LaneRow[]; lane: boolea
   );
 }
 
-const REQUEST_ID = ":request";
-/** The `data-key` of the thread's first row, the request's words. */
-export const REQUEST_ROW = rowKey({ kind: "you", id: REQUEST_ID });
+/** The `data-key` of the person's words that begin an exchange, from 0: the request's own first. */
+const exchangeID = (index: number, part: number | "plan" | "end" = 0) => (index ? `:exchange:${index}` : ":request") + (part ? `:${part}` : "");
+/** A row of an exchange: what was said before its agents began (from 0), Vix Code's words on the plan, and its last ones. */
+export const exchangeRow = (index: number, part: number | "plan" | "end" = 0): string => rowKey({ kind: "you", id: exchangeID(index, part) });
 
-/**
- * The find bar over a lane's events (`lane`) or a single-agent request's thread, where the list shows the items after
- * the request and a failed start's notice only once a task exists (ThreadView).
- */
-export function LaneFindBar({ items, lane, failedNotices = true, request }: {
-  items: ChatItem[]; lane: boolean; failedNotices?: boolean;
-  /** The thread's own first row, the request's words (its `<li data-key>` is `REQUEST_ROW`). */
-  request?: string;
-}) {
-  const rows = useMemo(() => {
-    const shown = laneRows(lane ? items : items.slice(1).filter((item) =>
-      failedNotices || item.kind !== "notice" || item.tone !== "failed"), lane);
-    return request === undefined ? shown : [{ kind: "you" as const, id: REQUEST_ID, text: request }, ...shown];
-  }, [items, lane, failedNotices, request]);
-  return <FindBar rows={rows} lane={lane} />;
+/** What find reads of an exchange. */
+export interface FoundIn { said: string[]; plan: string; items: ChatItem[]; end: string }
+
+/** The find bar over one agent's own events (`items`), or over the conversation (`exchanges`): what was said, then what the
+ *  list shows of an agent that answers alone, then Vix Code's last words (ThreadView). */
+export function LaneFindBar({ items, exchanges }: { items?: ChatItem[]; exchanges?: FoundIn[] }) {
+  const rows = useMemo(() => items ? laneRows(items, true) : (exchanges ?? []).flatMap(({ said, plan, items, end }, index): LaneRow[] => {
+    const row = (text: string, part: number | "plan" | "end"): LaneRow[] => (text ? [{ kind: "you", id: exchangeID(index, part), text }] : []);
+    return [...said.flatMap(row), ...row(plan, "plan"), ...laneRows(items, true), ...row(end, "end")];
+  }), [items, exchanges]);
+  return <FindBar rows={rows} lane />;
 }

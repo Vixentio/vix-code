@@ -2,7 +2,7 @@
 // next turn (queue.ts). One rule for every place that steers, so they never disagree. Pure.
 
 import type { Lane } from "./request.ts";
-import { resumable } from "./restore.ts";
+import { resumable } from "./request.ts";
 import { isRunning, type Thread } from "./thread.ts";
 
 /** The agent works now: Stop applies, and a queued message waits for its turn to end. */

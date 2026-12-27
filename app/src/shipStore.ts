@@ -15,7 +15,8 @@ import { shownTurn } from "./model/turns.ts";
 import { localReview, reviewHolds, reviewStop, REVIEW_UNREAD } from "./model/localReview.ts";
 import { reviewRule, teamProjectOf } from "./model/teamReview.ts";
 import type { Request } from "./model/request.ts";
-import { resumable, type Snapshot } from "./model/restore.ts";
+import { type Snapshot } from "./model/restore.ts";
+import { resumable } from "./model/request.ts";
 import type { Ports, State } from "./store.ts";
 
 export type Ships = Record<string, Ship>;

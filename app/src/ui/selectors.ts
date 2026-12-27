@@ -55,7 +55,7 @@ export interface LaneFacts {
   ended: number | null;
 }
 
-export function laneFacts(thread: Thread): LaneFacts {
+export function laneFacts(thread: Thread, writes?: boolean): LaneFacts {
   const { task, items, stopping, cloud } = thread;
   // A rejected start has only a failure notice. A question can arrive before its task update.
   const failedStart = !task && items.some((item) => item.kind === "notice" && item.tone === "failed");
@@ -70,7 +70,7 @@ export function laneFacts(thread: Thread): LaneFacts {
     // Stopped mid-turn (the engine restarted, or the person stopped it): stopped, whatever review it offers.
     status = taskStatusWord("stopped");
   } else if (finished) status = FINISHED;
-  else if (task) status = taskStatusWord(task.status, task.attention);
+  else if (task) status = taskStatusWord(task.status, task.attention, writes);
   else if (thread.startCancelled) status = taskStatusWord("stopped");
   else status = { word: "Starting", tone: "running" };
 

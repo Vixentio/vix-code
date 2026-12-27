@@ -1,9 +1,11 @@
-import { Button, ICON_TRIGGER, PaneTabs, StateGlyph } from "@vixentio/ui";
+import { Button, ICON_TRIGGER, PaneTabs, Select, StateGlyph } from "@vixentio/ui";
 import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
-import { FileDiff, PanelRightClose, PanelRightOpen } from "lucide-react";
-import { useRef, useSyncExternalStore, type ReactNode } from "react";
+import { ChevronDown, FileDiff, PanelRightClose, PanelRightOpen } from "lucide-react";
+import { useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 
 import { agentName } from "../model/agents.ts";
+import { exchangeAt, exchangeNow } from "../model/exchange.ts";
+import { firstLine } from "../model/queue.ts";
 import { laneAgent, type Lane, type Request } from "../model/request.ts";
 import { changesByAgent, groupOf, requestTasks, taskGroups, tasksByGroup, type RequestTask, type TaskGroupID } from "../model/requestTasks.ts";
 import { THIS_HOST } from "../model/words.ts";
@@ -16,8 +18,16 @@ import { HOST, laneHost } from "./selectors.ts";
 import { LaneFaces } from "./Team.tsx";
 import { useStore } from "./useStore.ts";
 
+/** The newest of the request's exchanges that has agents, and all of those that do. */
+function withAgents(request: Request): { newest: number; all: number[] } {
+  const now = exchangeNow(request);
+  const all = Array.from({ length: now + 1 }, (_, index) => index).filter((index) => exchangeAt(request, index).lanes.length > 0);
+  return { newest: all.at(-1) ?? now, all };
+}
+
 /** Beside the conversation of a request several agents work on: its tasks, its agents and what they changed, each a list
- *  that updates in place. A row opens that agent in the panel's own place, and Back returns here. */
+ *  that updates in place. A row opens that agent in the panel's own place, and Back returns here. The tasks and agents are
+ *  those of the person's newest message; an earlier one's are a press away. */
 export function RequestPanel({ request, onReview, onHide, leading }: {
   request: Request;
   /** Review (or Compare, or the pull request), where there's something to review. */
@@ -29,27 +39,40 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
   const [{ agents: known }] = useStore();
   useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
   const shown = rightPanel.list(request.id);
-  const groups = taskGroups(request);
+  const { newest, all } = withAgents(request), now = exchangeNow(request);
+  // What the person chose to look at, until something new begins.
+  const [chosen, choose] = useState<{ newest: number; at: number } | null>(null);
+  const at = chosen?.newest === newest && all.includes(chosen.at) ? chosen.at : newest;
+  const view = exchangeAt(request, at);
+  const groups = taskGroups(view);
   const changes = changesByAgent(request);
   // A plan just made: its tasks go into the list one after another, so it's clear what it became.
-  const { shown: count, animated } = useOneByOne(request.lanes.length, rightPanel.isNew(request.id), () => rightPanel.shown(request.id));
-  const there = new Set(request.lanes.slice(0, count));
+  const { shown: count, animated } = useOneByOne(view.lanes.length, rightPanel.isNew(request.id), () => rightPanel.shown(request.id));
+  const there = new Set(view.lanes.slice(0, count));
   const has = (task: RequestTask) => task.lanes.some((lane) => there.has(lane));
   return (
     <section className="@container flex h-full min-h-0 flex-col" aria-label="The request’s tasks and agents">
       {/* A very narrow panel (large text): the names stay whole and their counts go. */}
       <PaneTabs<PanelList> label="Tasks and agents" value={shown} onChange={(list) => rightPanel.show(request.id, list)} drag leading={leading} className="[&>div:has([role=tablist])]:pl-2.5 @max-[17rem]:[&_[data-count]]:hidden @max-[17rem]:[&_[role=tab]]:px-1.5"
-        tabs={[{ value: "tasks", label: "Tasks", count: requestTasks(request).filter(has).length }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
+        tabs={[{ value: "tasks", label: "Tasks", count: requestTasks(view).filter(has).length }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
         trailing={<Tooltip><button type="button" data-panel-hide="" className={ICON_TRIGGER} aria-label="Hide tasks and agents" onClick={onHide}><PanelRightClose size={15} aria-hidden /></button></Tooltip>} />
       <div role="tabpanel" aria-label={shown === "tasks" ? "Tasks" : shown === "agents" ? "Agents" : "Changes"} className="min-h-0 flex-1 overflow-y-auto pb-4">
+        {shown !== "changes" && all.length > 1 && (
+          <div className="px-2.5 pt-3">
+            <Select label="Which message’s tasks" value={at} onChange={(next) => choose({ newest, at: next })} width="w-64" title={exchangeAt(request, at).instruction}
+              triggerClassName="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-row px-2 text-left text-xs text-fg-secondary hover:bg-hover hover:text-fg"
+              trigger={<><span className="min-w-0 flex-1 truncate">{at === now ? "Newest" : at === newest ? "Before this" : "Earlier"}: {firstLine(view.instruction)}</span><ChevronDown size={12} aria-hidden className="shrink-0" /></>}
+              options={all.toReversed().map((index) => ({ value: index, label: firstLine(exchangeAt(request, index).instruction) }))} />
+          </div>
+        )}
         {shown === "changes" ? <Changes request={request} changes={changes.agents} onReview={onReview} /> : shown === "tasks" ? (
-          tasksByGroup(request).map((group) => ({ ...group, tasks: group.tasks.filter(has) })).filter(({ tasks }) => tasks.length).map(({ id, label, tasks }) => (
+          tasksByGroup(view).map((group) => ({ ...group, tasks: group.tasks.filter(has) })).filter(({ tasks }) => tasks.length).map(({ id, label, tasks }) => (
             <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
               <GroupHead id={`${request.id}-${id}`} label={label} count={tasks.length} />
               <ol>
                 {tasks.map((task) => task.lanes.length > 1
-                  ? <SharedTask key={task.id} enters={animated} request={request} task={task} group={id} />
-                  : <Row key={task.id} enters={animated} request={request} lane={task.lanes[0]!} task={task.title} aside={null} />)}
+                  ? <SharedTask key={task.id} enters={animated} request={view} task={task} group={id} />
+                  : <Row key={task.id} enters={animated} request={view} lane={task.lanes[0]!} task={task.title} aside={null} />)}
               </ol>
             </section>
           ))
@@ -57,7 +80,7 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
           <section key={id} aria-labelledby={`${request.id}-${id}`} className="px-2.5 pt-4">
             <GroupHead id={`${request.id}-${id}`} label={label} count={lanes.length} />
             <ol>
-              {lanes.map((lane) => <Row key={lane.id} enters={animated} request={request} lane={lane} task={null} aside={`${agentName(laneAgent(lane), known)}, ${place(request, lane)}`} />)}
+              {lanes.map((lane) => <Row key={lane.id} enters={animated} request={view} lane={lane} task={null} aside={`${agentName(laneAgent(lane), known)}, ${place(request, lane)}`} />)}
             </ol>
           </section>
         ))}
@@ -172,7 +195,7 @@ export function TasksToggle({ request, onShow }: { request: Request; onShow: () 
   return (
     <button type="button" aria-expanded={false} data-panel-show="" onClick={onShow} title="Show tasks and agents"
       className="flex h-7 shrink-0 items-center gap-1.5 rounded-control px-2 text-[13px] text-fg-secondary hover:bg-hover hover:text-fg">
-      <PanelRightOpen size={15} aria-hidden />Tasks <span className="text-fg-tertiary tabular-nums">{requestTasks(request).length}</span>
+      <PanelRightOpen size={15} aria-hidden />Tasks <span className="text-fg-tertiary tabular-nums">{requestTasks(exchangeAt(request, withAgents(request).newest)).length}</span>
     </button>
   );
 }

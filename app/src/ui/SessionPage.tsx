@@ -9,6 +9,7 @@ import { continueSession } from "../terminal/actions.ts";
 import { ProductMark } from "./AgentMarks.tsx";
 import { EmptyState } from "./EmptyState.tsx";
 import { isFailure } from "../ipc.ts";
+import { LongMessage } from "./LongMessage.tsx";
 import { Markdown, OwnWords } from "./Markdown.tsx";
 import { TalkLoading } from "./PageLoading.tsx";
 import { clockTime } from "./selectors.ts";
@@ -22,6 +23,12 @@ import { Voice } from "./Voice.tsx";
 const PAGE = 60;
 /** Messages shown before the one the search found. */
 const BEFORE = 12;
+
+/** The person's words; the message the search found shows whole, wherever in it the words are. */
+function Asked({ id, text, found }: { id: string; text: string; found: boolean }) {
+  const words = <div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere"><OwnWords text={text} /></div>;
+  return found ? words : <LongMessage id={id}>{words}</LongMessage>;
+}
 
 export function SessionPage({ agent, session, at }: { agent: AgentKind; session: string; at?: number }) {
   const [state, store] = useStore();
@@ -110,7 +117,7 @@ export function SessionPage({ agent, session, at }: { agent: AgentKind; session:
                 {/* A name once per stretch of one voice's words. */}
                 {(index === 0 || page.items[index - 1]!.you !== item.you) && <Voice you={item.you} name={item.you ? "You" : agentVoice(agent)} />}
                 <div title={item.at === undefined ? undefined : clockTime(item.at, now)}>
-                  {item.you ? <div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere"><OwnWords text={item.text} /></div>
+                  {item.you ? <Asked id={`${session}:${item.n}`} text={item.text} found={item.n === at} />
                     : <Markdown className="selectable md-talk wrap-anywhere" text={item.text} />}{item.cut && <Cut />}
                 </div>
               </li>

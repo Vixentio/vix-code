@@ -3,7 +3,10 @@ import { useDeferredValue, useSyncExternalStore, type ReactNode } from "react";
 import { replies } from "../model/replies.ts";
 import { Markdown } from "./Markdown.tsx";
 
-export const useReply = (of: string | null | undefined): string => useSyncExternalStore(replies.subscribe, () => replies.of(of));
+export const useReply = (of: string | null | undefined): string => {
+  const read = () => replies.of(of);
+  return useSyncExternalStore(replies.subscribe, read, read);
+};
 
 /** The message being written, where it will stand once it's whole. A screen reader hears the whole message, once. */
 export function LiveReply({ of, className = "", children }: { of: string | null | undefined; className?: string; children?: ReactNode }) {

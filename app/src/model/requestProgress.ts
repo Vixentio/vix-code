@@ -54,7 +54,9 @@ const joins = (request: Request, joinsHere: boolean, built: boolean) => joinsHer
 /** `joinsHere`: this engine puts several agents' work together. */
 export function requestProgress(request: Request, env: Pick<Environment, "state" | "lines" | "step"> | undefined, joinsHere: boolean): Progress | null {
   const lanes = builders(request);
-  if (request.lanes.length < 2 || !lanes.length) return null;
+  // One agent's own words say how it gets on; what is said here is how its change was put with the rest and checked.
+  const alone = request.lanes.length === 1;
+  if (!lanes.length || (alone && !finishOf(request))) return null;
   // What was done stays done once its copy is gone; what was under way in it ended.
   const stageOf = (lane: Lane): LaneStage => {
     if (missed(request, lane)) return "failed";
@@ -68,7 +70,7 @@ export function requestProgress(request: Request, env: Pick<Environment, "state"
   const working = lanes.filter((lane) => at(lane) === "running");
   const waited = request.lanes.filter((lane) => waitedFor(request, lane));
   for (const lane of waited) stage.set(lane.threadId, laneStage(lane, request.lanes));
-  const stuck = [...lanes.filter((lane) => !lane.leftOut && ["needs-you", "failed", "stopped"].includes(at(lane))), ...waited];
+  const stuck = [...lanes.filter((lane) => lane.leftOut !== true && ["needs-you", "failed", "stopped"].includes(at(lane))), ...waited];
   // One that was stopped before it began made nothing, and one the person goes on without doesn't count: the others are what is built.
   const built = lanes.some((lane) => DONE.has(at(lane))) && lanes.every((lane) => DONE.has(at(lane)) || neverBegan(lane) || lane.leftOut);
   const mark: GlyphKind = built ? "review" : stuck.some((lane) => at(lane) === "needs-you") ? "needs-you" : working.length ? "running"
@@ -78,8 +80,8 @@ export function requestProgress(request: Request, env: Pick<Environment, "state"
   const reads = lanes.every((lane) => !lane.writes);
   const label = built || (halted && done) ? (reads ? "Looked into" : "Built") : !halted ? (reads ? "Looking into" : "Building") : stuck.some((lane) => at(lane) === "failed") ? (reads ? "Not looked into" : "Not built") : "Stopped";
   const stages: Stage[] = [];
-  if (request.proposal?.status === "planned") stages.push({ id: "plan", mark: "review", label: "Plan", note: "", count: count(tasks.length, "task") });
-  stages.push({ id: "build", mark, label, note: built ? "" : working.length ? few(working.map(({ name }) => name)) : "", count: `${done} of ${tasks.length}` });
+  if (!alone && request.proposal?.status === "planned") stages.push({ id: "plan", mark: "review", label: "Plan", note: "", count: count(tasks.length, "task") });
+  if (!alone) stages.push({ id: "build", mark, label, note: built ? "" : working.length ? few(working.map(({ name }) => name)) : "", count: `${done} of ${tasks.length}` });
 
   const finish = finishOf(request);
   const pass = finish?.by ? request.lanes.find((lane) => lane.threadId === finish.by) : request.lanes.findLast((lane) => isFinalPass(lane) && !lane.replaced);
@@ -90,11 +92,13 @@ export function requestProgress(request: Request, env: Pick<Environment, "state"
   if (replying) stages.push({ id: "join", mark: laneStage(pass, request.lanes) === "needs-you" ? "needs-you" : "running", label: pass!.asked || (request.finish && told(request) > request.finish.told) ? "Working on your reply" : "Settling what overlaps", note: "", count: "" }, checkStage(undefined, []));
   else if (!halted && (finish || joins(request, joinsHere, built))) stages.push(joinStage(built ? finish : undefined, pass), checkStage(built ? finish : undefined, list));
   const settled = built && !replying && !making(finish) && !passing(finish) && finish?.phase !== "needsYou" && finish?.phase !== "failed" && (!!finish || !joins(request, joinsHere, built));
-  const { passed, unrun } = tally(list);
+  const { passed, failed, unrun } = tally(list);
   // Only the engine's answer says it was put together.
   const made = !finish || finish.phase === "stopped" ? [] : finish.server === undefined ? ["not put together"]
-    : ["put together", ...(starts(list) ? ["app starts"] : []), ...(passed ? [`${count(passed, "check")} passed`, ...(unrun ? [`${unrun} not run`] : [])] : ["not checked"])];
-  const summary = [`${reads ? "Looked into" : "Built"} ${done < tasks.length ? `${done} of ` : ""}${count(tasks.length, "task")}`, ...made].join(" · ");
+    : [...(alone ? [] : ["put together"]), ...(starts(list) ? ["app starts"] : []), ...(failed ? [`${count(failed, "check")} failed`] : []),
+      ...(passed ? [`${count(passed, "check")} passed`, ...(unrun ? [`${unrun} not run`] : [])] : failed ? [] : ["not checked"])];
+  const ends = built ? [] : stuck.some((lane) => at(lane) === "failed") ? ["failed"] : halted ? ["stopped"] : [];
+  const summary = cap([...(alone ? [] : [`${reads ? "Looked into" : "Built"} ${done < tasks.length ? `${done} of ` : ""}${count(tasks.length, "task")}`]), ...ends, ...made].join(" · ") || "Not checked");
   return { stages, settled, summary, tasks, lanes: [...lanes, ...waited], stuck, checks: replying ? [] : list, replying, ...(pass ? { pass } : {}) };
 }
 

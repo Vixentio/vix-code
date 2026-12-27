@@ -74,7 +74,7 @@ export function KeepInNotes({ thread, item, text }: { thread: string; item: stri
     }
     return "";
   }, [store, thread, item]);
-  const [state, goal, request] = useSyncExternalStore(store.subscribe, read).split(" ");
+  const [state, goal, request] = useSyncExternalStore(store.subscribe, read, read).split(" ");
   if (!state) return null;
   const kept = state === "kept";
   return (

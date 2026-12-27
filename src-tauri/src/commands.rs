@@ -108,7 +108,8 @@ pub fn start_params(
         || after.contains(&thread)
         || after.iter().enumerate().any(|(i, id)| after[..i].contains(id))
     {
-        return Err(Failure::invalid("Choose up to eight distinct earlier threads."));
+        let most = crate::engine::REQUEST_LANES - 1;
+        return Err(Failure::invalid(&format!("Choose up to {most} distinct earlier threads.")));
     }
     let mut params = json!({
         "thread": thread,
@@ -1363,9 +1364,10 @@ mod tests {
     fn starts_preserve_plan_order_and_reject_invalid_upstreams() {
         let thread = Uuid::new_v4();
         let start = |after: &[Uuid]| start_params(&project(), thread, "Do it", "auto", None, after, None);
-        let ids: Vec<_> = (0..9).map(|_| Uuid::new_v4()).collect();
+        let most = crate::engine::REQUEST_LANES - 1;
+        let ids: Vec<_> = (0..=most).map(|_| Uuid::new_v4()).collect();
         assert!(start(&[]).unwrap().get("after").is_none());
-        assert_eq!(start(&ids[..8]).unwrap()["after"], json!(ids[..8]));
+        assert_eq!(start(&ids[..most]).unwrap()["after"], json!(ids[..most]));
         for invalid in [&ids[..], &[thread], &[ids[0], ids[0]]] {
             assert_eq!(start(invalid).unwrap_err().reason, "invalidInput");
         }

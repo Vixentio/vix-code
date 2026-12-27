@@ -10,18 +10,19 @@ import {
 } from "../model/cloud.ts";
 import { agentState, modelsForAgent } from "../model/agents.ts";
 import { laneAgentChoice, type Request } from "../model/request.ts";
-import { dollarWords } from "../model/usage.ts";
 import { AgentPicker, ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { MODES, THIS_HOST } from "../model/words.ts";
 import { Composer } from "./Composer.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
+import { PlanCost } from "./PlanCost.tsx";
 import { PlanThinking, Said } from "./PlanThinking.tsx";
 import { Tries } from "./RunProgress.tsx";
 import { byTask, planReason, type PlannedAgent } from "../model/plan.ts";
 import { useAppeared } from "./motion.ts";
 import { agentNameFor, CLOUD_HOST, HOST } from "./selectors.ts";
-import { useStore } from "./useStore.ts";
+import { toMessageBox } from "./messageBox.ts";
+import { useActions, useStoreValue } from "./useStore.ts";
 import { newAgentsBlocked } from "../model/engineHealth.ts";
 
 const teamKeyOf = (project: TeamProject) => `${project.share}:${project.project}`;
@@ -83,8 +84,17 @@ export function WholePlan({ open, toggle, controls }: { open: boolean; toggle: (
   );
 }
 
-export function RequestPlan({ request }: { request: Request }) {
-  const [state, store] = useStore();
+/** What the plan says in words, where its planner said nothing itself. A plan to approve shows its own order. */
+export function planSaid({ proposal, phase }: Pick<Request, "proposal" | "phase">): string {
+  return !proposal || proposal.status === "unclear" ? "" : [proposal.summary, phase === "awaitingApproval" ? "" : planReason(proposal)].filter(Boolean).join(" ");
+}
+
+/** `past`: the plan of an earlier message, which nothing can be done about any more. `later`: there was work before it, so the
+ *  message box under the conversation takes answers. `row`: its name for find. */
+export function RequestPlan({ request, past = false, later = false, row }: { request: Request; past?: boolean; later?: boolean; row?: string }) {
+  const store = useActions();
+  // An earlier one shows nothing of the state, so it isn't drawn again when that changes.
+  const state = useStoreValue((now) => (past ? null : now)) ?? store.get();
   const { proposal, phase, id } = request;
   const actions = useActionKeys(phase === "awaitingApproval");
   const [whole, setWhole] = useState(false);
@@ -162,15 +172,15 @@ export function RequestPlan({ request }: { request: Request }) {
   if (phase === "cancelled") return (
     <li className="message">
       <p className="text-fg-secondary">Plan cancelled.</p>
-      {!request.cloud && <Button className="mt-3" onClick={() => void store.retryPlan(id)}>Try again</Button>}
+      {!request.cloud && !past && <Button className="mt-3" data-retry="" onClick={() => void store.retryPlan(id)}>Try again</Button>}
     </li>
   );
   if (phase === "failed") return (
     <li className="message">
-      <p role="status" className="text-fg-secondary">{request.planError?.message}</p>
-      {request.cloud ? localProject && state.engine.state === "ready" && !engineBlocked && (
+      <p role={past ? undefined : "status"} className="text-fg-secondary">{request.planError?.message}</p>
+      {past ? null : request.cloud ? localProject && state.engine.state === "ready" && !engineBlocked && (
         <Button variant="primary" className="mt-3" onClick={() => void store.startOne(id, localProject)}>{`Start one agent on ${HOST}`}</Button>
-      ) : <Button variant="primary" className="mt-3" onClick={() => void store.retryPlan(id)}>Try again</Button>}
+      ) : <Button variant="primary" className="mt-3" data-retry="" onClick={() => void store.retryPlan(id)}>Try again</Button>}
     </li>
   );
   if (!proposal && phase !== "planning") return null;
@@ -186,7 +196,7 @@ export function RequestPlan({ request }: { request: Request }) {
   const capResult = isCloudApproval && accessForSelected?.modelAccess !== "own_key"
     ? planCapSummary(plannedAgents, agentSettings, accessForSelected)
     : { summary: null, problem: null };
-  const agentCountLabel = isCloudApproval && addsIntegration ? plannedAgents.length + 1 : plannedAgents.length;
+  const taskCount = byTask(plannedAgents).length + (isCloudApproval && addsIntegration ? 1 : 0);
   const hasCustomCaps = Object.values(agentSettings).some((entry) => Boolean(entry.cap?.trim()));
   const unusableRow = isLocalApproval && plannedAgents.some((agent) => !agentState(laneAgentChoice(request, agent.slug).agent, state.agents, request.mode).usable);
   const onItsWay = state.startingCloud?.request === id;
@@ -214,39 +224,39 @@ export function RequestPlan({ request }: { request: Request }) {
   };
 
   return (
-    <li className="message">
+    <li className="message" data-key={row}>
       <Voice at={request.proposalAt} />
-      {(!proposal || request.herePlan?.words) && <div className={proposal ? "mb-3" : ""}><PlanThinking request={request} /></div>}
+      {(!proposal || request.herePlan?.words) && <div className={proposal ? "mb-3" : ""}>
+        <PlanThinking request={request} past={past} trailing={<Button size="sm" variant="plain" onClick={(event) => { toMessageBox(event.currentTarget); store.cancelRequest(id); }}>Cancel</Button>} />
+      </div>}
       <div className={planArrived ? "animate-vx-enter" : undefined}>
-      {!proposal ? (
-        <Button variant="quiet" className="mt-3" onClick={() => store.cancelRequest(id)}>Cancel</Button>
-      ) : proposal.status === "unclear" ? (
+      {!proposal ? null : proposal.status === "unclear" ? (
         <>
           <Markdown className="selectable md-talk" text={proposal.question} />
           <div className="mt-3 flex flex-wrap gap-2">
             {proposal.choices.map((choice) => (
               <Button key={choice.label} variant={choice.recommended ? "primary" : "quiet"} className="h-auto! py-1"
-                onClick={() => void store.clarify(id, choice.label)}>{choice.label}</Button>
+                onClick={(event) => { toMessageBox(event.currentTarget); void store.clarify(id, choice.label); }}>{choice.label}</Button>
             ))}
-            {!proposal.choices.length && <div className="w-full">
+            {!proposal.choices.length && !later && <div className="w-full">
               <Composer placeholder="Your answer" disabled={false} onSend={(text) => void store.clarify(id, text)} />
             </div>}
-            <Button variant="plain" onClick={() => store.cancelRequest(id)}>Cancel</Button>
+            <Button variant="plain" onClick={(event) => { toMessageBox(event.currentTarget); store.cancelRequest(id); }}>Cancel</Button>
           </div>
         </>
       ) : (
         <>
-          {proposal.status === "one_agent" && proposal.title && <h2 className="font-medium">{proposal.title}</h2>}
+          {proposal.status === "one_agent" && proposal.title && !request.herePlan?.words && <h2 className="font-medium">{proposal.title}</h2>}
           {/* Its planner said how it got here, above; one that didn't leaves the plan to say it. */}
-          {!request.herePlan?.words && <Said arrived={planArrived} text={[proposal.summary, planReason(proposal)].filter(Boolean).join(" ")} />}
+          {!request.herePlan?.words && <Said arrived={planArrived} text={planSaid(request)} />}
           {proposal.status === "planned" && <>
-            {phase === "awaitingApproval" && <PlanHeading title="Plan" count={`${agentCountLabel} ${agentCountLabel === 1 ? "agent" : "agents"}`}><PlanCost request={request} /></PlanHeading>}
+            {phase === "awaitingApproval" && <PlanHeading title="Plan" count={`${taskCount} ${taskCount === 1 ? "task" : "tasks"}`}><PlanCost request={request} /></PlanHeading>}
             {phase === "awaitingApproval" ? (
               // The proposal waiting for Approve is one object: its agents as rows, then where it runs and the buttons.
-              <div className={`${OBJECT} mt-1 px-4`}>
+              <div className={`${OBJECT} mt-1 px-4`} data-find-skip="">
                 <ol id={list} className="divide-y divide-hairline **:scroll-mb-16">
                   {wavesOf(proposal.agents).flatMap(({ label, agents: wave }, at, waves) => byTask(wave).flatMap(({ task, agents }) =>
-                    agents.map((agent, index) => ({ agent, task, on: agents.length, index, label: agent === wave[0] && label, before: waves[at - 1]?.agents ?? [] })))).map(({ agent, task, on, index, label, before }) => {
+                    agents.map((agent, index) => ({ agent, task, on: agents.length, index, label: waves.length > 1 && agent === wave[0] && label, before: waves[at - 1]?.agents ?? [] })))).map(({ agent, task, on, index, label, before }) => {
                     const setting = agentSettings[agent.slug] ?? {};
                     const backend: PlanBackend = setting.backend ?? "claude-code";
                     const availableModels = modelsForBackend(backend, accessForSelected);
@@ -388,14 +398,16 @@ export function RequestPlan({ request }: { request: Request }) {
                       </span>
                     )}
                   </div>
-                  <Button variant="plain" disabled={onItsWay} onClick={() => store.cancelRequest(id)}>Cancel</Button>
+                  <div className="flex shrink-0 items-center gap-2">
+                  <Button variant="plain" disabled={onItsWay} onClick={(event) => { toMessageBox(event.currentTarget); store.cancelRequest(id); }}>Cancel</Button>
                   <Button
                     variant="primary"
                     data-key="a"
                     data-command="approve-plan"
                     disabled={approveDisabled}
                     title={host === "local" && engineBlocked ? engineBlocked : undefined}
-                    onClick={() => {
+                    onClick={(event) => {
+                      toMessageBox(event.currentTarget);
                       if (host === "cloud" && teamProject) {
                         void store.approveCloudPlan(id, teamProject, { agents: agentSettings });
                       } else {
@@ -405,6 +417,7 @@ export function RequestPlan({ request }: { request: Request }) {
                   >
                     {onItsWay ? "Starting…" : <>Approve <kbd>A</kbd></>}
                   </Button>
+                  </div>
                 </div>
                 {isLocalApproval && engineBlocked && <p role="status" className="pb-3 text-xs text-fg-secondary">{engineBlocked}</p>}
                 {host === "cloud" && request.cloudApprovalError && (
@@ -475,24 +488,11 @@ export function PlanRows({ columns, entering = false, cards = false, children }:
   );
 }
 
-/** Small words under a started plan's agents: what the plan may cost in the cloud, and what planning it cost. */
+/** Small words under a started plan's agents: what the plan may cost in the cloud. What planning it cost is with the plan,
+ *  one press away (RunProgress), and in Usage. */
 function PlanFacts({ request }: { request: Request }) {
   const cap = request.cloud?.planCapMilli;
-  if (!cap && !request.planCosts?.length) return null;
-  return (
-    <p className="mt-2 flex min-w-0 items-center gap-2 text-xs text-fg-tertiary">
-      {!!cap && <span className="shrink-0">Up to {formatVix(cap)} in the cloud</span>}
-      <PlanCost request={request} />
-    </p>
-  );
-}
-
-/** What planning on this computer cost, after a plan's count; nothing when no run said. */
-export function PlanCost({ request }: { request: Request }) {
-  if (!request.planCosts?.length) return null;
-  const cost = dollarWords(request.planCosts.reduce((total, each) => total + each.costUSD, 0));
-  return <>
-    <span className="min-w-0 truncate"><span className="font-mono text-[11px] tabular-nums">{cost}</span> to plan, as Claude Code reported it</span></>;
+  return cap ? <p className="mt-2 text-xs text-fg-tertiary">Up to {formatVix(cap)} in the cloud</p> : null;
 }
 
 /** One row of the plan, as the Workbench mockups draw it: a mark, a name over its current step, then the host, the state,

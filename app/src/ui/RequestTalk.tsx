@@ -3,10 +3,11 @@ import type { ReactNode } from "react";
 import type { Request } from "../model/request.ts";
 import { requestTalk } from "../model/requestTalk.ts";
 import { SentAttachments } from "./Attachments.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useArrivals } from "./motion.ts";
 import { rightPanel } from "./rightPanel.ts";
-import { useStore } from "./useStore.ts";
+import { useActions } from "./useStore.ts";
 import { Voice } from "./Voice.tsx";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });
@@ -17,7 +18,7 @@ export interface Said { id: string; at: number; node: ReactNode }
  *  answered to them, and Vix Code's words (`said`). How the work goes is one block under it (RunProgress).
  *  `continued`: Vix Code speaks already, so its first lines go under the name above. */
 export function RequestTalk({ request, said = [], continued = false }: { request: Request; said?: Said[]; continued?: boolean }) {
-  const [, store] = useStore();
+  const store = useActions();
   const arrived = useArrivals();
   const all = [...said.map((each) => ({ ...each, kind: "said" as const })), ...requestTalk(request)].sort((a, b) => a.at - b.at);
   // One name over everything Vix Code says between two messages of the person's.
@@ -33,7 +34,7 @@ export function RequestTalk({ request, said = [], continued = false }: { request
       <li key={first.id} className={`message ${arrived(first.id) ? "animate-vx-enter" : ""}`}>
         <Voice you at={first.at}>{first.to && <span className="min-w-0 truncate text-fg-tertiary">to {names.format(first.to)}</span>}</Voice>
         {first.attachments && <SentAttachments items={first.attachments} thread={first.thread} />}
-        <p className="selectable talk-words whitespace-pre-wrap">{first.text}</p>
+        <LongMessage id={first.id}><p className="selectable talk-words whitespace-pre-wrap">{first.text}</p></LongMessage>
       </li>
     );
     return (

@@ -6,7 +6,7 @@ import { AGENT_REGISTRY } from "../model/agentRegistry.ts";
 import { agentKindOf, agentVoice, DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
 import { cloudCost, modelLabel } from "../model/cloud.ts";
 import { plainLine } from "../model/markdown.ts";
-import { laneStateWord, orderLanes, type Lane } from "../model/request.ts";
+import { changes, laneStateWord, orderLanes, type Lane } from "../model/request.ts";
 import { finishedWithoutChanges, openQuestions, type ChatItem, type Thread } from "../model/thread.ts";
 import { toolParts } from "../model/toolLine.ts";
 import { taskStatusWord, type StateWord } from "../model/words.ts";
@@ -425,7 +425,7 @@ export function laneSummary(
     };
   }
 
-  const facts = laneFacts(thread);
+  const facts = laneFacts(thread, !lane || changes(lane));
   const status: StateWord = facts.status;
   const needsYou = status.tone === "needs-you";
   const live = facts.active && !needsYou && !thread.stopping && status.tone === "running";

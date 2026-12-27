@@ -58,6 +58,9 @@ test("a turn reads as its divider says it", () => {
   // The work line's tag leaves the time to its title.
   assert.equal(turnTag(second!), "Turn 2 · 2 files");
   assert.equal(turnTag({ ...first!, filesChanged: 0 }), "Turn 1 · no file changes");
+  // In a conversation with Vix Code an agent's turn numbers aren't the person's messages.
+  assert.equal(turnTag({ ...first!, filesChanged: 0 }, { files: true, number: false }), "No file changes");
+  assert.equal(turnTag(second!, { files: false, number: false }), "");
   assert.equal(turnLine({ ...first!, filesChanged: 0, files: [] }, () => "14:10"), "Turn 1 · 14:10 · no file changes");
   assert.match(turnLine(first!), /^Turn 1 · \d\d:\d\d( [AP]M)? · 1 file$/);
   assert.equal(keptUntil(null), null);

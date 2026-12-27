@@ -9,11 +9,12 @@ import { mergePlace } from "../model/mergeRequest.ts";
 import { cloudReviewLanes, reviewable } from "../model/publication.ts";
 import { raceComparable } from "../model/race.ts";
 import { oneAgent } from "../model/coordinator.ts";
+import { exchangeNow } from "../model/exchange.ts";
 import { oneChange } from "../model/oneChange.ts";
 import { afterWork, baseBranch, canWaitForBase } from "../model/baseSync.ts";
 import { syncsBaseHere } from "../model/engineFeatures.ts";
 import { stoppable } from "../model/finish.ts";
-import { visiblePublication, type Request } from "../model/request.ts";
+import { stands, visiblePublication, type Request } from "../model/request.ts";
 import { shareProblem } from "../model/shareSession.ts";
 import { hostedHere, opensWebInPage, teamRequestPage } from "../model/teamRequest.ts";
 import { currentWork } from "../model/work.ts";
@@ -327,7 +328,7 @@ export function Workbench() {
   // own diff is drawn in it, so a review shows it however it was opened.
   const panel = !!lane && (panelOpen || review);
   // Several agents: their tasks stand there otherwise.
-  const several = !!request && !single && request.phase === "active" && request.lanes.length > 0;
+  const several = !!request && !single && stands(request) && request.lanes.length > 0;
   const listed = several && !panel && rightPanel.isListed(request.id, compact);
   // Hidden and shown from the same corner, so the keys stay there.
   const showList = (show: boolean) => {
@@ -346,7 +347,7 @@ export function Workbench() {
   const reviewWord = request?.publication?.pullRequest ? "Pull request" : comparing ? "Compare" : "Review";
   // Review and the request's menu end the conversation's strip. Finished work has its Review in the conversation
   // (ChangeLine), so the strip leaves it out.
-  const changeShown = !!request && !request.publication?.pullRequest && !!oneChange(request);
+  const changeShown = !!request && !request.publication?.pullRequest && (!!oneChange(request) || exchangeNow(request) > 0);
   const actions = (withReview: boolean, menu = true) => request && <>
     {state.team && <People key={"people:" + state.team.work} request={request} />}
     {spend && <span className="shrink-0 px-1 font-mono text-[11px] text-fg-secondary tabular-nums" title="What this request's cloud runs have used, of their caps">{spend}</span>}

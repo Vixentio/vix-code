@@ -2,7 +2,8 @@ import { cloudReviewable } from "./cloudReview.ts";
 import { changedFiles, type ChangedFile } from "./diff.ts";
 import { parsePublishPreflight, type PublishPreflight } from "./host.ts";
 import { parseBases } from "./publishBase.ts";
-import { cutShort, instructionTitle, type Lane, type Request } from "./request.ts";
+import { firstWords } from "./exchange.ts";
+import { cutShort, instructionTitle, stands, type Lane, type Request } from "./request.ts";
 import { openQuestions } from "./thread.ts";
 import { withCloses } from "./issues.ts";
 import { pullName } from "./mergeRequest.ts";
@@ -61,6 +62,8 @@ export interface Publication extends Draft {
   pullRequest?: PullRequest;
   /** `pushOnlyPublishV1`: published on Bitbucket or Azure DevOps, where the person opens the pull request. */
   pushed?: PushedBranch;
+  /** When it was published last, on this computer's clock. */
+  at?: number;
   /** A writer of the published request took a follow-up: its next Publish adds one commit to the same pull request.
    *  `published` while the round runs, then the round's own preflight (`ready` lists only what changed since). */
   followUp?: boolean;
@@ -88,7 +91,7 @@ export function writers(request: Request): Lane[] {
 export const neverBegan = ({ cancelled, thread }: Pick<Lane, "cancelled" | "thread">): boolean => !!cancelled && !thread?.task;
 
 export function reviewable(request: Request): boolean {
-  return !request.cloud && request.phase === "active" && writers(request).length > 0 &&
+  return !request.cloud && stands(request) && writers(request).length > 0 &&
     // One that never began doesn't hold the others back.
     contenders(request).every((lane) => {
       const { thread, cancelled, cloud, gone } = lane;
@@ -114,6 +117,19 @@ export function takesFollowUp(request: Request | undefined, lane: Lane, followUp
   const publication = request?.publication;
   return followUps && !!delivered(publication) && publication!.status !== "publishing" && !request!.cloud &&
     lane.writes && !lane.gone && !lane.cloud && !lane.thread?.cloud;
+}
+
+export const textOf = ({ title, body, draft }: Draft): Draft => ({ title, body, draft });
+
+/** The work is about to change: what Review read of it is old, so it's read again before anything is published. A published
+ *  request keeps its pull request, and its next Publish adds to that. */
+export function reopened(request: Request): Request {
+  const { publication } = request;
+  if (!publication) return request;
+  return delivered(publication) ? { ...request, publication: {
+    ...publication, followUp: true, status: "published", error: undefined, conflicts: undefined,
+    files: undefined, truncated: undefined, preflight: undefined, merge: undefined,
+  } } : { ...request, publication: undefined, described: request.described ?? textOf(publication) };
 }
 
 /** The pull request has every change of its request: published, with no follow-up under way or waiting. */
@@ -208,8 +224,13 @@ export function changedOutcome(request: Request, turns: Record<string, LaneTurns
 /** `turns`: each lane's turns by thread id, as the engine recorded them. `published`: every file the pull request changes,
  *  once a preflight has listed them. */
 export function generateDraft(request: Request, turns: Record<string, LaneTurns | undefined> = {}, published?: readonly string[]): Draft {
-  const plan = request.proposal;
-  const title = request.title || instructionTitle(request.instruction) || request.lanes[0]?.thread?.task?.title || "";
+  // What was planned for every message, in order: the pull request has all of it. That work goes on, or that a later
+  // question gets its answer, tells nothing of the change.
+  // One that was stopped counts once its agents went on and made something.
+  const made = new Set(writers(request).map(({ exchange }) => exchange ?? 0));
+  const plans = [...(request.exchanges ?? []).filter(({ changed }, index) => changed || made.has(index)), request].flatMap(({ proposal }) =>
+    (proposal && proposal.status !== "unclear" && proposal.summary && !(proposal.status === "one_agent" && (proposal.continues || (proposal.readOnly && request.exchanges))) ? [proposal.summary] : []));
+  const title = request.title || instructionTitle(firstWords(request)) || request.lanes[0]?.thread?.task?.title || "";
   const all = contenders(request);
   // A lane with nothing left in the pull request (its change was reverted) isn't described, unless none has anything.
   const left = all.filter((lane) => lane.thread?.task?.files || !turns[lane.threadId]?.turns.length);
@@ -226,7 +247,7 @@ export function generateDraft(request: Request, turns: Record<string, LaneTurns 
       return result.length ? [lanes.length > 1 ? `- ${lane.name}: ${result.map((text, index) => index ? text.replace(/^(?=.)/gm, "  ") : text).join("\n\n")}`
         : result.join("\n\n")] : [];
     });
-    body = [plan && plan.status !== "unclear" ? plan.summary : "", results.join("\n")].filter(Boolean).join("\n\n");
+    body = [...plans, results.join("\n")].filter(Boolean).join("\n\n");
   }
   return {
     title: Array.from(title.trim().split(/\r?\n/)[0] ?? "").slice(0, 256).join(""),

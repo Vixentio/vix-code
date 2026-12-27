@@ -60,8 +60,9 @@ export interface PlannedAgent {
 }
 
 export type PlanProposal =
-  /** `planFirst`: the person asked to see the plan before anything changes. */
-  | { status: "one_agent"; title: string; summary: string; readOnly: boolean; planFirst?: true }
+  /** `planFirst`: the person asked to see the plan before anything changes. `continues`: they want what was left unfinished to
+   *  go on, and nothing new (model/exchange.ts). */
+  | { status: "one_agent"; title: string; summary: string; readOnly: boolean; planFirst?: true; continues?: true }
   | { status: "unclear"; title: string; question: string; choices: PlanChoice[] }
   /** `tries`: what should work across the tasks once their work is together, for a request whose parts depend on each other. */
   | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[]; tries?: string[]; planFirst?: true };
@@ -224,7 +225,7 @@ export function briefWarning(brief: string): string | null {
   return null;
 }
 
-const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents", "tries", "plan_first"]);
+const ALLOWED_PROPOSAL_KEYS = new Set(["status", "title", "summary", "question", "choices", "read_only", "agents", "tries", "plan_first", "continues"]);
 const ALLOWED_CHOICE_KEYS = new Set(["label", "recommended"]);
 const ALLOWED_AGENT_KEYS = new Set(["task", "name", "responsibility", "brief", "depends_on", "areas"]);
 
@@ -339,7 +340,7 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
   }
 
   if (status === "one_agent") {
-    return { status, title, summary, readOnly, ...planFirst };
+    return { status, title, summary, readOnly, ...planFirst, ...(value.continues === true ? { continues: true as const } : {}) };
   }
 
   // status === "planned"

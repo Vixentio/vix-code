@@ -150,6 +150,8 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "planAcross"
   /** How one request is split, worked out by a read-only run on this computer (`planHereV1`). */
   | "planHere"
+  /** That run reads what the conversation's agents made so far, and plans the person's next message from there (`planFollowUpsV1`). */
+  | "planFollowUps"
   /** A plan has an id, takes a change and answers, and a start says it was asked for or approved (`plansV2`). */
   | "plans2"
   /** Stop answers with where the lane's task stands (`stopTaskV1`). */
@@ -685,8 +687,10 @@ export const acrossPlan = {
 /** How one request of one project is split, worked out on this computer (engine `planHereV1`, src-tauri/src/here_plan.rs):
  *  one answer once Claude Code has read the project, its `proposal` still to be checked (model/plan.ts). */
 export const herePlan = {
-  make: (plan: string, project: string, instruction: string, context: string | null) =>
-    call<{ succeeded: boolean; reason?: string; proposal?: unknown; costUSD?: number }>("here_plan_make", { plan, project, instruction, context }),
+  /** `followUp`: the agents whose work is there already, in the order it's put together, and what was asked and done. */
+  make: (plan: string, project: string, instruction: string, context: string | null, followUp?: { after: string[]; soFar: string }) =>
+    call<{ succeeded: boolean; reason?: string; proposal?: unknown; costUSD?: number }>("here_plan_make",
+      { plan, project, instruction, context, after: followUp?.after ?? null, soFar: followUp?.soFar ?? null }),
   stop: (plan: string) => call<unknown>("here_plan_stop", { plan }),
 };
 

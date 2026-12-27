@@ -45,7 +45,11 @@
 //                     branch (stacked) or its base; &start=branch: from origin's release/2026-12, the one branch offered;
 //                     &bases=old with either: an engine without publishBaseRefV1 (no choice, no line).
 //   ?preview=refused  without Vixentio's planner: Claude Code on this Mac says what it'll do, then its plan (&mode=auto starts it:
-//                     its tasks go into the panel one by one; &one=1 one agent is enough; &renew=1 the first can't renew its sign-in)
+//                     its tasks go into the panel one by one; &one=1 one agent is enough; &renew=1 the first can't renew its sign-in;
+//                     &hold=thinking|exploring|planning stops there, before its plan)
+//   &ask=long|code    plan, lanes, refused: the request in many lines, or with a list, a code block and a link
+//   ?preview=conversation  one conversation with several messages and what came of each (preview/conversation.ts:
+//                     &messages=1…6, &hold=planning|working|checking, &alone=1, &many=1)
 //   ?preview=team       three viewers and a pending suggestion (&offer=1 to take the wheel)
 //   &long=1             a 40-character team name (work, cloud, cloudplan) and a 40-character bot name (localbots)
 //   ?preview=work       the team's work, each team's month of Vix in its header (&work=none for none yet;
@@ -158,6 +162,7 @@ import { botsPreview, seedBots } from "./bots.ts";
 import { handleComfortIpc, seedComfort } from "./comfort.ts";
 import { localBotsOld, localBotsSharing, NORTH_PROJECT, openPreviewCard, previewLocalBots, seedLocalBots } from "./localBots.ts";
 import { previewPages, previewProfile, previewPullStatus, previewScheduled, seedPages } from "./pages.ts";
+import { playConversation, talkApp, talkPlan, talkTurn } from "./conversation.ts";
 import { finalPassPlays, finishRun, oneFailed } from "./finish.ts";
 import { lanePlanCommand, seedLanePlan } from "./lanePlan.ts";
 import { previewFolderTry } from "./folderTry.ts";
@@ -481,8 +486,43 @@ const CLOUD_PLAN_PROPOSAL = {
   ],
 };
 
+/** `&ask=`: requests too long to show whole. */
+const LONG_ASKS: Record<string, string> = {
+  long: `Extend Resolve with a complete SLA management and notification system.
+
+Policies: each one sets a response and a resolution time per priority, for the hours a team works. An admin adds, edits and switches them off in Settings.
+
+Tickets: show the deadline that comes next on each ticket, in the inbox, on the board and in the ticket itself. Say how long is left, and mark the ones that are late.
+
+Filters: due today, due this week, late.
+
+Notifications: tell the person a ticket belongs to an hour before its deadline, and its team's lead once it is late. Everyone can turn theirs off.
+
+Dashboard: how many deadlines were met this week, and which team is behind.
+
+Analytics: met and missed deadlines over time, by team, priority and customer.
+
+Keep everything that works today working, and add tests for the hours a team works across a weekend and a change to summer time.`,
+  code: `Read the policy from a file like this one, and refuse one that doesn't fit it:
+
+\`\`\`json
+{
+  "priority": "high",
+  "respondWithin": "1h",
+  "resolveWithin": "8h",
+  "hours": { "from": "09:00", "to": "17:30", "days": [1, 2, 3, 4, 5] }
+}
+\`\`\`
+
+- \`respondWithin\` is required.
+- \`hours\` falls back to the team's.
+- An unknown key is an error that names it.
+
+The format is described at https://example.test/docs/sla-policy, and the parser belongs next to the other settings.`,
+};
+
 /** Claude Code on this Mac working out a plan: it says what it’s going to do as it writes it (`plan.hereActivity`), then answers. */
-async function thinkAloud(plan: string, planned: unknown) {
+async function thinkAloud(plan: string, planned: unknown, hold: string | null) {
   const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
   const say = (params: Record<string, unknown>) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan, at: Date.now(), ...params } });
   const write = async (text: string) => {
@@ -491,6 +531,9 @@ async function thinkAloud(plan: string, planned: unknown) {
     say({ kind: "message", text });
   };
   await wait(1_400);
+  if (hold === "exploring") say({ kind: "progress", reads: 2 });
+  if (hold === "planning") await write("Let me look at how refunds are made today first.");
+  if (hold) return new Promise(() => undefined);
   if (!planned) {
     await write("I’ll add partial refunds where full ones are made today, so the amount, its VAT and the email stay in step, and cover it with tests.");
     return { succeeded: true, proposal: { status: "one_agent", summary: "One agent can handle this request.", agents: [] }, costUSD: 0.01 };
@@ -1366,6 +1409,7 @@ export function installPreview(): string {
       // `&coordinate=older`: an engine without coordinateV1 (New request offers no Coordinate; preview/coordinator.ts).
       coordinate: search.get("coordinate") === "older" ? "engine" : "available",
       planHere: "available",
+      planFollowUps: "available",
       // `&plans=older`: an engine without plansV2, stopTaskV1 and retryFailedV1 (a waiting plan takes no words).
       ...(search.get("plans") === "older" ? { plans2: "engine", stopTask: "engine", retryFailed: "engine" } : { plans2: "available", stopTask: "available", retryFailed: "available" }),
       sessionSearch: search.has("older") ? "engine" : "available",
@@ -1874,7 +1918,7 @@ export function installPreview(): string {
           return previewSlack(a.function, body) ?? previewCloudEnv(a.function, body) ?? previewInvitations(String(a.function), body) ?? previewTeamPeople(a.function, body) ?? previewLiveBackend(a.function, body) ?? localBotsSharing(body) ?? botsPreview(body) ?? cloudSharing(body);
         }
         case "plan_request": {
-          if (scenario === "refused") throw { reason: "pro_required", message: "The planner needs Vixentio Pro, Max or a team seat." };
+          if (scenario === "refused" || scenario === "conversation") throw { reason: "pro_required", message: "The planner needs Vixentio Pro, Max or a team seat." };
           const proposal = scenario === "demo" ? demoPlan(String(a.instruction)) ?? refunds : reviewing ? {
             ...refunds,
             summary: "Support can refund part of an EU order by line item or amount. The customer gets a credit note and full refunds still work as before.",
@@ -1886,7 +1930,8 @@ export function installPreview(): string {
         }
         // `?preview=refused`: without Vixentio's planner, Claude Code on this Mac splits the request.
         case "here_plan_make":
-          return scenario === "refused" ? thinkAloud(String(a.plan), search.has("one") ? null : refunds) : { succeeded: false, reason: "failed" };
+          if (scenario === "conversation") return talkPlan(String(a.plan), (params) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan: a.plan, at: Date.now(), ...params } }));
+          return scenario === "refused" ? thinkAloud(String(a.plan), search.has("one") ? null : refunds, search.get("hold")) : { succeeded: false, reason: "failed" };
         case "here_plan_stop":
           return {};
         case "environment_inspect":
@@ -1904,7 +1949,7 @@ export function installPreview(): string {
           const app = String(a.app);
           environments.set(app, { copy: "/preview/finished", port: 41_090, preview: "http://127.0.0.1:41090" });
           if (!browserLanes.has(app)) browserLanes.set(app, { ...browserLane(app), tabs: [], active: null });
-          return finishRun(search.get("app"), app, play);
+          return scenario === "conversation" ? talkApp(app, play) : finishRun(search.get("app"), app, play);
         }
         case "environment_stop":
         case "environment_start": {
@@ -1977,6 +2022,10 @@ export function installPreview(): string {
         case "open_copy": return "Preview: no external app opened.";
         case "thread_start": {
           if (typeof a.agent === "string") agentOf.set(String(a.thread), a.agent);
+          if (scenario === "conversation") {
+            talkTurn(String(a.thread), String(a.instruction), play, task);
+            return { thread: a.thread, task: a.thread };
+          }
           if (scenario === "teamthread" && a.team) {
             const thread = String(a.thread);
             const refused = search.get("refused");
@@ -2058,6 +2107,9 @@ export function installPreview(): string {
           // &branch=main gives a single request's copy a branch too (its panel's Changes and the tree show it).
           return { thread: a.thread, task: "k", branch: run ? "feature/partial-refunds" : search.get("branch") ?? undefined, copy: "/Users/ada/Library/Application Support/ai.vixentio.code/Engine/copy" };
         }
+        case "thread_steer":
+          if (scenario === "conversation") talkTurn(String(a.thread), String(a.text), play, task);
+          return {};
         case "thread_stop":
           play(String(a.thread), [[0, "thread.task", task("stopped")]]);
           return {};
@@ -2589,6 +2641,7 @@ async function seedScenario(store: Store, scenario: string) {
     await store.approveRequest(id);
     return;
   }
+  if (scenario === "conversation") return playConversation(store, web);
   if (["plan", "lanes", "refused", "review", "environment"].includes(scenario)) {
     const search0 = new URLSearchParams(location.search);
     const notify = scenario === "lanes" && new URLSearchParams(location.search).get("notify") === "1";
@@ -2597,7 +2650,7 @@ async function seedScenario(store: Store, scenario: string) {
     const startWord = scenario === "review" ? search0.get("start") : null;
     const start: StartPoint | undefined = startWord === "pull" ? { kind: "pull", number: 412, oid: "4f2a9c1e".repeat(5) }
       : startWord === "branch" ? { kind: "branch", reference: "refs/remotes/origin/release/2026-12" } : undefined;
-    const starting = store.startRequest(web, "Let support refund part of an EU order. Pick items or an amount, recompute VAT and email a credit note. Keep full refunds working as they do today.", search0.get("mode") === "auto" ? "auto" : "alwaysAsk",
+    const starting = store.startRequest(web, LONG_ASKS[search0.get("ask") ?? ""] ?? REFUNDS_ASK, search0.get("mode") === "auto" ? "auto" : "alwaysAsk",
       true, undefined, undefined, start);
     // Shown while it plans, too.
     if (scenario === "refused") return;

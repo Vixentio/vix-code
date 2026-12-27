@@ -3,8 +3,7 @@
 import type { EngineStatus } from "../ipc.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { canGoOnWithout, isOver } from "../model/finish.ts";
-import { isFinalPass, laneStage, type Lane, type Request } from "../model/request.ts";
-import { resumable } from "../model/restore.ts";
+import { isFinalPass, laneStage, resumable, type Lane, type Request } from "../model/request.ts";
 import { canTryAgain } from "../model/workspaces.ts";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });

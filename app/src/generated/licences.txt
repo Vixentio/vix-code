@@ -1231,6 +1231,9 @@ tempfile 3.27.0 (crate)
 tendril 0.5.1 (crate)
   MIT OR Apache-2.0 · Text 30, Text 231
 
+thinking-orbs 0.3.2 (npm)
+  MIT · Text 232
+
 thiserror 1.0.69 (crate)
   MIT OR Apache-2.0 · Text 27, Text 20
 
@@ -1238,28 +1241,28 @@ thiserror 2.0.21 (crate)
   MIT OR Apache-2.0 · Text 27, Text 20
 
 time 0.3.55 (crate)
-  MIT OR Apache-2.0 · Text 13, Text 232
+  MIT OR Apache-2.0 · Text 13, Text 233
 
 time-core 0.1.9 (crate)
-  MIT OR Apache-2.0 · Text 13, Text 232
+  MIT OR Apache-2.0 · Text 13, Text 233
 
 tinystr 0.8.5 (crate)
   Unicode-3.0 · Text 124
 
 tinyvec 1.13.3 (crate)
-  Zlib OR Apache-2.0 OR MIT · Text 85, Text 66, Text 233
+  Zlib OR Apache-2.0 OR MIT · Text 85, Text 66, Text 234
 
 tokio 1.54.2 (crate)
-  MIT · Text 234
+  MIT · Text 235
 
 tokio-rustls 0.26.6 (crate)
-  MIT OR Apache-2.0 · Text 235, Text 236
+  MIT OR Apache-2.0 · Text 236, Text 237
 
 tokio-tungstenite 0.30.0 (crate)
-  MIT · Text 237
+  MIT · Text 238
 
 tokio-util 0.7.20 (crate)
-  MIT · Text 234
+  MIT · Text 235
 
 toml 1.2.3+spec-1.1.0 (crate)
   MIT OR Apache-2.0 · Text 202, Text 203
@@ -1274,31 +1277,31 @@ toml_writer 1.2.0+spec-1.1.0 (crate)
   MIT OR Apache-2.0 · Text 202, Text 203
 
 tower 0.5.3 (crate)
-  MIT · Text 238
-
-tower-http 0.6.11 (crate)
   MIT · Text 239
 
+tower-http 0.6.11 (crate)
+  MIT · Text 240
+
 tower-layer 0.3.3 (crate)
-  MIT · Text 238
+  MIT · Text 239
 
 tower-service 0.3.3 (crate)
-  MIT · Text 238
+  MIT · Text 239
 
 tracing 0.1.45 (crate)
-  MIT · Text 240
+  MIT · Text 241
 
 tracing-core 0.1.37 (crate)
-  MIT · Text 240
+  MIT · Text 241
 
 tray-icon 0.27.0 (crate)
-  MIT OR Apache-2.0 · Text 30, Text 158, Text 241
+  MIT OR Apache-2.0 · Text 30, Text 158, Text 242
 
 try-lock 0.2.5 (crate)
-  MIT · Text 242
+  MIT · Text 243
 
 tungstenite 0.30.0 (crate)
-  MIT OR Apache-2.0 · Text 30, Text 243
+  MIT OR Apache-2.0 · Text 30, Text 244
 
 typed-path 0.13.0 (crate) · x86_64-pc-windows-msvc
   MIT OR Apache-2.0 · Text 27, Text 20
@@ -1307,145 +1310,145 @@ typeid 1.0.3 (crate)
   MIT OR Apache-2.0 · Text 27, Text 20
 
 typenum 1.20.1 (crate)
-  MIT OR Apache-2.0 · Text 244, Text 245, Text 246
+  MIT OR Apache-2.0 · Text 245, Text 246, Text 247
 
 unicode-ident 1.0.27 (crate)
-  (MIT OR Apache-2.0) AND Unicode-3.0 · Text 27, Text 20, Text 247
+  (MIT OR Apache-2.0) AND Unicode-3.0 · Text 27, Text 20, Text 248
 
 unicode-segmentation 1.14.0 (crate) · x86_64-pc-windows-msvc
   MIT OR Apache-2.0 · Text 30, Text 108
 
 untrusted 0.9.0 (crate)
-  ISC · Text 248
+  ISC · Text 249
 
 url 2.5.9 (crate)
   MIT OR Apache-2.0 · Text 30, Text 125
 
 urlpattern 0.6.0 (crate)
-  MIT · Text 249
+  MIT · Text 250
 
 utf8_iter 1.1.0 (crate)
-  Apache-2.0 OR MIT · Text 85, Text 250
+  Apache-2.0 OR MIT · Text 85, Text 251
 
 utf_types 1.0.0 (crate)
-  Apache-2.0 OR MIT · Text 85, Text 250
+  Apache-2.0 OR MIT · Text 85, Text 251
 
 uuid 1.29.3 (crate)
-  Apache-2.0 OR MIT · Text 30, Text 251
+  Apache-2.0 OR MIT · Text 30, Text 252
 
 Vendor marks, Google sign-in images and bot avatars (asset)
-  Trademarks; the avatars are Vixentio's own images, not AGPL · Text 252, Text 253
+  Trademarks; the avatars are Vixentio's own images, not AGPL · Text 253, Text 254
 
 w3c-keyname 2.2.8 (npm)
-  MIT · Text 254
+  MIT · Text 255
 
 walkdir 2.5.1 (crate)
   Unlicense/MIT · Text 24, Text 25
 
 want 0.3.2 (crate)
-  MIT · Text 255
+  MIT · Text 256
 
 web-time 1.1.0 (crate)
-  MIT OR Apache-2.0 · Text 256, Text 257
+  MIT OR Apache-2.0 · Text 257, Text 258
 
 web_atoms 0.3.0 (crate)
   MIT OR Apache-2.0 · Text 30, Text 112
 
 webkit2gtk 3.1.0 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 258
-
-webkit2gtk-sys 3.1.0 (crate) · x86_64-unknown-linux-gnu
   MIT · Text 259
 
+webkit2gtk-sys 3.1.0 (crate) · x86_64-unknown-linux-gnu
+  MIT · Text 260
+
 webpki-roots 0.26.11 (crate)
-  CDLA-Permissive-2.0 · Text 260
+  CDLA-Permissive-2.0 · Text 261
 
 webpki-roots 1.0.12 (crate)
-  CDLA-Permissive-2.0 · Text 260
+  CDLA-Permissive-2.0 · Text 261
 
 webview2-com 0.39.1 (crate) · x86_64-pc-windows-msvc
-  MIT · Text 261
+  MIT · Text 262
 
 webview2-com-sys 0.39.1 (crate) · x86_64-pc-windows-msvc
-  MIT · Text 261
+  MIT · Text 262
 
 winapi 0.3.9 (crate) · x86_64-pc-windows-msvc
-  MIT/Apache-2.0 · Text 56, Text 262
+  MIT/Apache-2.0 · Text 56, Text 263
 
 winapi-util 0.1.11 (crate) · x86_64-pc-windows-msvc
   Unlicense OR MIT · Text 24, Text 198
 
 window-vibrancy 0.8.1 (crate) · aarch64-apple-darwin, x86_64-pc-windows-msvc
-  Apache-2.0 OR MIT · Text 30, Text 263, Text 264
+  Apache-2.0 OR MIT · Text 30, Text 264, Text 265
 
 windows 0.62.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-collections 0.3.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-core 0.62.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-future 0.3.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-link 0.101.0 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-link 0.2.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-numerics 0.3.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-registry 0.101.0 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-result 0.101.0 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-result 0.4.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-strings 0.101.0 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-strings 0.5.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-sys 0.101.0 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-sys 0.60.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-sys 0.61.2 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-targets 0.53.5 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-threading 0.2.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows-version 0.1.7 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 windows_x86_64_msvc 0.53.1 (crate) · x86_64-pc-windows-msvc
-  MIT OR Apache-2.0 · Text 265, Text 15
+  MIT OR Apache-2.0 · Text 266, Text 15
 
 winnow 1.0.5 (crate)
-  MIT · Text 266
+  MIT · Text 267
 
 winreg 0.10.1 (crate) · x86_64-pc-windows-msvc
-  MIT · Text 267
+  MIT · Text 268
 
 writeable 0.6.4 (crate)
   Unicode-3.0 · Text 124
 
 wry 0.58.2 (crate)
-  Apache-2.0 OR MIT · Text 30, Text 268, Text 269
+  Apache-2.0 OR MIT · Text 30, Text 269, Text 270
 
 x11 2.21.0 (crate) · x86_64-unknown-linux-gnu
   MIT · Text 20
@@ -1463,28 +1466,28 @@ yoke 0.8.4 (crate)
   Unicode-3.0 · Text 124
 
 zbus 4.4.0 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 270
+  MIT · Text 271
 
 zbus 5.19.0 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 270
+  MIT · Text 271
 
 zbus_names 3.0.0 (crate) · x86_64-unknown-linux-gnu
   MIT · Text 20
 
 zbus_names 4.3.5 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 270
-
-zcheapstr 1.4.0 (crate) · x86_64-unknown-linux-gnu
   MIT · Text 271
 
+zcheapstr 1.4.0 (crate) · x86_64-unknown-linux-gnu
+  MIT · Text 272
+
 zerocopy 0.8.66 (crate) · x86_64-unknown-linux-gnu
-  BSD-2-Clause OR Apache-2.0 OR MIT · Text 272, Text 273, Text 274
+  BSD-2-Clause OR Apache-2.0 OR MIT · Text 273, Text 274, Text 275
 
 zerofrom 0.1.8 (crate)
   Unicode-3.0 · Text 124
 
 zeroize 1.9.2 (crate)
-  Apache-2.0 OR MIT · Text 85, Text 275
+  Apache-2.0 OR MIT · Text 85, Text 276
 
 zerotrie 0.2.5 (crate)
   Unicode-3.0 · Text 124
@@ -1493,19 +1496,19 @@ zerovec 0.11.9 (crate)
   Unicode-3.0 · Text 124
 
 zip 9.10.0 (crate) · x86_64-pc-windows-msvc
-  MIT · Text 276
+  MIT · Text 277
 
 zlib-rs 0.6.10 (crate) · aarch64-apple-darwin, x86_64-unknown-linux-gnu
-  Zlib · Text 277
+  Zlib · Text 278
 
 zmij 1.0.23 (crate)
   MIT · Text 20
 
 zvariant 4.2.0 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 270
+  MIT · Text 271
 
 zvariant 5.15.1 (crate) · x86_64-unknown-linux-gnu
-  MIT · Text 270
+  MIT · Text 271
 
 zvariant_utils 4.2.0 (crate) · x86_64-unknown-linux-gnu
   MIT · Text 20
@@ -15695,7 +15698,9 @@ DEALINGS IN THE SOFTWARE.
 
 Text 232
 
-Copyright (c) Jacob Pratt et al.
+MIT License
+
+Copyright (c) 2026 Jakub Antalik
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -15717,6 +15722,28 @@ SOFTWARE.
 
 Text 233
 
+Copyright (c) Jacob Pratt et al.
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+Text 234
+
 Copyright (c) 2019 Daniel "Lokathor" Gee.
 
 This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held liable for any damages arising from the use of this software.
@@ -15729,7 +15756,7 @@ Permission is granted to anyone to use this software for any purpose, including 
 
 3. This notice may not be removed or altered from any source distribution.
 
-Text 234
+Text 235
 
 MIT License
 
@@ -15753,7 +15780,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 235
+Text 236
 
                               Apache License
                         Version 2.0, January 2004
@@ -15957,7 +15984,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-Text 236
+Text 237
 
 Copyright (c) 2017 quininer kel
 
@@ -15985,7 +16012,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 237
+Text 238
 
 Copyright (c) 2017 Daniel Abramov
 Copyright (c) 2017 Alexey Galakhov
@@ -16008,7 +16035,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 238
+Text 239
 
 Copyright (c) 2019 Tower Contributors
 
@@ -16036,7 +16063,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 239
+Text 240
 
 Copyright (c) 2019-2021 Tower Contributors
 
@@ -16064,7 +16091,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 240
+Text 241
 
 Copyright (c) 2019 Tokio Contributors
 
@@ -16092,7 +16119,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 241
+Text 242
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -16114,7 +16141,7 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/tray-icon.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/tray-icon.git
 Creator: Person: Daniel Thompson-Yvetot
 
-Text 242
+Text 243
 
 Copyright (c) 2018-2023 Sean McArthur
 Copyright (c) 2016 Alex Crichton
@@ -16137,7 +16164,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 243
+Text 244
 
 Copyright (c) 2017 Alexey Galakhov
 Copyright (c) 2016 Jason Housley
@@ -16160,11 +16187,11 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 244
+Text 245
 
 MIT OR Apache-2.0
 
-Text 245
+Text 246
 
                               Apache License
                         Version 2.0, January 2004
@@ -16368,7 +16395,7 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 
-Text 246
+Text 247
 
 The MIT License (MIT)
 
@@ -16392,7 +16419,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 247
+Text 248
 
 UNICODE LICENSE V3
 
@@ -16434,7 +16461,7 @@ not be used in advertising or otherwise to promote the sale, use or other
 dealings in these Data Files or Software without prior written
 authorization of the copyright holder.
 
-Text 248
+Text 249
 
 // Copyright 2015-2016 Brian Smith.
 //
@@ -16450,7 +16477,7 @@ Text 248
 // ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
 // OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
 
-Text 249
+Text 250
 
 MIT License
 
@@ -16474,7 +16501,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 250
+Text 251
 
 Copyright Mozilla Foundation
 
@@ -16502,7 +16529,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 251
+Text 252
 
 Copyright (c) 2014 The Rust Project Developers
 Copyright (c) 2018 Ashley Mannix, Christopher Armstrong, Dylan DPC, Hunar Roop Kahlon
@@ -16531,7 +16558,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 252
+Text 253
 
 # Third-party notices
 
@@ -16650,7 +16677,7 @@ Slack, GitLab, HubSpot, Salesforce, Zendesk, QuickBooks, ClickUp and PagerDuty a
 picture: their owners' terms don't let a third party use their marks for this without written permission (SOURCES.md
 says why). The names are their owners' trademarks.
 
-Text 253
+Text 254
 
 # Trademarks
 
@@ -16676,7 +16703,7 @@ The Sign in with Google button images in `app/src/assets/google/` are Google's s
 Google's sign-in branding guidelines. Google and the Google logo are trademarks of Google LLC. They aren't covered by
 this repository's AGPL licence; a fork that keeps Google sign-in must follow Google's guidelines itself.
 
-Text 254
+Text 255
 
 Copyright (C) 2016 by Marijn Haverbeke <marijn@haverbeke.berlin> and others
 
@@ -16698,7 +16725,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 255
+Text 256
 
 Copyright (c) 2018-2019 Sean McArthur
 
@@ -16720,7 +16747,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 256
+Text 257
 
                                  Apache License
                            Version 2.0, January 2004
@@ -16924,7 +16951,7 @@ Text 256
    See the License for the specific language governing permissions and
    limitations under the License.
 
-Text 257
+Text 258
 
 MIT License
 
@@ -16948,7 +16975,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 258
+Text 259
 
 Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
 Copyright (c) 2017-2021, The Gtk-rs Project Developers.
@@ -16971,7 +16998,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Text 259
+Text 260
 
 Copyright (c) 2016 Boucher, Antoni <bouanto@zoho.com>
 
@@ -16992,7 +17019,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Text 260
+Text 261
 
 # Community Data License Agreement - Permissive - Version 2.0
 
@@ -17056,7 +17083,7 @@ agreement.
 of Data, including for example machine learning models and models'
 insights.
 
-Text 261
+Text 262
 
 MIT License
 
@@ -17080,7 +17107,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 262
+Text 263
 
 Copyright (c) 2015-2018 The winapi-rs Developers
 
@@ -17102,7 +17129,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 263
+Text 264
 
 MIT License
 
@@ -17126,7 +17153,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 264
+Text 265
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -17148,7 +17175,7 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/window-vibrancy.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/window-vibrancy.git
 Creator: Person: Daniel Thompson-Yvetot
 
-Text 265
+Text 266
 
                                  Apache License
                            Version 2.0, January 2004
@@ -17352,7 +17379,7 @@ Text 265
    See the License for the specific language governing permissions and
    limitations under the License.
 
-Text 266
+Text 267
 
 Permission is hereby granted, free of charge, to any person obtaining
 a copy of this software and associated documentation files (the
@@ -17373,7 +17400,7 @@ LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
 OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
-Text 267
+Text 268
 
 Copyright (c) 2015 Igor Shaula
 
@@ -17395,7 +17422,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
 
-Text 268
+Text 269
 
 MIT License
 
@@ -17419,7 +17446,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 269
+Text 270
 
 SPDXVersion: SPDX-2.1
 DataLicense: CC0-1.0
@@ -17442,7 +17469,7 @@ PackageDownloadLocation: git+https://github.com/tauri-apps/wry.git
 PackageDownloadLocation: git+ssh://github.com/tauri-apps/wry.git
 Creator: Person: Daniel Thompson-Yvetot
 
-Text 270
+Text 271
 
 Copyright (c) 2024 Zeeshan Ali Khan & zbus contributors
 
@@ -17470,7 +17497,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 271
+Text 272
 
 Copyright (c) 2026 Zeeshan Ali Khan & zcheapstr contributors
 
@@ -17498,7 +17525,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 272
+Text 273
 
                                  Apache License
                            Version 2.0, January 2004
@@ -17702,7 +17729,7 @@ Text 272
    See the License for the specific language governing permissions and
    limitations under the License.
 
-Text 273
+Text 274
 
 Copyright 2019 The Fuchsia Authors.
 
@@ -17729,7 +17756,7 @@ THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 
-Text 274
+Text 275
 
 Copyright 2023 The Fuchsia Authors
 
@@ -17757,7 +17784,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 275
+Text 276
 
 Copyright (c) 2018-2026 The RustCrypto Project Developers
 
@@ -17785,7 +17812,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR
 IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
 DEALINGS IN THE SOFTWARE.
 
-Text 276
+Text 277
 
 The MIT License (MIT)
 
@@ -17809,7 +17836,7 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
-Text 277
+Text 278
 
 (C) 2024 Trifecta Tech Foundation
 

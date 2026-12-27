@@ -1,5 +1,5 @@
 import { useWindow } from "@vixentio/ui/window";
-import { BusyRing } from "@vixentio/ui";
+import { BusyRing, Button } from "@vixentio/ui";
 import { KeepInNotes } from "./GoalLinks.tsx";
 import { SentAttachments } from "./Attachments.tsx";
 import { ChevronRight, CircleCheck } from "lucide-react";
@@ -12,10 +12,12 @@ import { laneRows, rowKey } from "../model/findInLane.ts";
 import { agentLabel } from "../model/laneMessages.ts";
 import { replies } from "../model/replies.ts";
 import type { ChatItem } from "../model/thread.ts";
+import { plainLine } from "../model/markdown.ts";
 import { stepsTools, type Steps } from "../model/steps.ts";
 import { askedAbout, rowChanges, turnFilesWords, type RowChange } from "../model/toolRows.ts";
 import { findTurn, type TurnFile } from "../model/turns.ts";
 import { LiveReply, useReply } from "./LiveReply.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { Markdown, OwnWords } from "./Markdown.tsx";
 import { runAction } from "./RunInTerminal.tsx";
 import { Voice } from "./Voice.tsx";
@@ -28,10 +30,12 @@ import { RewindPanel, TurnTag } from "./Turns.tsx";
 import { EventWindow, FIND_RELEASE, FIND_REVEAL, StreamArea } from "./EventWindow.tsx";
 import { followsAfterScroll } from "./windowing.ts";
 import { usage } from "./usageRead.ts";
-import { useStore } from "./useStore.ts";
+import { toMessageBox } from "./messageBox.ts";
+import { useStoreValue } from "./useStore.ts";
 
-/** Keep following new messages only while the reader is at the end. */
-export function Stream({ children, follow = true }: { children: ReactNode; follow?: boolean }) {
+/** Keep following new messages only while the reader is at the end. `end`: when it changes, the person wrote what begins
+ *  something new, and the end comes into view wherever they were reading. */
+export function Stream({ children, follow = true, end }: { children: ReactNode; follow?: boolean; end?: number }) {
   const area = useRef<HTMLDivElement>(null);
   const following = useRef(true);
   // While find shows a match, the reader stays at it: new events don't pull them to the end (FindBar.tsx).
@@ -42,15 +46,27 @@ export function Stream({ children, follow = true }: { children: ReactNode; follo
   const content = useRef<HTMLDivElement>(null);
   // Where the stream was at its last scroll: a move up from there leaves the end (`followsAfterScroll`).
   const lastTop = useRef(0);
+  // How tall its area was then.
+  const room = useRef(0);
   // Keep the end in view, only while following (never while find holds the stream or the reader scrolled back).
   const scroll = useMemo(() => ({ area, following, pin: () => {
     const node = area.current;
-    if (node && followProp.current && following.current && !held.current) node.scrollTop = node.scrollHeight;
+    if (!node || !followProp.current || !following.current || held.current) return;
+    node.scrollTop = node.scrollHeight;
+    // Its scroll event comes a frame later, when the content may have grown again (the window is being resized): it isn't
+    // the reader moving either.
+    lastTop.current = node.scrollTop;
+    room.current = node.clientHeight;
   }, settled: () => {
     // The list moved the scroll itself (a reader's row put back): that isn't the reader moving.
     if (area.current) lastTop.current = area.current.scrollTop;
   } }), []);
-  useLayoutEffect(() => scroll.pin());
+  const begun = useRef(end);
+  useLayoutEffect(() => {
+    if (begun.current !== end) following.current = true;
+    begun.current = end;
+    scroll.pin();
+  });
   // Rows that grow after they're drawn (code highlighted late, a tool card opened, a window measured) don't render
   // the stream: its content's size changing re-pins it. WebKit has no scroll anchoring to do it.
   useEffect(() => {
@@ -95,8 +111,9 @@ export function Stream({ children, follow = true }: { children: ReactNode; follo
   return (
     <div className="relative min-h-0 flex-1 overflow-auto px-6 @4xl:px-10 [mask-image:linear-gradient(to_bottom,transparent,black_20px)]" ref={area} data-stream-area="" onScroll={({ currentTarget: area }) => {
       const top = area.scrollTop;
-      following.current = followsAfterScroll({ fromEnd: area.scrollHeight - area.clientHeight - top, top, lastTop: lastTop.current, held: held.current, following: following.current });
+      following.current = followsAfterScroll({ fromEnd: area.scrollHeight - area.clientHeight - top, top, lastTop: lastTop.current, held: held.current, following: following.current, follow: followProp.current, grew: area.clientHeight - room.current });
       lastTop.current = top;
+      room.current = area.clientHeight;
     }}>
       <div ref={content}><StreamArea value={scroll}>{children}</StreamArea></div>
     </div>
@@ -112,11 +129,11 @@ export { ToolRow } from "./ToolRows.tsx";
 
 /** The line a turn starts with: "Working for 16s" while it runs; "Worked for 6m 12s, 3 files, +21 −3" once it ends, with the
  *  files its checkpoint recorded under it. Its right end is the turn's place and its menu. */
-function WorkLine({ group, agent, thread, column, rowKey: key }: {
-  group: WorkGroup; agent: AgentKind; thread: string | null; column: RewindColumn; rowKey: string;
+function WorkLine({ group, agent, thread, column, rowKey: key, fold, numbered, stop }: {
+  group: WorkGroup; agent: AgentKind; thread: string | null; column: RewindColumn; rowKey: string; fold?: Fold; numbered?: boolean; stop?: () => void;
 }) {
-  const [state] = useStore();
-  const turn = thread && group.turn !== null ? findTurn(state.checkpoints[thread]?.turns, group.turn) : undefined;
+  const checkpoints = useStoreValue((state) => state.checkpoints);
+  const turn = thread && group.turn !== null ? findTurn(checkpoints[thread]?.turns, group.turn) : undefined;
   const win = useWindow();
   const [now, setNow] = useState(Date.now);
   useEffect(() => {
@@ -130,35 +147,46 @@ function WorkLine({ group, agent, thread, column, rowKey: key }: {
   // Only the turn's place (its checkpoint, no work of its own): the tag and its menu, quietly at the right.
   if (!words) return (
     <li data-key={key} data-find-skip="" data-no-anchor="" className="my-1 flex min-h-7 items-center justify-end text-[13px] text-fg-secondary">
-      {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} />}
+      {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} numbered={numbered} />}
     </li>
   );
   const files = turnFilesWords(turn);
   const said = files && turn ? (
     <span className="flex items-center gap-1.5 whitespace-nowrap">{words}, {files}{(turn.added > 0 || turn.removed > 0) && ","}<LineCounts added={turn.added} removed={turn.removed} /></span>
   ) : words;
+  // Of an earlier message only this line and the last words stand; what the agent did is under it, one press away.
+  if (fold) return (
+    <li data-key={key} data-find-skip="" aria-live="off" className="mt-1 mb-2 text-[13px] text-fg-secondary first:mt-0">
+      <button type="button" aria-expanded={fold.open} onClick={fold.toggle} className="-ml-1.5 flex min-h-7 items-center gap-1 rounded-row pr-2 pl-1.5 hover:bg-hover hover:text-fg">
+        {said}<ChevronRight size={14} aria-hidden className={`shrink-0 text-fg-tertiary transition-transform duration-150 motion-reduce:transition-none ${fold.open ? "rotate-90" : ""}`} />
+      </button>
+      {fold.open && thread && turn && turn.files.length > 0 && <TurnFiles thread={thread} turn={turn.number} files={turn.files} more={turn.filesChanged - turn.files.length} />}
+    </li>
+  );
   return (
-    <li data-key={key} data-find-skip="" data-no-anchor="" className="mt-4 mb-2 text-[13px] text-fg-secondary first:mt-0">
+    <li data-key={key} data-find-skip="" data-no-anchor="" aria-live="off" className="mt-4 mb-2 text-[13px] text-fg-secondary first:mt-0">
       <div className="mb-1 flex min-h-8 items-center gap-2 border-b border-hairline pb-1.5">
         <span className="flex h-7 items-center gap-2">
           {group.running && <BusyRing />}<span aria-hidden={group.running || undefined}>{said}</span>
           {group.running && <span className="sr-only">Working</span>}
         </span>
         {model && <span className="hidden min-w-0 truncate text-xs text-fg-tertiary @[34rem]:inline" title={model}>{writtenBy({ agent, model }, null)}</span>}
-        {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} filesSaid />}
+        {thread && group.turn !== null && <TurnTag thread={thread} number={group.turn} column={column} numbered={numbered} filesSaid />}
+        {group.running && stop && <Button size="sm" variant="plain" className="-mr-1.5 ml-auto shrink-0" title="Stop this. Everyone’s work stays as it is." onClick={(event) => { toMessageBox(event.currentTarget); stop(); }}>Stop</Button>}
       </div>
       {thread && turn && turn.files.length > 0 && <TurnFiles thread={thread} turn={turn.number} files={turn.files} more={turn.filesChanged - turn.files.length} />}
     </li>
   );
 }
 
+interface Fold { open: boolean; toggle: () => void }
 type Row = Exclude<ChatItem, Tool> | Steps | { kind: "rewind"; id: string; thread: string }
   | { kind: "work"; id: string; group: WorkGroup; thread: string | null } | { kind: "voice"; id: string; name: string | undefined };
 /** What a row of steps shows beside its calls: what its turn recorded for its edits, the rows in it the reader turned and
  *  the calls that wait for an answer. */
 interface StepsShown { changes: ReadonlyMap<string, RowChange>; opened: ReadonlySet<string>; asked: ReadonlySet<string> }
 type RowProps = { row: Row; active: boolean; lane: boolean; agent: AgentKind; enter: string; day: string;
-  open: boolean; toggle: (key: string) => void; thread: string | null; shown?: StepsShown };
+  open: boolean; toggle: (key: string) => void; thread: string | null; shown?: StepsShown; folds?: boolean; numbered?: boolean; stop?: () => void };
 
 const sameTools = (a: readonly Tool[], b: readonly Tool[]) => a.length === b.length && a.every((tool, index) => tool === b[index]);
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((each) => b.has(each));
@@ -169,7 +197,7 @@ const sameShown = (a?: StepsShown, b?: StepsShown) => a === b || (!!a && !!b && 
 
 /** A row changes only with its own item (steps: with their calls), so a new event redraws one row, not all. */
 function sameRow(a: RowProps, b: RowProps): boolean {
-  if (a.lane !== b.lane || a.agent !== b.agent || a.enter !== b.enter || a.day !== b.day || a.open !== b.open) return false;
+  if (a.lane !== b.lane || a.agent !== b.agent || a.enter !== b.enter || a.day !== b.day || a.open !== b.open || a.folds !== b.folds) return false;
   if (a.row.kind === "work" && b.row.kind === "work") {
     const [x, y] = [a.row.group, b.row.group];
     return x.running === y.running && x.started === y.started && x.ended === y.ended && x.answered === y.answered && x.steps === y.steps &&
@@ -182,7 +210,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
   return a.row === b.row;
 }
 
-const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, open, toggle, thread, shown }: RowProps) {
+const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, open, toggle, thread, shown, folds, numbered, stop }: RowProps) {
   const key = item.kind + item.id;
   switch (item.kind) {
     case "you": {
@@ -200,7 +228,7 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
           {/* What went with the words, over them: pictures as thumbnails, other files by name. The item's id begins
               with its thread's (model/thread.ts `itemID`), where Rust keeps the sent copies. */}
           {item.attachments && <SentAttachments items={item.attachments} thread={item.id.slice(0, 36)} />}
-          <div className="selectable talk-words whitespace-pre-wrap"><OwnWords text={item.text} /></div>
+          <LongMessage id={item.id}><div className="selectable talk-words whitespace-pre-wrap"><OwnWords text={item.text} /></div></LongMessage>
         </li>
       );
     }
@@ -216,12 +244,12 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
         </li>
       );
     case "steps":
-      return <li data-key={key} className={enter || undefined}><StepsRow steps={item} active={active} thread={thread} open={open} toggle={toggle} {...shown!} /></li>;
+      return <li data-key={key} aria-live="off" className={enter || undefined}><StepsRow steps={item} active={active} thread={thread} open={open} toggle={toggle} {...shown!} /></li>;
     case "question":
       return (
         <li data-key={key} className={"flex min-h-7 items-center gap-2 text-[13px] text-fg-secondary" + enter}>
           <CircleCheck size={14} aria-hidden className="shrink-0 text-fg-tertiary" />
-          <span className="shrink-0">{item.unanswered ? "Stopped before you answered" : "Answered"}</span><span className="min-w-0 truncate text-fg">{item.summary}</span>
+          <span className="shrink-0">{item.unanswered ? "Stopped before you answered" : "Answered"}</span><span className="min-w-0 truncate text-fg">{plainLine(item.summary)}</span>
         </li>
       );
     case "notice":
@@ -231,7 +259,7 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
       // Its end is said on its turn's work line (WorkLine); the row stays, drawing nothing, so the list keeps its place.
       return null;
     case "work":
-      return <WorkLine group={item.group} agent={agent} thread={item.thread} column={lane ? "lane" : "thread"} rowKey={key} />;
+      return <WorkLine group={item.group} agent={agent} thread={item.thread} column={lane ? "lane" : "thread"} rowKey={key} fold={folds ? { open, toggle: () => toggle(item.group.key) } : undefined} numbered={numbered} stop={stop} />;
     case "rewind":
       return <RewindPanel thread={item.thread} rowKey={key} />;
   }
@@ -249,14 +277,20 @@ function Writing({ of, name }: { of: string; name: string | null }) {
 /** `voice`: the name the agent's words stand under (an agent of several, by its work); absent, Vix Code. `continued`: words
  *  of the same voice stand right above, so its first line needs no name. `writing`: the lane whose message, while its agent
  *  writes it, stands after the last row. */
-export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false, writing }: {
+export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false, writing, folds = false, numbered = true, stop }: {
   items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind; voice?: string; continued?: boolean; writing?: string;
+  /** What came of an earlier message: each turn is its line and its last words, until the person opens it. */
+  folds?: boolean;
+  /** Whether a turn says its number: not in a conversation with Vix Code, where an agent's turns aren't the person's messages. */
+  numbered?: boolean;
+  /** Stops the turn that is running, where nothing else beside the conversation does. */
+  stop?: () => void;
 }) {
   // Rewind to here's confirmation or result, once: in the column it was asked from, under the turn's own divider.
-  const [state] = useStore();
+  const checkpoints = useStoreValue((state) => state.checkpoints);
   const checkpointed = items.find((item) => item.kind === "turn");
   const dividers = items.flatMap((item) => item.kind === "turn" ? [item.number] : []);
-  const spot = checkpointed?.kind === "turn" ? rewindSpot(state.checkpoints[checkpointed.thread], lane ? "lane" : "thread", dividers) : null;
+  const spot = checkpointed?.kind === "turn" ? rewindSpot(checkpoints[checkpointed.thread], lane ? "lane" : "thread", dividers) : null;
   const panel: Row | null = checkpointed?.kind === "turn" ? { kind: "rewind", id: "", thread: checkpointed.thread } : null;
   const thread = checkpointed?.kind === "turn" ? checkpointed.thread : null;
   // The rows the person turned: a line of steps, a step in it.
@@ -279,22 +313,25 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   // What each ended turn recorded for the files its steps edited.
   const changes = new Map<string, RowChange>();
   groups.forEach((group, index) => {
-    const turn = thread && group.turn !== null ? findTurn(state.checkpoints[thread]?.turns, group.turn) : undefined;
+    const turn = thread && group.turn !== null ? findTurn(checkpoints[thread]?.turns, group.turn) : undefined;
     if (!turn) return;
     const edits = shown.slice(group.at, groups[index + 1]?.at).flatMap((row) => row.kind === "steps" ? row.rows : [])
       .flatMap((step) => step.kind === "tool" ? [{ key: rowKey(step), summary: step.summary }] : []);
     for (const [key, change] of rowChanges(edits, turn)) changes.set(key, change);
   });
   // Find goes to a match inside folded steps: open the line and the reads in it, so there's something to go to.
-  const latest = useRef(shown);
-  latest.current = shown;
+  const latest = useRef({ shown, groups, folds });
+  latest.current = { shown, groups, folds };
   useEffect(() => {
     const area = stream?.area.current;
     if (!area) return;
     const reveal = (event: Event) => {
       const key = (event as CustomEvent<string>).detail;
-      const steps = latest.current.find((row) => row.kind === "steps" && rowKey(row) === key);
+      const { shown, groups, folds } = latest.current;
+      const at = shown.findIndex((row) => rowKey(row) === key), steps = shown[at];
+      const turn = folds ? groups.findLast((group) => group.at <= at) : undefined;
       if (steps?.kind === "steps") setOpened((now) => new Set([...now, key, ...steps.rows.flatMap((row) => row.kind === "reads" ? [rowKey(row)] : [])]));
+      if (at >= 0 && turn) setOpened((now) => new Set([...now, turn.key]));
     };
     area.addEventListener(FIND_REVEAL, reveal);
     return () => area.removeEventListener(FIND_REVEAL, reveal);
@@ -309,6 +346,13 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   const lastShownAtOpen = fresh.lastIndexOf(false);
   // The agent's name, once over everything it says and does between two messages of someone else.
   let speaking = continued;
+  // Of a turn that folds, everything but its last words and what went wrong.
+  const folded = new Set(!folds ? [] : groups.filter(({ key }) => !opened.has(key)).flatMap(({ at }) => {
+    const ends = shown.findIndex((row, index) => index >= at && (row.kind === "you" || row.kind === "turn"));
+    const turn = shown.map((row, index) => ({ row, index })).slice(at, ends < 0 ? undefined : ends);
+    const last = turn.findLast(({ row }) => row.kind === "agent");
+    return turn.filter(({ row, index }) => index !== last?.index && !(row.kind === "notice" && row.tone === "failed")).map(({ index }) => index);
+  }));
   shown.forEach((item, index) => {
     if (item.kind === "you") speaking = false;
     else if (!speaking && item.kind !== "turn") {
@@ -319,8 +363,9 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
     while (next < groups.length && groups[next]!.at === index) {
       const group = groups[next++]!;
       // Its key is the group's own ("work" and its first row's key), so it keeps its place as the turn grows.
-      rows.push({ ...base, row: { kind: "work", id: group.key.slice("work".length), group, thread }, enter: "" });
+      if (!folds || group.answered) rows.push({ ...base, row: { kind: "work", id: group.key.slice("work".length), group, thread }, enter: "", numbered, ...(group.running && stop ? { stop } : {}), ...(folds ? { folds, open: opened.has(group.key) } : {}) });
     }
+    if (folded.has(index)) return;
     const key = rowKey(item);
     if (item.kind === "steps") {
       const keys = item.rows.map(rowKey);

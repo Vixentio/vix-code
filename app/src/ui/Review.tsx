@@ -1,6 +1,6 @@
 import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, OBJECT, PaneTabs, Select, StatusDot } from "@vixentio/ui";
-import { CornerDownLeft, ExternalLink, GitBranch, GitPullRequest, ListChecks, Pencil, RefreshCw } from "lucide-react";
+import { ChevronDown, CornerDownLeft, ExternalLink, GitBranch, GitPullRequest, ListChecks, Pencil, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { keptReverts, pendingRevert } from "../checkpointStore.ts";
@@ -13,7 +13,8 @@ import { moveOffer } from "../model/pullStack.ts";
 import { mergePlace, pullName, pullTitle } from "../model/mergeRequest.ts";
 import { delivered, pushOnlyHost, siteName, siteOf } from "../model/pushOnly.ts";
 import { isScratch } from "../model/projectGroups.ts";
-import { needsYouItems, type Request } from "../model/request.ts";
+import { beingPlanned, needsYouItems, type Lane, type Request } from "../model/request.ts";
+import { taskTitle } from "../model/requestTasks.ts";
 import { openThreads, reviewSteer } from "../model/pullPage.ts";
 import { laneNow, pullLane } from "../model/shipIt.ts";
 import { PullOrder, startedFrom, StartNext } from "./PullOrder.tsx";
@@ -83,7 +84,9 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
   const pairs = !!state.laneConflicts[id]?.found?.conflicts.length;
   const joinError = state.laneConflicts[id]?.error;
   const review = useLocalReview(request);
-  const addable = followUpReady(publication) && !settling && !questions.length && !reverted && !review.held;
+  // What comes of the person's newest message belongs to this work too.
+  const planned = beingPlanned(request);
+  const addable = !planned && (followUpReady(publication) && !settling && !questions.length && !reverted && !review.held);
   const words = followUpWords(publication);
   // Words that aren't rewritten when a file is left out: the title, and a description the person wrote.
   const hints = locked || nothing ? [] : toCheck(title, request.described?.body === undefined ? null : request.described.leftOut ?? [],
@@ -268,6 +271,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
         {!locked && !withheld && !site && (
           <Checkbox className="mr-auto text-fg-secondary hover:text-fg" checked={draft} onChange={(event) => store.editPublication(id, { draft: event.target.checked })} label="Create as draft" />
         )}
+        {planned && <p role="status" className="mr-auto min-w-0 text-fg-secondary">Publish waits for the plan of your newest message.</p>}
         {pullRequest ? <>
           {words && <p role="status" className="min-w-0 basis-full text-fg-secondary">{words}</p>}
           {!!publication.merge?.conflicts.length && !conflicts && (
@@ -299,8 +303,8 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
             </Button>
           )}
         </> : (
-          <Button variant={status === "ready" && !nothing && !questions.length && !unsettled && !review.held ? "primary" : "quiet"}
-            disabled={nothing || reverted || unsettled || review.held || status !== "ready" || !title.trim() || !!questions.length}
+          <Button variant={status === "ready" && !planned && !nothing && !questions.length && !unsettled && !review.held ? "primary" : "quiet"}
+            disabled={planned || nothing || reverted || unsettled || review.held || status !== "ready" || !title.trim() || !!questions.length}
             onClick={() => void store.publish(id)}>
             {site ? <><GitBranch size={14} />Push the branch to {site}</> : <><GitPullRequest size={14} />Publish {noun}</>}
           </Button>
@@ -322,6 +326,10 @@ function Changes({ request, publication, actions }: Props & { actions?: ReactNod
   const combined = wrote.length > 1 && files !== undefined;
   const comparing = !whole && selected && state.checkpoints[selected.threadId]?.scope === "base";
   const scope = { whole, onWhole: setWhole, lane: selected?.thread && !selected.thread.cloud ? selected.threadId : null };
+  const many = lanes.length > 4;
+  // An agent on its own is named after its program, which says nothing in a list with others: what it was asked does.
+  const called = (lane: Lane) => (/(?:^|-)main$/u.test(lane.id) ? taskTitle(request, lane) : lane.name);
+  const choose = (threadId: string) => { setWhole(false); store.follow(request.id, threadId); };
   const pullUrl = publication.pullRequest?.url ?? null;
   const { page } = usePullPage(pullUrl);
   // On another base the same files read differently: proof and diff are read again.
@@ -329,11 +337,19 @@ function Changes({ request, publication, actions }: Props & { actions?: ReactNod
   return (
     <section className="flex h-full flex-col @container" aria-label="Changes by agent">
       {/* A pane's strip: one tab per agent that wrote (its mark and name), the request's file count at the right. In a
-          narrow pane the agents' names keep the room: the count hides and Thread shows only its arrow. */}
+          narrow pane the agents' names keep the room: the count hides and Thread shows only its arrow. A conversation that
+          went on has more agents than tabs with readable names fit: then it's one list. */}
       {selected && (
-        <PaneTabs label="Changes by agent" value={selected.threadId}
-          onChange={(threadId) => { setWhole(false); store.follow(request.id, threadId); }}
-          tabs={lanes.map((lane) => ({
+        <PaneTabs label="Changes by agent" value={selected.threadId} onChange={choose}
+          leading={many && (
+            <span className="flex min-w-0 items-center pl-2.5">
+              <Select label="Whose changes" value={selected.threadId} onChange={choose} width="w-64"
+                triggerClassName="flex h-7 min-w-0 items-center gap-1.5 rounded-control px-2 text-[13px] font-medium text-fg hover:bg-hover"
+                trigger={<><span className="min-w-0 truncate">{called(selected)}</span><span className="shrink-0 font-normal text-fg-tertiary tabular-nums">{lanes.indexOf(selected) + 1} of {lanes.length}</span><ChevronDown size={12} aria-hidden className="shrink-0" /></>}
+                options={lanes.map((lane) => ({ value: lane.threadId, label: called(lane) }))} />
+            </span>
+          )}
+          tabs={many ? [] : lanes.map((lane) => ({
             value: lane.threadId,
             label: lane.name,
             title: lane.thread?.task ? `${lane.name} · ${lane.thread.task.files} ${lane.thread.task.files === 1 ? "file" : "files"}` : lane.name,

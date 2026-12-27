@@ -13,7 +13,7 @@ import { agentWords } from "./agentWords.ts";
 import { toolLine } from "./toolLine.ts";
 import { agentKindOf, agentVoice, DEFAULT_AGENT, type AgentKind } from "./agents.ts";
 import { parseChoice, type LaneChoice } from "./laneOptions.ts";
-import { cleanName, NOTES_LIMIT, PLAN_BEFORE, TOLD_KEPT, type Request, type Lane, type RequestPhase } from "./request.ts";
+import { cleanName, NOTES_LIMIT, PLAN_BEFORE, TOLD_KEPT, type Request, type Turn, type Lane, type RequestPhase } from "./request.ts";
 import { copyBranch, duration, failedStart, idOf, isRunning, itemID, savedSender, taskInfo, timestamp, type ChatItem, type TaskInfo, type Thread } from "./thread.ts";
 import { restoredQueue } from "./queue.ts";
 import { parseIssueRef } from "./issues.ts";
@@ -27,7 +27,8 @@ import { keptUsage, reviewCostsOf } from "./usage.ts";
 import { archivedOf } from "./workspaces.ts";
 import { delivered } from "./pushOnly.ts";
 import { withoutResult } from "./toolResults.ts";
-import { savedFinish } from "./finish.ts";
+import { savedFinish, VERSION_ROOM } from "./finish.ts";
+import type { Exchange, GoesOn } from "./exchange.ts";
 
 export const SNAPSHOT_VERSION = 1;
 
@@ -221,7 +222,7 @@ function savedThread(value: unknown, now: number): Thread | null {
   const earlier = typeof raw.earlier === "number" && Number.isSafeInteger(raw.earlier) && raw.earlier > 0 ? raw.earlier : 0;
   const task = object(raw.task);
   const agent = agentKindOf(raw.agent);
-  const { agent: _agent, branch, turnStartedAt, forkWaiting: _waiting, earlier: _earlier, todos: _todos, background: _background, creating: _creating, memoryPass: _memoryPass, summarising: _summarising, setupLog: _setupLog, again: _again, ...rest } = raw as unknown as Thread;
+  const { agent: _agent, branch, turnStartedAt, forkWaiting: _waiting, earlier: _earlier, todos: _todos, background: _background, creating: _creating, memoryPass: _memoryPass, summarising: _summarising, setupLog: _setupLog, again: _again, wroteAt: _wrote, ...rest } = raw as unknown as Thread;
   return {
     ...rest,
     ...restoredWork(raw.todos, raw.background),
@@ -229,6 +230,7 @@ function savedThread(value: unknown, now: number): Thread | null {
     ...(raw.forkWaiting === true && !task ? { forkWaiting: true } : {}),
     ...copyBranch(branch),
     ...(typeof turnStartedAt === "number" && Number.isFinite(turnStartedAt) ? { turnStartedAt } : {}),
+    ...(typeof raw.wroteAt === "number" && Number.isFinite(raw.wroteAt) ? { wroteAt: raw.wroteAt } : {}),
     ...(agent && agent !== DEFAULT_AGENT ? { agent } : {}),
     id,
     projectId: text(raw.projectId, 64),
@@ -248,7 +250,7 @@ function savedLane(value: unknown, now: number): Lane | null {
   const threadId = idOf(raw?.threadId);
   if (!raw || !threadId || typeof raw.id !== "string" || typeof raw.name !== "string") return null;
   // Queued follow-ups come back held: nothing is sent on launch.
-  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, told: _told, leftOut: _leftOut, retried: _retried, replaced: _replaced, counted: _counted, holds: _holds, asked: _asked, attached: _attached, ...lane } = raw as unknown as Lane;
+  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, told: _told, leftOut: _leftOut, retried: _retried, replaced: _replaced, counted: _counted, holds: _holds, asked: _asked, attached: _attached, exchange: _exchange, finished: _finished, ...lane } = raw as unknown as Lane;
   const attached = savedAttachments(raw.attached);
   const queued = restoredQueue(raw.queued);
   const usage = keptUsage(raw.usage);
@@ -264,17 +266,66 @@ function savedLane(value: unknown, now: number): Lane | null {
     dependsOnLaneIds: strings(raw.dependsOnLaneIds),
     ...(typeof raw.task === "string" && raw.task ? { task: text(raw.task, 80) } : {}),
     ...(strings(raw.told).length ? { told: strings(raw.told).slice(-TOLD_KEPT).map((words) => text(words, 4_000)) } : {}),
-    ...(raw.leftOut === true ? { leftOut: true } : {}),
+    ...(raw.leftOut === true || raw.leftOut === "stopped" ? { leftOut: raw.leftOut } : {}),
+    ...(place(raw.exchange) ? { exchange: raw.exchange as number } : {}),
+    ...(raw.finished === true ? { finished: true } : {}),
     ...(raw.retried === true ? { retried: true } : {}),
     ...(raw.replaced === true ? { replaced: true } : {}),
     ...(raw.counted === true ? { counted: true } : {}),
-    ...(typeof raw.holds === "string" ? { holds: text(raw.holds, 4_000) } : {}),
+    ...(typeof raw.holds === "string" ? { holds: text(raw.holds, VERSION_ROOM) } : {}),
     ...(typeof raw.asked === "string" && raw.asked ? { asked: text(raw.asked, 20_000) } : {}),
     ...(attached ? { attached } : {}),
     areas: strings(raw.areas),
     started: raw.started === true,
     thread: raw.thread ? savedThread(raw.thread, now) : null,
   };
+}
+
+/** A place in a request's exchanges, after its first. */
+const place = (value: unknown): boolean => Number.isSafeInteger(value) && (value as number) > 0;
+
+/** The earlier agents that worked on an exchange, with what each had changed by then. */
+const savedGoesOn = (value: unknown): GoesOn[] => (Array.isArray(value) ? value : []).flatMap((each) => {
+  const lane = object(each), thread = idOf(lane?.thread);
+  return thread ? [{ thread, files: finite(lane!.files, 0), added: finite(lane!.added, 0), removed: finite(lane!.removed, 0), ...(typeof lane!.since === "number" ? { since: finite(lane!.since, 0) } : {}) }] : [];
+});
+
+/** What was said for a message before its agents began. */
+function savedTurns(value: unknown, now: number): Pick<Request, "turns"> {
+  const turns = (Array.isArray(value) ? value : []).flatMap((each): Turn[] => {
+    const turn = object(each);
+    return turn && (turn.by === "you" || turn.by === "app") && typeof turn.text === "string" ? [{ by: turn.by, text: turn.text.slice(0, 20_000), at: finite(turn.at, now) }] : [];
+  });
+  return turns.length > 1 ? { turns } : {};
+}
+
+/** A task as an exchange kept it when it ended. */
+function savedExchange(value: unknown, now: number): Exchange | null {
+  const raw = object(value);
+  if (!raw || typeof raw.instruction !== "string") return null;
+  const at = finite(raw.at, now), attachments = savedAttachments(raw.attachments), finish = savedFinish(raw.finish), plan = parseHerePlan(raw.herePlan), said = object(raw.said);
+  const lanes = (Array.isArray(raw.lanes) ? raw.lanes : []).flatMap((each) => {
+    const lane = object(each), thread = idOf(lane?.thread), task = object(lane?.task);
+    return thread ? [{ thread, task: task ? taskInfo(task) : null, ...(typeof lane?.started === "boolean" ? { started: lane.started } : {}), ...(lane?.leftOut === true || lane?.leftOut === "stopped" ? { leftOut: lane.leftOut as true | "stopped" } : {}) }] : [];
+  });
+  const goesOn = savedGoesOn(raw.goesOn);
+  return {
+    at, endedAt: finite(raw.endedAt, at), instruction: raw.instruction.slice(0, 20_000), ...savedTurns(raw.turns, at), ...(attachments ? { attachments } : {}),
+    phase: raw.phase === "active" || raw.phase === "failed" ? raw.phase : "cancelled",
+    proposal: (raw.proposal ?? null) as Exchange["proposal"], ...(timestamp(raw.proposalAt).at !== undefined ? { proposalAt: raw.proposalAt as number } : {}),
+    planError: (raw.planError ?? null) as Exchange["planError"], ...(plan ? { herePlan: plan } : {}), lanes, ...(goesOn.length ? { goesOn } : {}), ...(finish ? { finish } : {}),
+    ...(said ? { said: { lead: text(said.lead, 200), words: text(said.words, 4_000) } } : {}), ...(raw.changed === true ? { changed: true } : {}), ...(raw.out === true ? { out: true } : {}), ...(raw.cut === true ? { cut: true } : {}),
+  };
+}
+
+/** What a request keeps of its earlier messages, and of its newest since. One that can't be read back whole would put the
+ *  agents under the wrong message, so then the request is one conversation, as before there were any. */
+function savedExchanges(raw: Record<string, unknown>, now: number): Pick<Request, "exchanges" | "askedAt" | "goesOn" | "candidate"> {
+  const all = Array.isArray(raw.exchanges) ? raw.exchanges.map((each) => savedExchange(each, now)) : [];
+  if (!all.length || all.some((each) => !each)) return {};
+  const goesOn = savedGoesOn(raw.goesOn);
+  const candidate = object(raw.candidate), app = idOf(candidate?.app);
+  return { exchanges: all as Exchange[], askedAt: finite(raw.askedAt, now), ...(goesOn.length ? { goesOn } : {}), ...(app ? { candidate: { app, of: text(candidate!.of, VERSION_ROOM) } } : {}) };
 }
 
 /** What the person wrote of the pull request, checked. */
@@ -297,7 +348,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
   if (lanes.some((lane) => !lane)) return null;
   const phase = PHASES.has(raw.phase as RequestPhase) ? (raw.phase as RequestPhase) : "active";
   const followed = idOf(raw.followed);
-  const { proposalAt, forkedFrom: _from, planBefore: _before, attachments: _attached, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, ...rest } = raw as unknown as Request;
+  const { proposalAt, forkedFrom: _from, planBefore: _before, attachments: _attached, turns: _turns, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, exchanges: _exchanges, askedAt: _asked, goesOn: _on, candidate: _candidate, ...rest } = raw as unknown as Request;
   const race = parseRace(raw.race, lanes.map((lane) => lane!.id));
   // A coordinator that ran when the app closed ran in the engine that closed with it: it comes back stopped.
   const coordinator = parseCoordinator(raw.coordinator, now);
@@ -321,6 +372,8 @@ export function parseSaved(value: unknown, now: number): Request | null {
     ...(raw.talks === true ? { talks: true } : {}),
     ...(raw.app === true ? { app: true } : {}),
     ...(finish ? { finish } : {}),
+    ...savedExchanges(raw, now),
+    ...savedTurns(raw.turns, now),
     ...(timestamp(seenAt).at !== undefined ? { seenAt } : {}),
     ...(archived ? { archived } : {}),
     ...(issue ? { issue } : {}),
@@ -444,14 +497,6 @@ export function stoppedWithEngine(lane: Thread): Thread {
   if (!thread.task) return { ...thread, stopping: false, items: [...items, notice("failed", ENGINE_STOPPED_BEFORE_START)] };
   const task = { ...thread.task, state: "interrupted", status: "stopped", attention: null };
   return { ...thread, stopping: false, task, items: [...items, notice("info", ENGINE_STOPPED)] };
-}
-
-/** True when a local lane stopped mid-turn and can go on with a follow-up (`thread.resume`). `plans`: so can one whose plan
- *  was cancelled, which the words make anew (the engine's `plans2`). */
-export function resumable(lane: Pick<Lane, "gone" | "thread" | "cloud">, plans = false): boolean {
-  const task = lane.thread?.task;
-  return !lane.gone && !lane.cloud && !lane.thread?.cloud && !!task &&
-    (task.isDraft ? plans && task.state === "cancelled" : task.state === "interrupted" || task.state === "cancelled");
 }
 
 /** What Remove request deletes and what it leaves, in plain words for the confirmation. */

@@ -6,6 +6,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 
 import { proof as engineProof, threads as engineThreads } from "../ipc.ts";
 import { changedFiles } from "../model/diff.ts";
+import { exchangeAt, lastChange } from "../model/exchange.ts";
 import { finishOf, passSays, report, verdicts } from "../model/finish.ts";
 import { oneList, oneOfEach, overviews, type Overview } from "../model/oneChange.ts";
 import { CHECK_WORDS, checksNote, checkTone, pictureSource, shownPictures } from "../model/proof.ts";
@@ -27,11 +28,13 @@ const HEADING = "mb-2 text-xs font-medium text-fg-tertiary";
 export function FinishedWork({ request, title, onReview }: { request: Request; title: string; onReview: () => void }) {
   const [, store] = useStore();
   // Several agents' work was put together and checked as one: that is what counts, then each one's first words.
-  const parts = wrapUp(request);
-  const whole = parts && report(request);
-  const finish = parts ? finishOf(request) : undefined;
-  const pass = whole?.passWords ? passSays(request) : "";
-  const said = parts?.filter(({ lane }) => !pass || lane !== finish?.by) ?? overviews(request);
+  // What came of the last message that changed something; the files, the app and Review are of all the work.
+  const view = exchangeAt(request, lastChange(request));
+  const parts = wrapUp(view);
+  const whole = parts && report(view);
+  const finish = parts || view.lanes.length === 1 ? finishOf(view) : undefined;
+  const pass = whole?.passWords ? passSays(view) : "";
+  const said = parts?.filter(({ lane }) => !pass || lane !== finish?.by) ?? overviews(view);
   const files = useFiles(request);
   const proofs = useProofs(request, true);
   const [all, setAll] = useState(false);
@@ -48,10 +51,10 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
     <h2 className="selectable text-[20px] leading-7 font-semibold tracking-[-0.01em] wrap-anywhere">{title}</h2>
     <div className="mt-6 flex flex-col gap-8">
       <section aria-label="What happened" className="flex flex-col gap-5">
-        {whole && <p className="selectable"><strong className="font-semibold">{whole.lead}</strong> {whole.words}</p>}
+        {whole && <p className="selectable whitespace-pre-line"><strong className="font-semibold">{whole.lead}</strong> {whole.words}</p>}
         {pass && <Words said={{ lane: "", name: "", text: pass }} named={false} />}
         {said.map((each) => <Words key={each.lane} said={each} named={said.length > 1} />)}
-        {!said.length && <p className="text-fg-secondary">The agent finished without a summary. Its files are below.</p>}
+        {!said.length && !whole && <p className="text-fg-secondary">The agent finished without a summary. Its files are below.</p>}
       </section>
       <Pictures request={request} proofs={proofs} />
       {files.length > 0 && (

@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { canGoOnWithout } from "../src/model/finish.ts";
-import { laneStateWord, needsYouItems, orderLanes } from "../src/model/request.ts";
+import { laneStateWord, needsYouItems, orderLanes, resumable } from "../src/model/request.ts";
 import { requestProgress } from "../src/model/requestProgress.ts";
-import { orphanRequest, parseListed, parseSaved, QUIT, reconcileLane, RESTARTED, resumable, snapshotOf, type Snapshot } from "../src/model/restore.ts";
+import { orphanRequest, parseListed, parseSaved, QUIT, reconcileLane, RESTARTED, snapshotOf, type Snapshot } from "../src/model/restore.ts";
 import { THIS_HOST } from "../src/model/words.ts";
 import { createStore, type Ports } from "../src/store.ts";
 
@@ -171,6 +171,28 @@ test("an open question is kept when the engine still waits on it", async () => {
   const items = store.get().threads[T1]!.items;
   assert.deepEqual(items.filter((item) => item.kind === "question").map((item) => item.kind === "question" && item.resolved), [false]);
   assert.ok(!items.some((item) => item.kind === "notice"));
+});
+
+test("what an agent's turns changed is there again after the app was reopened, for the conversation that is open", async () => {
+  const snapshot = await savedWindow();
+  const turns = { turns: [{ number: 1, base: 0, at: "2026-12-18T10:00:00Z", state: "current", files: [], filesChanged: 3, added: 126, removed: 0, truncated: true }], current: 1, reason: null };
+  const open = async (...lanes: Record<string, unknown>[]) => {
+    const asked: string[] = [];
+    const store = createStore(ports({
+      restoreRequests: async () => ({ saved: snapshot, lanes: { [T1]: lanes.shift() } }),
+      checkpoints: { turns: async (thread: string) => { asked.push(thread); return turns; } } as never,
+    }));
+    await store.load();
+    while (lanes.length) await store.restore();
+    await wait(5);
+    assert.equal(store.get().checkpoints[T1]?.turns?.turns[0]?.filesChanged, 3);
+    store.show({ kind: "new" });
+    store.show({ kind: "thread", id: T1 });
+    assert.deepEqual(asked, [T1], "asked once");
+  };
+  await open(live("cancelled", "stopped"));
+  // The app is open before its engine is: it doesn't know the agent yet, and says so.
+  await open({ status: "unknown" }, live("cancelled", "stopped"));
 });
 
 test("a lane the engine no longer has stays readable as gone, and Remove asks first, then deletes what's on this Mac", async () => {

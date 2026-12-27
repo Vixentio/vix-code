@@ -6,9 +6,9 @@ import { test } from "node:test";
 
 import { attentionOf } from "../src/attentionLink.ts";
 import { botStateWord, parseLocalBot, recentRuns, markerText } from "../src/model/localBots.ts";
-import { laneStateWord } from "../src/model/request.ts";
+import { laneStateWord, resumable } from "../src/model/request.ts";
 import { SIDE_ENGINE_STOPPED } from "../src/model/laneControls.ts";
-import { ENGINE_STOPPED, parseSaved, QUIT, RESTARTED, resumable, stoppedWithEngine, type Snapshot } from "../src/model/restore.ts";
+import { ENGINE_STOPPED, parseSaved, QUIT, RESTARTED, stoppedWithEngine, type Snapshot } from "../src/model/restore.ts";
 import { itemID, newThread } from "../src/model/thread.ts";
 import { createStore, type Ports } from "../src/store.ts";
 import { laneFacts } from "../src/ui/selectors.ts";

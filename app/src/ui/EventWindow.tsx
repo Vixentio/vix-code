@@ -104,6 +104,8 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
       const rect = el.getBoundingClientRect();
       // A row whose key follows the rows under it (a turn's work line is keyed by its first row) can't hold a place:
       // the row after it does.
+      // One below what the reader sees holds nothing: another list of the stream is what they read.
+      if (key && rect.top >= areaTop + area.clientHeight) break;
       if (key && rect.bottom > areaTop && !(el as HTMLElement).hasAttribute("data-no-anchor")) { anchor.current = { key, offset: rect.top - areaTop }; return; }
     }
     anchor.current = null;
@@ -143,8 +145,11 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
       if (rowKey !== undefined && next) {
         const height = (next.offsetTop - marginTop(next)) - (el.offsetTop - marginTop(el));
         if (Math.abs((measured.current.get(rowKey) ?? -1) - height) > 1) { measured.current.set(rowKey, height); changed = true; }
-        el.setAttribute("aria-posinset", String(cursor + 1));
-        el.setAttribute("aria-setsize", String(keys.length));
+        // Only a list some of which isn't drawn has to say where its rows are in it.
+        if (keys.length > WINDOW_FROM) {
+          el.setAttribute("aria-posinset", String(cursor + 1));
+          el.setAttribute("aria-setsize", String(keys.length));
+        }
       }
       el = next;
     }

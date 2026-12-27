@@ -65,7 +65,7 @@ const REVIEW_SCOPES: [&str; 4] = ["turn", "agent", "whole", "base"];
 /// The engine answers once it has the change and the agent can run (a whole request is integrated first).
 const REVIEW_DEADLINE: Option<Duration> = Some(Duration::from_secs(120));
 
-/// `thread.review`'s params, checked before the engine sees them: a known scope, a turn with `turn`, one to nine
+/// `thread.review`'s params, checked before the engine sees them: a known scope, a turn with `turn`, the
 /// distinct writers with `whole` (the thread among them), short preferences. A base comparison is never the webview's:
 /// Rust adds it from the lane's copy (`base_diff::review_changes`).
 pub(crate) fn review_params(
@@ -522,8 +522,8 @@ pub(crate) mod tests {
             json!({ "thread": thread, "scope": "base" })
         );
         review_params(thread, "agent", None, None, Some(&"é".repeat(PREFERENCES_CHARS))).unwrap();
-        // Eight agents and the one that settles what they made; a tenth is nobody's request.
-        let mut writers: Vec<_> = (1..9).map(|_| Uuid::new_v4()).chain([thread]).collect();
+        // As many as a request has; one more is nobody's request.
+        let mut writers: Vec<_> = (1..REQUEST_LANES).map(|_| Uuid::new_v4()).chain([thread]).collect();
         review_params(thread, "whole", None, Some(&writers), None).unwrap();
         writers.push(Uuid::new_v4());
         for refused in [

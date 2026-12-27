@@ -29,6 +29,7 @@ import { COMPOSER_CONTROL, Composer } from "./Composer.tsx";
 import { DiffLines } from "./DiffLines.tsx";
 import { useDialogFocus } from "./dialogFocus.ts";
 import { MessageTime, Stream, ToolRow } from "./Events.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { InlineMarkdown, Markdown, OwnWords, useCopy } from "./Markdown.tsx";
 import { TreeItem, useFold } from "./Tree.tsx";
 import { rowName } from "./treeKeys.ts";
@@ -305,7 +306,7 @@ function Conversation({ request, on, host }: { request: RemoteRequest; on: boole
 function Row({ item, active, first }: { item: ChatItem; active: boolean; first: boolean }) {
   switch (item.kind) {
     case "you": return (
-      <li className="not-first:mt-3"><Voice you at={item.at} /><div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap"><OwnWords text={item.text} /></div></li>
+      <li className="not-first:mt-3"><Voice you at={item.at} /><LongMessage id={item.id}><div className="selectable text-[14px] leading-[22px] whitespace-pre-wrap"><OwnWords text={item.text} /></div></LongMessage></li>
     );
     case "agent": return <li>{first && <Voice />}<span className="sr-only"><MessageTime at={item.at} /></span><Markdown className="selectable md-talk" text={item.text} /></li>;
     case "tool": return <li>{first && <Voice />}<ToolRow tool={item} active={active} /></li>;

@@ -131,8 +131,9 @@ export function turnLine(turn: Turn, time: (at: number) => string = timeOfDay): 
 }
 
 /** The turn's words on its work line, its time left to the title: "Turn 9 · no file changes". */
-export function turnTag(turn: Turn): string {
-  return `Turn ${turn.number} · ${turn.filesChanged ? plural(turn.filesChanged, "file") : "no file changes"}`;
+export function turnTag(turn: Turn, say = { files: true, number: true }): string {
+  const files = turn.filesChanged ? plural(turn.filesChanged, "file") : say.number ? "no file changes" : "No file changes";
+  return [say.number && `Turn ${turn.number}`, say.files && files].filter(Boolean).join(" · ");
 }
 
 export function findTurn(lane: LaneTurns | undefined, number: number): Turn | undefined {

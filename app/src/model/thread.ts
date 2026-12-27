@@ -83,8 +83,9 @@ export interface Thread {
   turnStartedAt?: number;
   task: TaskInfo | null;
   items: ChatItem[];
-  /** Files the agent wrote, newest last. */
+  /** Files the agent wrote, newest last, and when it last wrote one. */
   written: string[];
+  wroteAt?: number;
   /** Set while Stop is on its way. */
   stopping: boolean;
   /** Its run failed and the engine was asked to take it up again: nobody is called for the failure until it answers. */
@@ -277,12 +278,13 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
     case "thread.filesWritten": {
       const paths = Array.isArray(params.paths) ? params.paths.map((p) => text(p, 1024)).filter(Boolean) : [];
       const written = [...thread.written.filter((p) => !paths.includes(p)), ...paths].slice(-200);
-      return { ...touched, written };
+      return { ...touched, written, wroteAt: time.at ?? now };
     }
     case "thread.checkpoints": {
       // A divider at the point each newly recorded turn ended. Rewinds and pruning don't move or remove dividers.
       const known = new Set(thread.items.flatMap((item) => (item.kind === "turn" ? [item.number] : [])));
       const dividers: Extract<ChatItem, { kind: "turn" }>[] = [];
+      let { wroteAt } = thread;
       for (const turn of Array.isArray(params.turns) ? params.turns : []) {
         const n = turn?.number;
         if (!Number.isInteger(n) || n <= 0 || known.has(n)) continue;
@@ -290,10 +292,12 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
         // Each turn has its own time. A rewind republishes the whole list.
         const at = turn.atMs ?? turn.at;
         dividers.push({ kind: "turn", id: `${thread.id}:turn:${n}`, thread: thread.id, number: n, ...timestamp(at) });
+        // What the engine counted has files a command changed too, which nobody reported as written.
+        if (turn.filesChanged > 0) wroteAt = Math.max(wroteAt ?? 0, timestamp(at).at ?? 0);
       }
       if (!dividers.length) return thread;
       dividers.sort((a, b) => a.number - b.number);
-      return { ...touched, items: [...thread.items, ...dividers] };
+      return { ...touched, items: [...thread.items, ...dividers], ...(wroteAt ? { wroteAt } : {}) };
     }
     case "thread.profileSwitched": {
       // The agent's usage limit was reached on one sign-in; the lane went on with the next in the person's order.

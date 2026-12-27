@@ -44,6 +44,7 @@ pub enum Feature {
     Coordinate,
     PlanAcross,
     PlanHere,
+    PlanFollowUps,
     Proof,
     BotMemory,
     BotChat,
@@ -219,6 +220,9 @@ pub struct Features {
     /// `planHereV1`: how one request is split, worked out by a read-only run on this computer (here_plan.rs).
     #[serde(rename = "planHere")]
     pub plan_here: Availability,
+    /// `planFollowUpsV1`: the same for the next message of a conversation, read over what its agents have finished.
+    #[serde(rename = "planFollowUps")]
+    pub plan_follow_ups: Availability,
     /// `sessionSearchV1`: a personal lane's agent may search earlier sessions of its project (`history.search`, answered
     /// by session_search.rs).
     #[serde(rename = "sessionSearch")]
@@ -304,6 +308,7 @@ impl Features {
             own_terminal: engine("ownTerminalV1"),
             plan_across: engine("planAcrossV1"),
             plan_here: engine("planHereV1"),
+            plan_follow_ups: engine("planFollowUpsV1"),
             session_search: engine("sessionSearchV1"),
         }
     }
@@ -326,6 +331,7 @@ impl Features {
             Feature::Coordinate => self.coordinate,
             Feature::PlanAcross => self.plan_across,
             Feature::PlanHere => self.plan_here,
+            Feature::PlanFollowUps => self.plan_follow_ups,
             Feature::Proof => self.proof,
             Feature::BotMemory => self.bot_memory,
             Feature::BotChat => self.bot_chat,
@@ -362,7 +368,7 @@ pub fn refusal(feature: Feature, why: Availability) -> Option<Failure> {
         (_, Feature::AiReview) => ("protocolMismatch", "Update the engine to review a change with your agent."),
         (_, Feature::Coordinate) => ("protocolMismatch", "Update the engine to coordinate agents."),
         (_, Feature::PlanAcross) => ("protocolMismatch", "Update the engine to make one plan for several projects."),
-        (_, Feature::PlanHere) => ("protocolMismatch", "Update the engine to plan a request on this computer."),
+        (_, Feature::PlanHere | Feature::PlanFollowUps) => ("protocolMismatch", "Update the engine to plan a request on this computer."),
         (_, Feature::Proof) => ("protocolMismatch", "Update the engine to see proof of a change."),
         (_, Feature::BotMemory) => ("protocolMismatch", "Update the engine to give a bot a memory."),
         (_, Feature::BotChat) => ("protocolMismatch", "Update the engine to talk with a bot."),
@@ -412,7 +418,7 @@ mod tests {
         let features = Features::from_hello(&hello, true);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
+            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine"})
         );
         let words: Vec<_> = ALL
             .iter()
@@ -437,7 +443,7 @@ mod tests {
         let features = Features::from_hello(&json!({"capabilities":["threadsV1"]}), false);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","sessionSearch":"engine"})
+            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine"})
         );
         assert_eq!(
             refusal(Feature::Publish, features.publish).unwrap(),

@@ -1,21 +1,22 @@
 import { BusyRing, Button, OBJECT, StateGlyph, StatusDot } from "@vixentio/ui";
 import { Clock, GitFork, GripVertical, Play, Users } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
 import { cloudReviewState, heldGuidance } from "../model/cloudReview.ts";
 import { agentLabel, agentText } from "../model/laneMessages.ts";
 import { pullTitle } from "../model/mergeRequest.ts";
-import { canRevisePlan, changedNothing, needsYouItems, teamVisibility, type Lane, type Request } from "../model/request.ts";
+import { canRevisePlan, changedNothing, needsYouItems, resumable, teamVisibility, type Lane, type Request } from "../model/request.ts";
 import { MODES, type ModeID } from "../model/words.ts";
-import { resumable } from "../model/restore.ts";
 import { firstLine, HOLD_WORDS, QUEUE_REFUSAL_WORDS, QUEUED_TEXT_LIMIT, type LaneQueue } from "../model/queue.ts";
 import { canSteer, queueKey } from "../model/steering.ts";
 import { offersSummary, summarising } from "../model/summarise.ts";
 import { GoalLine } from "./GoalLinks.tsx";
 import { IssueReply } from "./IssueReply.tsx";
 import { LessonLine, LessonOffer } from "./Lessons.tsx";
+import { LongMessage } from "./LongMessage.tsx";
 import { AcrossPlanView } from "./AcrossPlan.tsx";
-import { RequestPlan } from "./RequestPlan.tsx";
+import { lastSaid } from "./ChangeLine.tsx";
+import { planSaid, RequestPlan } from "./RequestPlan.tsx";
 import { RequestTalk } from "./RequestTalk.tsx";
 import { RunProgress } from "./RunProgress.tsx";
 import { CoordinatorPlan } from "./CoordinatorPlan.tsx";
@@ -35,8 +36,10 @@ import { ChangeLine } from "./ChangeLine.tsx";
 import { Events, Stream } from "./Events.tsx";
 import { RequestComposer } from "./RequestComposer.tsx";
 import { TALK, TALK_FOOT, TALK_WIDE, Voice } from "./Voice.tsx";
-import { LaneFindBar, REQUEST_ROW } from "./FindBar.tsx";
-import { conversationItems } from "../model/findInLane.ts";
+import { exchangeRow, LaneFindBar } from "./FindBar.tsx";
+import { exchangeAt, exchangeNow, takesReply, turnsOf } from "../model/exchange.ts";
+import { ExchangeView, ExchangeWords, loneItems } from "./ExchangeView.tsx";
+import { useArrivals } from "./motion.ts";
 import { GONE, laneBranch, laneFacts } from "./selectors.ts";
 import { stuckAgent } from "./stuck.ts";
 import { StuckButtons } from "./StuckAgent.tsx";
@@ -45,7 +48,7 @@ import { useTeamOf, useTeamPrompts } from "./useTeamPrompts.ts";
 import { slashConfig } from "./SlashPrompts.tsx";
 import { followUpsHere, laneFeature } from "../model/engineFeatures.ts";
 import { reviewable, takesFollowUp } from "../model/publication.ts";
-import { attachOff, textOff } from "../model/attachments.ts";
+import { attachOff, textOff, type Attachment } from "../model/attachments.ts";
 import { GUIDANCE_PICTURES } from "../model/guidancePictures.ts";
 import { SentAttachments } from "./Attachments.tsx";
 import { PASS_RUNNING } from "../model/teamContext.ts";
@@ -67,24 +70,26 @@ function isModeID(value: string | null | undefined): value is ModeID {
   return MODES.some((m) => m.id === value);
 }
 
-/** A request's conversation: its strip (`header`, the window's top row), the person's words, Vix Code's, what the agents
- * did (with one agent, everything it says and does), and once they finished their work as one change. The agents themselves
+/** A request's conversation: its strip (`header`, the window's top row), then each of the person's messages with Vix Code's
+ * words, what the agents did for it (with one agent, everything it says and does) and what came of it (ExchangeView). The agents themselves
  * are on the right (RequestPanel). What waits on the person stands right above the message box. */
 export function ThreadView({ request, followed, header, review }: { request: Request; followed?: Lane; header?: ReactNode;
   /** Opens Review, where there's something to review. */
   review?: (() => void) | null }) {
-  const [{ team, requests, drafts, startingCloud }, store] = useStore();
+  const [{ team, requests, drafts, startingCloud, engine }, store] = useStore();
   const forkSource = request.forkedFrom ? Object.values(requests).find((r) => r.lanes.some((l) => l.threadId === request.forkedFrom!.thread)) : undefined;
   const single = oneAgent(request);
+  // Each message of the person's, with what came of it (model/exchange.ts).
+  const now = exchangeNow(request);
+  const views = Array.from({ length: now + 1 }, (_, index) => exchangeAt(request, index));
+  const arrived = useArrivals();
   const thread = followed?.thread;
-  const facts = thread && laneFacts(thread);
   const cloud = thread?.cloud;
   const { pullRequest, pushed } = request.publication ?? {};
   const publishing = request.publication?.status === "publishing";
   const running = (single ? [thread] : request.lanes.map((lane) => lane.thread)).filter((each) => !!each);
   const cloudPublished = running.length > 0 && running.every((each) => cloudReviewState(each).kind === "published");
   const visibility = teamVisibility(request);
-  const pending = needsYouItems(request);
   // Lane reads include the immediate result of each decision. The work read fills the gaps
   // for guidance without a running lane, including primary-run suggestions on a plan.
   const live = team ? request.lanes.flatMap(lane => {
@@ -97,20 +102,23 @@ export function ThreadView({ request, followed, header, review }: { request: Req
     instructions: team.steering.instructions.filter(item => item.status === "received" &&
       !live.some(lane => lane.agent === item.agent)),
   };
-  const closed = (cloudPublished && !pullRequest) || !!pullRequest || !!pushed || publishing;
-  const writes = !closed && (running.length > 0);
+  // Published with all of its work. The conversation goes on from there, into the same pull request.
+  const out = !!pullRequest || !!pushed, open = out && !!request.publication?.followUp;
+  const closed = (cloudPublished && !pullRequest) || (out && !open) || publishing;
+  const goesOn = !closed || (out && !request.cloud && takesReply(request) && followUpsHere(engine) && laneFeature(engine, "planFollowUps"));
+  const writes = goesOn && (running.length > 0);
   return (
     <section className="@container flex h-full flex-col" aria-label="Thread">
       {header}
       <AcrossStrip request={request} />
       {/* The find bar floats over the conversation, under the strip. */}
       <div className="relative flex min-h-0 flex-1 flex-col" data-find-scope="">
-      {/* The one copy of a single agent's conversation: find reads the rows Events draws below (the lane's rows after
-          the request's own words), with the request's words as its first row. */}
-      {single && thread && <LaneFindBar items={conversationItems(thread)} lane request={request.instruction} />}
-      <Stream follow={request.phase === "active"}>
+      <LaneFindBar exchanges={views.map((view, index) => ({
+        said: turnsOf(view).map(({ text }) => text), plan: view.phase === "active" ? view.herePlan?.words || planSaid(view) : "", items: loneItems(view), end: lastSaid(request, view, index),
+      }))} />
+      <Stream follow={request.phase === "active" || now > 0} end={now}>
         <ol className={`${TALK} pt-[26px] pb-5`} aria-live="polite" aria-relevant="additions">
-          <li className="message" data-key={REQUEST_ROW}>
+          <li className="message" data-key={exchangeRow(0)}>
             <Voice you={!request.cloud?.movedFromMac} name={request.cloud?.movedFromMac ? "Team request" : undefined} at={request.createdAt}>
               {visibility && visibility.tone !== "refused" && (
                 <span className="flex min-w-0 items-center gap-1 text-fg-tertiary" title={`${request.localTeam?.teamTitle} · ${request.localTeam?.name}`}>
@@ -131,8 +139,8 @@ export function ThreadView({ request, followed, header, review }: { request: Req
             <GoalLine request={request} />
             <LessonLine request={request} />
             {/* What the person attached, over their words; each lane got its own copies (the first lane's are shown). */}
-            {request.attachments && <SentAttachments items={request.attachments} thread={request.lanes[0]?.threadId ?? request.id} />}
-            <p className="selectable talk-words whitespace-pre-wrap">{request.instruction}</p>
+            {views[0]!.attachments && <SentAttachments items={views[0]!.attachments} thread={request.lanes[0]?.threadId ?? request.id} />}
+            <LongMessage id={request.id}><p className="selectable talk-words whitespace-pre-wrap">{turnsOf(views[0]!)[0]!.text}</p></LongMessage>
             {visibility?.tone === "refused" && <p role="status" data-find-skip="" className="mt-1.5 text-xs text-fg-secondary">{visibility.text}</p>}
           </li>
           {request.cloud && (
@@ -143,56 +151,44 @@ export function ThreadView({ request, followed, header, review }: { request: Req
               runId={cloud?.run ?? null}
             />
           )}
-          {request.coordinator ? <CoordinatorPlan request={request} /> : request.acrossPlan ? <AcrossPlanView request={request} plan={request.acrossPlan} /> : <RequestPlan request={request} />}
-          {/* Several agents: what was said and what happened, whoever it concerns. A coordinator's own words have it among them. */}
-          {!single && !request.coordinator && request.lanes.length > 0 && <>
-            {request.race && !request.race.winner && <li className="message"><Voice at={request.createdAt} /><p>{request.lanes.length} agents do the same work, each in its own copy. Compare them when they finish, and keep one.</p></li>}
-            <RequestTalk request={request} continued={!!request.proposal || !!(request.race && !request.race.winner)} />
-          </>}
-          {/* How several agents get on: one block that changes in place, after what was said. */}
-          {!single && <RunProgress request={request} />}
-          {single && thread && facts && <>
-            <EarlierItems thread={thread.id} />
-            <Events items={conversationItems(thread)} active={facts.active} lane agent={facts.agentKind ?? undefined} continued={!!request.proposal} writing={thread.id} />
-          </>}
-          {live.map(lane => (
-            <Suggestions key={lane.id} thread={lane.id} request={lane.id === thread?.id ? undefined : request}
-              steering={lane.id === thread?.id ? lane.steering : {
-                ...lane.steering, instructions: lane.steering.instructions.filter(item => item.status === "received"),
-              }} />
-          ))}
-          {otherSuggestions && <Suggestions steering={otherSuggestions} request={request} />}
-          <TeamNotes work={request.cloud?.work ?? request.id} />
-          {/* One agent's failure is said here; several agents' are in their progress (RunProgress). */}
-          {single && pending.map((item) => item.kind === "failed" && (
-            <li key={item.id} role="alert" className="message flex min-w-0 items-baseline gap-2">
-              <StateGlyph kind="failed" className="translate-y-px self-center" />
-              <span className="min-w-0" title={item.code ?? undefined}><span className="text-danger">Failed</span><span className="text-fg-secondary">: {item.summary}</span></span>
-            </li>
-          ))}
-          {single && thread && !followed.gone && changedNothing(followed) && <li className="message text-xs text-fg-secondary">Finished without changing a file.</li>}
-          {!closed && review && <ChangeLine request={request} onReview={review} />}
+          {views.map((view, index) => <Fragment key={index}>
+            <ExchangeWords view={view} index={index} from={index ? 0 : 1} arrived={arrived(String(index))} />
+            <ExchangeView request={request} index={index} review={closed ? undefined : review ?? null}>
+              {index === now && <>
+                {live.map(lane => (
+                  <Suggestions key={lane.id} thread={lane.id} request={lane.id === thread?.id ? undefined : request}
+                    steering={lane.id === thread?.id ? lane.steering : {
+                      ...lane.steering, instructions: lane.steering.instructions.filter(item => item.status === "received"),
+                    }} />
+                ))}
+                {otherSuggestions && <Suggestions steering={otherSuggestions} request={request} />}
+                <TeamNotes work={request.cloud?.work ?? request.id} />
+              </>}
+            </ExchangeView>
+          </Fragment>)}
           {request.issue && !pullRequest && !pushed && !reviewable(request) && <li className="message mt-2 empty:hidden"><IssueReply request={request} /></li>}
         </ol>
       </Stream>
       <LessonOffer id={request.id} />
       <div className={TALK_FOOT}><div className={TALK_WIDE}>
-        {closed ? <>
-          <Asks request={request} attached={false} />
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hairline pt-4">
-            {publishing && !pullRequest && !pushed ? <StatusDot tone="running" word="Publishing…" /> : <StatusDot tone="done" word={pushed ? "Pushed" : "Published"} />}
-            <Button onClick={() => void store.review(request.id)}>
+        {!goesOn && <Asks request={request} attached={false} />}
+        {(closed || out) && (
+          <div className={`flex flex-wrap items-center justify-between gap-2 ${goesOn ? "mb-2 px-3.5" : "border-t border-hairline pt-4"}`}>
+            {publishing && !pullRequest && !pushed ? <StatusDot tone="running" word="Publishing…" />
+              : <StatusDot tone={open ? "waiting" : "done"} word={open ? (pushed ? "Goes into the pushed branch" : "Goes into the same pull request") : pushed ? "Pushed" : "Published"} />}
+            <Button size={goesOn ? "sm" : undefined} onClick={() => void store.review(request.id)}>
               {pullRequest ? pullTitle(pullRequest) : pushed ? "Open review" : cloud?.pullRequest ? `Pull request #${cloud.pullRequest.number}` : "Review"}
             </Button>
           </div>
-        </> : canRevisePlan(request) ? <>
+        )}
+        {!goesOn ? null : canRevisePlan(request) ? <>
           <Asks request={request} attached />
           {/* Approve, above, is what waits: sending a change stays the quieter of the two. */}
           <Composer placeholder="Ask for a change to the plan" fieldLabel="Change to the plan" runOn={null} disabled={startingCloud?.request === request?.id} secondary
             draft={{ text: drafts[request.id]?.[request.id] ?? "", edit: (text) => store.editDraft(request.id, request.id, text) }}
             onSend={(text) => void store.revisePlan(request.id, text)} />
         </> : !writes ? <Asks request={request} attached={false} />
-          : single ? <LaneComposer request={request} followed={followed!} above={<Asks request={request} attached />} />
+          : single ? <LaneComposer request={request} followed={followed!} conversation above={<Asks request={request} attached />} />
           : <><Asks request={request} attached /><RequestComposer request={request} /></>}
       </div></div>
       </div>
@@ -201,8 +197,9 @@ export function ThreadView({ request, followed, header, review }: { request: Req
 }
 
 /** One agent's message box, with what goes with it: a cloud error, a gone or stopped lane's line, a picked element and
- * the queued follow-ups. `above`: what stands right on the box (a question that waits). */
-export function LaneComposer({ request, followed, above }: { request: Request; followed: Lane; above?: ReactNode }) {
+ * the queued follow-ups. `above`: what stands right on the box (a question that waits). `conversation`: it's the request's
+ * own box, not the agent's: once everything is done, what's written there is the next thing the person asks for. */
+export function LaneComposer({ request, followed, above, conversation = false }: { request: Request; followed: Lane; above?: ReactNode; conversation?: boolean }) {
   const [{ team, environments, drafts, engine, previewWindows, resumeAt }, store] = useStore();
   // Which agents the engine has, and what each takes: the lane's model and options control reads them.
   const agents = useAgents();
@@ -229,12 +226,14 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
   // An agent's plan takes a change in words, while it waits and once it was cancelled.
   const plans = laneFeature(engine, "plans2");
   const atPlan = !cloud && thread.task?.attention === "planApproval", planOver = !canResume && resumable(followed, plans);
-  const canSend = canSteer(followed, followUp, plans);
+  const next = conversation && takesReply(request);
+  const canSend = next || canSteer(followed, followUp, plans);
+  const send = (text: string, attachments?: Attachment[]) => (next ? store.reply(request.id, text, attachments) : store.steer(thread.id, text, attachments));
   // The lane's model and options change mid-chat on an engine that says what each agent takes (`laneOptionsV1`).
   const laneKind = facts.agentKind ?? thread.agent ?? DEFAULT_AGENT;
   const configurable = !cloud && !followed.gone && canConfigure(agents);
   // ⌥⏎ (design § 6.2): queue while the agent works; send at once when it waits for a follow-up anyway.
-  const queueAction = queueKey(followed, followUp, plans);
+  const queueAction = next ? "send" : queueKey(followed, followUp, plans);
   // The elements picked in this lane's preview window go with its next message, with their notes and pictures.
   const picks = (!cloud && previewWindows.picked[thread.id]) || [];
   // Their pictures go only where this lane takes attachments now (an engine that takes them; not a stopped lane, which
@@ -258,7 +257,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
         : steering && !steering.canPropose
           ? "You can view guidance"
           : (facts.status.word ?? "Cloud"))
-    : followed.gone ? GONE.word
+    : next ? "Reply, or ask for a change" : followed.gone ? GONE.word
       : canSend && (atPlan || planOver) ? "Ask for a change to the plan"
       // The line over the box says it failed; the box, how to write to it.
       : failed && stuck.again && !offered ? "Try again, then write here"
@@ -374,7 +373,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
         onSend={async (text, attachments) => {
           // The elements' pictures go after the person's own attachments, as many as a message's ten leave room for.
           const message = pickedMessage(text, picks, picturesOff ? Infinity : attachments?.length ?? 0);
-          const sent = await store.steer(thread.id, message.text, [...(attachments ?? []), ...message.attachments]);
+          const sent = await send(message.text, [...(attachments ?? []), ...message.attachments]);
           if (sent && picks.length) store.preview.sent(thread.id, picks, message.attached);
           return sent;
         }}
@@ -386,7 +385,7 @@ export function LaneComposer({ request, followed, above }: { request: Request; f
             if (!refused && picks.length) store.preview.sent(thread.id, picks, message.attached);
             return refused && QUEUE_REFUSAL_WORDS[refused];
           }
-          const sent = await store.steer(thread.id, message.text);
+          const sent = await send(message.text);
           if (sent && picks.length) store.preview.sent(thread.id, picks, message.attached);
           return sent ? null : "It couldn’t be sent.";
         } : undefined}

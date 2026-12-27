@@ -116,7 +116,7 @@ mod tests {
         for (field, value) in [
             ("project", json!("acme")),
             ("threads", json!([])),
-            ("threads", json!(vec![Uuid::new_v4(); 10])),
+            ("threads", json!(vec![Uuid::new_v4(); REQUEST_LANES + 1])),
             ("files", json!(-1)),
             ("left", json!(null)),
             ("left", json!(["../out"])),

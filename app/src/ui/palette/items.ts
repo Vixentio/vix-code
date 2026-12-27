@@ -8,13 +8,12 @@ import { REVIEW_ON_WEB } from "../../model/cloudWords.ts";
 import { offersMessageAll } from "../../model/messageAll.ts";
 import { reviewable } from "../../model/publication.ts";
 import { stoppable } from "../../model/finish.ts";
-import { laneAgent, laneStage, laneStateWord, needsYouItems, summariseRequest, visiblePublication, type NeedsYouItem, type Request } from "../../model/request.ts";
+import { laneAgent, laneStage, laneStateWord, needsYouItems, resumable, summariseRequest, visiblePublication, type NeedsYouItem, type Request } from "../../model/request.ts";
 import { previousCheckpoint, rewindBlocker, type RewindContext } from "../../model/turns.ts";
 import { type State } from "../../store.ts";
 import { agentNameFor, CLOUD_HOST, HOST, INBOX_GROUPS, inboxItems, laneFacts, requestTitle, requestTree } from "../selectors.ts";
 import { THIS_HOST } from "../../model/words.ts";
 import { agentKindOf, agentName } from "../../model/agents.ts";
-import { resumable } from "../../model/restore.ts";
 import { newAgentsBlocked, restartBlocked } from "../../model/engineHealth.ts";
 import { commandBlocked, laneFeature } from "../../model/engineFeatures.ts";
 import { clipAtWord } from "../../model/treeText.ts";
@@ -533,7 +532,7 @@ export function commandSpecs(env: CommandEnv): Record<CommandId, CommandSpec> {
       label: "Restart engine", keywords: "engine reaper stuck reload agents",
       detail: engineBlocked && !restartEngine ? "Needed before new agents start" : undefined, disabled: restartEngine ?? undefined,
     },
-    "find-in-lane": { label: "Find in this agent", shortcut: "findInLane", keywords: "search text words error",
+    "find-in-lane": { label: "Find in the conversation", shortcut: "findInLane", keywords: "search text words error",
       disabled: !request ? noRequest : !lane?.thread ? "Follow an agent first" : undefined },
   };
 }

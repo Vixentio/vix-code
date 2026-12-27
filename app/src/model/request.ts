@@ -5,6 +5,7 @@
 import { agentKindOf, agentVoice, DEFAULT_AGENT, startModel, type AgentKind } from "./agents.ts";
 import { pullTitle } from "./mergeRequest.ts";
 import type { Draft, Publication } from "./publication.ts";
+import { askedFor, distinctPlan, earlierWork, exchangeNow, firstWords, lanesNow, leaveUnfinished, rests, withAgents } from "./exchange.ts";
 import { finishOf, making, passing } from "./finish.ts";
 import { FILES_HELD_ROW } from "./cloudFiles.ts";
 import { acrossBlock } from "./across.ts";
@@ -84,8 +85,16 @@ export interface Lane {
   /** What the person said to every agent before this one started: it is in its first words. */
   told?: string[];
   /** It failed or was stopped, and the person goes on without it: what it changed is in nothing that is put together,
-   *  checked or published, and who waited for it starts without it. */
-  leftOut?: true;
+   *  checked or published, and who waited for it starts without it. "stopped": Vix Code left it out, as it was stopped
+   *  before it was done and the conversation went on; the person can still ask for it to go on (model/exchange.ts). */
+  leftOut?: true | "stopped";
+  /** Which of the request's exchanges added it, from 0; absent, the first (model/exchange.ts). */
+  exchange?: number;
+  /** Only as one exchange shows it (`exchangeAt`): it was there before, and the person's words put it to work again. What
+   *  it had changed by then. `asked`: those words only ask something. */
+  wentOn?: { files: number; added: number; removed: number; asked?: true };
+  /** It was done once. When a later turn of it breaks off, what it did before still counts (`cutShort`). */
+  finished?: true;
   /** Its run broke off and Vix Code tried it again by itself: that happens once, ever. */
   retried?: true;
   /** A final pass (`isFinalPass`) that never got the work together: a later one took its place. */
@@ -93,7 +102,8 @@ export interface Lane {
   /** A final pass whose work was in what everyone's was put together as: when a later turn of it breaks off, that work still
    *  counts (`cutShort`). */
   counted?: true;
-  /** The agents' work a final pass started with (model/finish.ts `base`): once that changes, its copy is of older work. */
+  /** The agents' work a final pass started with (model/finish.ts `base`), or an agent on its own in a later exchange
+   *  (`version`): once that changes, its copy is of older work. */
   holds?: string;
   /** A final pass the person's reply started, once everyone was done: their words, and what they attached. */
   asked?: string;
@@ -226,9 +236,12 @@ export function renamedRequest(request: Request, name: string): Request {
 export const wordsOf = (request: Pick<Request, "name" | "instruction">) =>
   request.name && request.instruction.startsWith(`${request.name}\n\n`) ? request.instruction.slice(request.name.length + 2) : request.instruction;
 
+/** The most agents the team's server takes in one request's work. */
+const TEAM_LANES = 9;
+
 /** The team block for one lane's start, or nothing for a local or refused request. */
 export function teamStart(request: Request, lane: Lane): TeamStart | undefined {
-  const block = teamBlock(request, request.lanes.length);
+  const block = teamBlock(request, Math.min(TEAM_LANES, request.lanes.length));
   if (!block || request.lanes.length < 2) return block;
   // A race keeps one lane, not known yet; a lane another takes in is kept as part of that one.
   const teaches = !request.race && !request.lanes.some((other) => other.dependsOnLaneIds?.includes(lane.id));
@@ -242,7 +255,7 @@ function teamBlock(request: Request, lanes: number): TeamStart | undefined {
   const team = request.localTeam;
   if (!team || team.status === "refused") return;
   // The whole first line goes to the engine, which redacts secrets before anything leaves. Cutting it here could split one.
-  const title = (request.instruction.split(/[\n\r\u0085\u2028\u2029]/u, 1)[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 4000) || "Request";
+  const title = (firstWords(request).split(/[\n\r\u0085\u2028\u2029]/u, 1)[0] ?? "").replace(/\p{Cc}/gu, " ").trim().slice(0, 4000) || "Request";
   return { share: team.share, project: team.project, work: request.id, title, lanes };
 }
 
@@ -268,6 +281,9 @@ export function teamVisibility(request: Request): { tone: "shared" | "pending" |
 export function teamRefusal(value: unknown): TeamRefusal {
   return value === "notMember" || value === "paused" || value === "limit" || value === "files" || value === "unavailable" ? value : "refused";
 }
+
+/** One thing said before a message's agents began: by the person, or by Vix Code, who asked. */
+export interface Turn { by: "you" | "app"; text: string; at: number }
 
 export interface Request {
   localTeam?: LocalTeam;
@@ -318,6 +334,16 @@ export interface Request {
   /** Failure when approving a plan on Cloud; shown right at Approve with a way on. */
   cloudApprovalError?: { reason: string; message: string } | null;
   lanes: Lane[];
+  /** How `instruction` came together, when it wasn't written at once: what was added while it was planned, and what the
+   *  planner asked. Planners and agents read `instruction`, which has all of it. */
+  turns?: Turn[];
+  /** What the person asked before and what came of it, oldest first (model/exchange.ts). The fields above are of their
+   *  newest message, sent at `askedAt`; `goesOn`: the earlier agents that work on it. */
+  exchanges?: import("./exchange.ts").Exchange[];
+  askedAt?: number;
+  goesOn?: import("./exchange.ts").GoesOn[];
+  /** The app that was made of the work before that message (`Finish.app`): it runs on until there is a newer one. */
+  candidate?: { app: string; of: string };
   /** A request forked from another's turn (engine `forkV1`): where it came from, for its quiet line back. */
   forkedFrom?: import("./laneControls.ts").ForkedFrom;
   /** The agent and model chosen in the composer for a request that runs as one agent. */
@@ -568,6 +594,19 @@ export function newRequest(
   };
 }
 
+/** True when a local lane stopped mid-turn and can go on with a follow-up (`thread.resume`). `plans`: so can one whose plan
+ *  was cancelled, which the words make anew (the engine's `plans2`). */
+export function resumable(lane: Pick<Lane, "gone" | "thread" | "cloud">, plans = false): boolean {
+  const task = lane.thread?.task;
+  return !lane.gone && !lane.cloud && !lane.thread?.cloud && !!task &&
+    (task.isDraft ? plans && task.state === "cancelled" : task.state === "interrupted" || task.state === "cancelled");
+}
+
+/** Its agents' work stands: they are at it or done, whatever becomes of what the person asked after it. */
+export const stands = ({ phase, lanes }: Pick<Request, "phase" | "lanes">): boolean => phase === "active" || lanes.length > 0;
+/** Its plan, or the one for the person's newest message, is still to be made, answered or approved. */
+export const beingPlanned = ({ phase }: Pick<Request, "phase">): boolean => phase === "planning" || phase === "unclear" || phase === "awaitingApproval";
+
 /** Whether words change its plan before it's approved: one of several agents, made for this computer. */
 export const canRevisePlan = (request: Request): boolean =>
   request.phase === "awaitingApproval" && request.proposal?.status === "planned" && !request.cloud && !request.acrossPlan && !request.coordinator;
@@ -617,12 +656,13 @@ export function withPlanProposal(
   const phase: RequestPhase = proposal.status === "unclear" ? "unclear" : "awaitingApproval";
   return {
     ...request,
-    title: request.renamed || request.name || proposal.title || request.title,
+    // Named by what was asked first: a later message is one more thing in it.
+    title: request.renamed || request.name || (request.exchanges ? request.title : proposal.title || request.title),
     proposalAt: now,
     updatedAt: now,
     phase,
     interactionId: interactionId ? idOf(interactionId) : null,
-    proposal,
+    proposal: distinctPlan(request, proposal),
     planError: null,
   };
 }
@@ -793,18 +833,17 @@ export function approvePlan(request: Request, threadIds: ThreadIdSource, now: nu
   if (!request.proposal || request.proposal.status === "unclear") {
     throw new Error("This request does not have an approvable plan.");
   }
-  if (request.lanes.length > 0) {
+  if (request.lanes.some((lane) => (lane.exchange ?? 0) === exchangeNow(request))) {
     throw new Error("This request's plan has already been approved.");
   }
-  const lanes = lanesFromPlan(request.proposal, request.instruction, threadIds, {
-    single: requestAgentChoice(request),
-    lanes: request.laneAgents,
-  });
+  const choices = { single: requestAgentChoice(request), lanes: request.laneAgents };
+  const ready = request.lanes.length && !(request.proposal.status === "one_agent" && request.proposal.readOnly) ? leaveUnfinished(request) : request;
   return {
-    ...request,
+    ...ready,
     phase: "active",
     updatedAt: now,
-    lanes,
+    // One that only reads leaves what is unfinished as it is, and doesn't wait for it.
+    lanes: ready.lanes.length ? [...ready.lanes, ...withAgents(leaveUnfinished(ready), threadIds, choices)] : lanesFromPlan(request.proposal, request.instruction, threadIds, choices),
   };
 }
 
@@ -816,7 +855,8 @@ export function startLane(request: Request, laneIdOrThreadId: string, now: numbe
   const lane = request.lanes[index];
   if (!lane || lane.cancelled || lane.baseConflict || (lane.started && lane.thread)) return request;
   const upstream = upstreamIDs(lane, request.lanes);
-  const handoffs = request.lanes.filter((other) => upstream.includes(other.id)).map((other) => ({
+  // What earlier exchanges left is told as one (`earlierWork`), not agent by agent.
+  const handoffs = request.lanes.filter((other) => upstream.includes(other.id) && (other.exchange ?? 0) === (lane.exchange ?? 0)).map((other) => ({
     from: other.name,
     to: lane.name,
     summary: other.thread?.items.findLast((item) => item.kind === "agent")?.text ?? "",
@@ -825,11 +865,11 @@ export function startLane(request: Request, laneIdOrThreadId: string, now: numbe
   nextLanes[index] = {
     ...lane,
     started: true,
-    thread: lane.thread ?? newThread(lane.threadId, request.projectId, request.projectName, lane.brief, now, lane.agent, startsWith(request, lane)),
+    thread: lane.thread ?? newThread(lane.threadId, request.projectId, request.projectName, lane.brief, now, lane.agent, startsWith(askedFor(request, lane), lane)),
   };
   return {
     ...request, updatedAt: now, lanes: nextLanes,
-    followed: request.followed ?? lane.threadId,
+    followed: request.lanes.some((other) => other.threadId === request.followed && (other.exchange ?? 0) === (lane.exchange ?? 0)) ? request.followed : lane.threadId,
     handoffs: [...request.handoffs.filter((item) => item.to !== lane.name), ...handoffs],
   };
 }
@@ -840,7 +880,7 @@ export const startsWith = (request: Pick<Request, "attachments">, lane: Pick<Lan
 
 /** An upstream patch excludes its own starting copy. Include its ancestors once, stopping at explicit
  * committed starts. Plan order breaks ties, even if dependencies were named or completed out of order. */
-export function upstreamThreads(request: Request, lane: Lane): string[] {
+export function upstreamThreads(request: Request, lane: Pick<Lane, "committedOnly" | "dependsOnLaneIds">): string[] {
   if (lane.committedOnly || !lane.dependsOnLaneIds.length) return [];
   const needed = new Set(lane.dependsOnLaneIds);
   // Set iteration visits each newly added ancestor too.
@@ -863,7 +903,8 @@ export function upstreamThreads(request: Request, lane: Lane): string[] {
 
 /** Compose after reserving the entire wave so concurrent lanes see each other's assignments.
  * Handoffs are snapshots, not instructions. Bound their combined size under thread.start's 20,000 characters. */
-export function laneInstruction(request: Request, lane: Lane): string {
+export function laneInstruction(whole: Request, lane: Lane): string {
+  const request = askedFor(whole, lane);
   // The blocks come after the words (contextOf): the goal's (model/goalContext.ts) says what's above it is the work.
   const context = contextOf(request);
   return withContext(laneWords(request, lane, 20_000 - (context ? context.length + 2 : 0)), context);
@@ -889,8 +930,9 @@ function toldWords({ told = [] }: Lane, room: number): string[] {
 
 function laneWords(request: Request, lane: Lane, room: number): string {
   const proposal = request.proposal;
-  if (!proposal || proposal.status === "unclear") return [request.instruction, ...toldWords(lane, room - request.instruction.length - 100)].join("\n");
-  const lines = [request.instruction];
+  const before = earlierWork(request, lane, Math.min(3_000, Math.max(0, Math.floor((room - request.instruction.length) / 3))));
+  if (!proposal || proposal.status === "unclear") return [request.instruction, ...before, ...toldWords(lane, room - request.instruction.length - before.join("\n").length - 100)].join("\n");
+  const lines = [request.instruction, ...before];
   if (proposal.summary) lines.push("Plan: " + proposal.summary);
   if (proposal.status === "planned") {
     lines.push(`Your part: ${lane.name}. ${lane.brief}`);
@@ -916,7 +958,7 @@ function laneWords(request: Request, lane: Lane, room: number): string {
   const missing = request.lanes.filter((other) => other.leftOut && lane.dependsOnLaneIds.includes(other.id)).map(({ name }) => name);
   if (missing.length) lines.push(`${names.format(missing)} didn’t finish, and the person goes on without ${missing.length === 1 ? "it, so its part isn’t" : "them, so their parts aren’t"} in your copy. ` +
     "Do yours without it, and say what is missing because of that.");
-  if (!lane.writes) lines.push("Read only. Do not change files.");
+  if (!lane.writes) lines.push(before.length && proposal.status === "one_agent" ? "They only ask to know something: answer it, and change no files for this message." : "Read only. Do not change files.");
   // Half of what is left: the rest is for what those before it say.
   lines.push(...toldWords(lane, Math.floor((room - lines.join("\n").length) / 2) - 100));
   const handoffs = request.handoffs.filter((item) => item.to === lane.name);
@@ -1032,7 +1074,7 @@ export const waitsOn = (lane: Lane, all: readonly Lane[]): string | undefined =>
   upstreamIDs(lane, all).find((id) => !all.some((other) => other.id === id && isSatisfied(other)));
 
 /** One whose copy is gone has too: nobody can build on it any more. */
-function isFailedOrStopped(lane: Lane): boolean {
+export function isFailedOrStopped(lane: Lane): boolean {
   if (lane.cancelled || lane.gone) return true;
   if (!lane.started) return false;
   const stage = startedLaneStage(lane.thread);
@@ -1068,9 +1110,10 @@ export function planAtStart({ proposal, instruction, planBefore }: Pick<Request,
   return (proposal?.status === "one_agent" ? proposal.planFirst : planBefore || asksForPlan(instruction)) ? "first" : undefined;
 }
 
-/** A final pass whose later turn failed or was stopped. What it had finished was put together with everyone's already, and
- *  leaving it out now would take its fixes back without a word: its changes so far stay in. */
-export const cutShort = (lane: Lane): boolean => isFinalPass(lane) && !!lane.counted && !lane.replaced && !lane.leftOut && !lane.gone && isFailedOrStopped(lane);
+/** One whose later turn failed or was stopped: a final pass whose work was put together with everyone's already, or an agent
+ *  that was done before the person wrote again. Leaving it out now would take what it had finished back without a word: its
+ *  changes so far stay in. */
+export const cutShort = (lane: Lane): boolean => !!(isFinalPass(lane) ? lane.counted : lane.finished) && !lane.replaced && !lane.leftOut && !lane.gone && isFailedOrStopped(lane);
 /** A final pass that failed or was stopped before its work counted, or was replaced, and an agent the person goes on
  *  without: the others' work stands without it. */
 export const setAside = (lane: Lane): boolean => !!lane.leftOut || isFinalPass(lane) && (!!lane.replaced || (isFailedOrStopped(lane) && !cutShort(lane)));
@@ -1101,9 +1144,13 @@ export function laneStage(lane: Lane, allLanes: readonly Lane[]): LaneStage {
   return allSatisfied ? "ready" : "waiting";
 }
 
+/** Whether an agent is there to change something, or was only asked. */
+export const changes = (lane: Pick<Lane, "writes" | "wentOn">): boolean => lane.writes && !lane.wentOn?.asked;
+
 /** State word and tone for one lane, using `model/words.ts`. */
 export function laneStateWord(lane: Lane, allLanes: readonly Lane[]): StateWord {
-  if (lane.leftOut) return { word: "Left out", tone: "draft" };
+  // Vix Code leaves one out that was stopped; the word is for what the person decided.
+  if (lane.leftOut) return lane.leftOut === "stopped" ? taskStatusWord("stopped") : { word: "Left out", tone: "draft" };
   if (lane.gone) return { word: `No longer on ${THIS_HOST.inSentence}`, tone: "draft" };
   if (!lane.started) {
     const stage = laneStage(lane, allLanes);
@@ -1122,7 +1169,7 @@ export function laneStateWord(lane: Lane, allLanes: readonly Lane[]): StateWord 
   if (stage === "review") return taskStatusWord("needsReview");
   if (openQuestions(thread).length > 0) return taskStatusWord(thread.task?.status ?? "", "permission");
   if (thread.forkWaiting && !thread.task) return taskStatusWord("", "permission");
-  if (thread.task) return taskStatusWord(thread.task.status, thread.task.attention);
+  if (thread.task) return taskStatusWord(thread.task.status, thread.task.attention, changes(lane));
   return taskStatusWord("");
 }
 
@@ -1167,7 +1214,7 @@ export function orderLanes(lanes: readonly Lane[]): LaneOrder {
   const blocked: BlockedLane[] = [];
 
   for (const lane of ordered) {
-    if (lane.started || lane.cancelled || lane.baseConflict) continue;
+    if (lane.started || lane.cancelled || lane.leftOut || lane.baseConflict) continue;
     const failedUpstream = findUpstreamFailures(lane, byId);
     if (failedUpstream.length > 0) {
       blocked.push({ lane, blockedBy: failedUpstream });
@@ -1250,7 +1297,7 @@ export function needsYouItems(request: Request): NeedsYouItem[] {
   }
 
   // The agents finished, but their work is still being put together and checked: there is nothing to review yet.
-  const finishing = making(request.finish) || passing(request.finish);
+  const finishing = making(request.finish) || passing(request.finish) || (exchangeNow(request) > 0 && !rests(request));
   for (const lane of request.lanes) {
     if (setAside(lane) && !waitedFor(request, lane)) continue;
     if (lane.baseConflict && !lane.cancelled) {
@@ -1406,7 +1453,8 @@ export function summariseRequest(request: Request): RequestSummary {
     return { state, section: sectionOf(state.tone), counts, detail: "Nothing was started" };
   }
 
-  if (request.lanes.length === 0) {
+  // A later message is planned while the work before it stands.
+  if (request.lanes.length === 0 || beingPlanned(request) || request.phase === "failed") {
     let state: StateWord;
     let detail: string;
     switch (request.phase) {
@@ -1445,10 +1493,14 @@ export function summariseRequest(request: Request): RequestSummary {
         detail = "Nothing started yet";
         break;
     }
-    return { state, section: sectionOf(state.tone), counts, detail };
+    return { state, section: sectionOf(state.tone), counts: { ...counts, total: 0 }, detail };
   }
 
-  for (const lane of request.lanes) {
+  // While somebody works on the person's newest message, it's about those: the others were done before it.
+  const newest = lanesNow(request);
+  const counted = exchangeNow(request) && newest.some((lane) => !["review", "done"].includes(laneStage(lane, request.lanes))) ? newest : request.lanes;
+  counts.total = counted.length;
+  for (const lane of counted) {
     if (setAside(lane) && !waitedFor(request, lane)) { counts.total -= 1; continue; }
     switch (laneStage(lane, request.lanes)) {
       case "done":

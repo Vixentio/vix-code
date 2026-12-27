@@ -723,12 +723,15 @@ test("a final pass that is stopped later keeps what it had finished: Try it and 
 test("what was tried is said once it's ready: what works, what wasn't tried, and its own words when they can't be read", async () => {
   const some = await trying("Works: Adding a transaction updates the dashboard\nNot tried: Data is there after a reload\n* Not tried: Goals can be deleted.", { files: 1 });
   await some.checkAgain();
-  assert.match(report(some.now()).words, /I tried one thing in it, and it works\. I didn’t try: Data is there after a reload; Goals can be deleted\.$/);
+  assert.match(report(some.now()).words, /I tried one thing in it, and it works\.\nI didn’t try:\n• Data is there after a reload\n• Goals can be deleted$/);
+  const single = await trying("Works: Adding a transaction updates the dashboard\nWorks: Data is there after a reload\nNot tried: Goals can be deleted.", { files: 1 });
+  await single.checkAgain();
+  assert.match(report(single.now()).words, /and they work\. I didn’t try: Goals can be deleted\.$/, "one thing stays in the sentence");
   // It only says that it didn't look, so nothing is broken: a check it left out never reads as a failure.
   const left = await trying("Works: Adding a transaction updates the dashboard\nDoesn't work: The dashboard figures after a reload were not checked. I did not open the dashboard after reloading.\nWorks: Goals can be deleted", { files: 1 });
   await left.checkAgain();
   assert.equal(left.now().finish!.phase, "ready");
-  assert.match(report(left.now()).words, /I tried 2 things in it, and they work\. I didn’t try: The dashboard figures after a reload were not checked\. I did not open the dashboard after reloading\.$/);
+  assert.match(report(left.now()).words, /I tried 2 things in it, and they work\.\nI didn’t try:\n• The dashboard figures after a reload were not checked\. I did not open the dashboard after reloading$/);
   const real = await trying("Works: a\nDoesn’t work: The box is not checked after a reload\nWorks: c", { files: 1 });
   await real.checkAgain();
   assert.equal(real.now().finish!.phase, "needsYou", "a box that isn't checked is a failure it saw");

@@ -32,7 +32,8 @@ const fileName = (path: string) => path.split("/").filter(Boolean).at(-1) ?? pat
 export function agentRow(request: Request, lane: Lane, paused = false): AgentRowFacts {
   const summary = laneSummary(lane.thread, lane, { allLanes: request.lanes });
   const { status } = laneRow(request, lane);
-  const facts = { name: lane.name, state: status, code: null, added: summary.added, removed: summary.removed };
+  // Of an agent that went on, what it changed for this message.
+  const facts = { name: lane.name, state: status, code: null, added: Math.max(0, summary.added - (lane.wentOn?.added ?? 0)), removed: Math.max(0, summary.removed - (lane.wentOn?.removed ?? 0)) };
   const says = (doing: string, code: string | null = null): AgentRowFacts => ({ ...facts, doing, code });
   if (lane.leftOut) return { ...says(status.word), added: 0, removed: 0 };
   if (lane.gone) return says(GONE.word);

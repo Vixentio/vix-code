@@ -72,7 +72,7 @@ test("what an agent answers to the person is said after the message; that it sta
   assert.deepEqual(requestTalk({ lanes: [planned, lane("ui", "failed")] }), [], "two turns of its own are no news");
   const asked = lane("api", "needsReview", {}, [says("s1", "Built the route.", 2000), turn(1, 2100), you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500), says("s3", "# Answer\n\nTo keep the order.\n\nMore.", 4000), turn(2, 4100)], done);
   assert.deepEqual(requestTalk({ lanes: [asked, lane("ui", "applying")] }).map((entry) => (entry.kind === "you" ? ["you", entry.text, entry.to] : [entry.name, entry.text])),
-    [["you", "Why a queue?", ["API"]], ["API", "To keep the order."]]);
+    [["you", "Why a queue?", ["API"]], ["API", "# Answer\n\nTo keep the order.\n\nMore."]], "one that answers alone is heard out");
   const still = lane("api", "applying", {}, [you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500)]);
   assert.equal(requestTalk({ lanes: [still] }).length, 1, "not before it's done");
 });
@@ -119,7 +119,7 @@ test("a request that only asked ends with the answer: of whoever nothing waits f
   assert.deepEqual(answers([...parts, read("sum", "applying", ["api", "ui"], says("p", "I read both.", 20), turn(21))]), [], "not before it's done");
   assert.deepEqual(answers([...parts, { ...sum, leftOut: true }]), [["API", "The API is slow."], ["UI", "The page waits for it."]], "one the person went on without answers nothing");
   const asked = read("sum", "needsReview", ["api", "ui"], says("s", whole, 30), turn(31), you("y", "Which query?", 40), says("t", "The one for orders.\n\nMore.", 50));
-  assert.deepEqual(answers([...parts, asked]), [["SUM", whole], ["SUM", "The one for orders."]]);
+  assert.deepEqual(answers([...parts, asked]), [["SUM", whole], ["SUM", "The one for orders.\n\nMore."]]);
   assert.deepEqual(answers([lane("w", "needsReview", {}, [], wrote), ...parts]), [], "where one writes, the change says it");
   const asks = planned([...parts, sum], { proposal: { status: "planned", title: "T", summary: "S", readOnly: true, agents: [] } as never });
   const progress = requestProgress(asks, undefined, true)!;

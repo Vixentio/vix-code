@@ -1,5 +1,5 @@
 import { useWindow } from "@vixentio/ui/window";
-import { ArrowUp, Check, ChevronDown, Cloud, Folder, GitBranch, Laptop, Monitor, Paperclip, Plus, Server, ShieldCheck } from "lucide-react";
+import { ArrowUp, Check, ChevronDown, Cloud, Folder, GitBranch, Laptop, Monitor, Paperclip, Plus, Server, ShieldCheck, Square } from "lucide-react";
 import { Menu, MenuItem, PICKER_SM, Select } from "@vixentio/ui";
 import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
@@ -23,6 +23,7 @@ import { MentionList, useMention, type MentionSource } from "./Mentions.tsx";
 import { insertMention } from "../model/mentions.ts";
 import { stepHistory } from "../model/promptHistory.ts";
 import { PromptHistoryIcon, PromptHistoryList, type PromptHistoryControl } from "./PromptHistory.tsx";
+import { fitToWords, toMessageBox } from "./messageBox.ts";
 import { useVoiceInput, VoiceButton, VoiceLine } from "./VoiceInput.tsx";
 
 export type RunHost = "local" | "cloud" | "computer";
@@ -131,6 +132,8 @@ interface Props {
   /** Further rows of the + menu, which then holds Attach and Earlier messages too; absent: those are buttons. */
   more?: ReactNode;
   disabled: boolean;
+  /** While `disabled`, the next message can still be written: only sending it waits. */
+  writable?: boolean;
   secondary?: boolean;
   requestBox?: boolean;
   maxLength?: number;
@@ -148,6 +151,9 @@ interface Props {
   onSide?: (question: string) => void;
   /** false: the box draws no send arrow of its own, because its sheet's primary button sends (↩ still does). */
   sendButton?: boolean;
+  /** What Stop does while something is under way. It takes the arrow's place while the box is empty: there it stays within
+   *  reach, however long the conversation above grows. */
+  stop?: { label: string; act: () => void };
   /** What the box is called to a screen reader; absent: "Message to the agent" (or "Request"). */
   fieldLabel?: string;
   /** Says on the send button where the words go ("Send to the agent"), when the person has a choice; absent: the arrow. */
@@ -205,8 +211,8 @@ function modePill(mode: ModeID | undefined) {
 }
 
 export function Composer({
-  fileLane, placeholder, model, mode, chooseMode, modes, runOn, agentControls, extraControls, head, more, disabled, secondary, requestBox, maxLength, draft, attach, onSend,
-  onQueue, queueHint, onSide, onTyping, sendButton = true, fieldLabel, sendLabel, where, meter, prompts, mentions, history,
+  fileLane, placeholder, model, mode, chooseMode, modes, runOn, agentControls, extraControls, head, more, disabled, writable = false, secondary, requestBox, maxLength, draft, attach, onSend,
+  onQueue, queueHint, onSide, onTyping, sendButton = true, stop, fieldLabel, sendLabel, where, meter, prompts, mentions, history,
 }: Props) {
   const win = useWindow();
   const [searching, setSearching] = useState(false);
@@ -225,7 +231,7 @@ export function Composer({
   const text = draft?.text ?? localText;
   const edit = draft?.edit ?? setLocalText;
   const field = useRef<HTMLTextAreaElement>(null);
-  const isRequest = requestBox ?? !!chooseMode;
+  const isRequest = requestBox ?? !!chooseMode, shut = disabled && !isRequest && !writable;
   const listID = useId();
   const slash = useSlash(prompts, text, (prompt, at) => {
     const next = insertPrompt(text, at, prompt.body);
@@ -250,7 +256,7 @@ export function Composer({
   });
   const listOpen = slash.open ? listID : mention.open ? mentionID : null;
   const activeOption = slash.open ? `${listID}-${slash.active}` : mention.open && mention.options.length ? `${mentionID}-${mention.active}` : undefined;
-  const voice = useVoiceInput({ field, text, edit, limit, disabled: disabled && !isRequest });
+  const voice = useVoiceInput({ field, text, edit, limit, disabled: shut });
   // Words are what a message is; attachments go with them, once they are all kept.
   const ready = !disabled && !!(text.trim() || voice.heard) && !adding;
   const current = MODES.find((m) => m.id === mode);
@@ -258,10 +264,7 @@ export function Composer({
   useLayoutEffect(() => {
     const input = field.current;
     if (!input) return;
-    const resize = () => {
-      input.style.height = "auto";
-      input.style.height = input.scrollHeight + "px";
-    };
+    const resize = () => fitToWords(input);
     resize();
     let width = input.clientWidth;
     const observer = new win.ResizeObserver(() => {
@@ -371,7 +374,7 @@ export function Composer({
           role={listOpen ? "combobox" : undefined} aria-expanded={listOpen ? true : undefined} aria-controls={listOpen ?? undefined}
           aria-activedescendant={activeOption}
           onSelect={(event) => { slash.caret(event.currentTarget.selectionStart); mention.caret(event.currentTarget.selectionStart); }}
-          placeholder={placeholder} maxLength={limit} value={text} disabled={disabled && !isRequest}
+          placeholder={placeholder} maxLength={limit} value={text} disabled={shut}
           className={`selectable block w-full resize-none bg-transparent px-3.5 pt-3 pb-1 text-[14px] leading-[22px] outline-none placeholder:text-fg-tertiary ${head ? "max-h-[min(40vh,360px)] min-h-32" : `max-h-[min(25vh,180px)] ${isRequest ? "min-h-24" : "min-h-16"}`}`}
           onChange={(event) => {
             onTyping?.(!!event.target.value.trim());
@@ -438,7 +441,7 @@ export function Composer({
             </button>
           )}
           {!more && !!history?.entries.length && (
-            <button type="button" aria-label="Earlier messages" aria-expanded={searching} disabled={disabled && !isRequest}
+            <button type="button" aria-label="Earlier messages" aria-expanded={searching} disabled={shut}
               title={`Earlier messages in this project (${shortcutText("promptHistory")}, or ↑ in an empty box)`}
               onMouseDown={(event) => event.preventDefault()} onClick={() => setSearching(!searching)}
               className="grid size-7 shrink-0 place-items-center rounded-control text-fg-secondary transition-colors duration-150 hover:bg-hover hover:text-fg disabled:text-fg-tertiary @max-[26rem]:hidden">
@@ -458,8 +461,12 @@ export function Composer({
             {agentControls}
             {model && <span className="min-w-0 truncate px-1 text-fg-tertiary" title={model}>{model}</span>}
             <span className="flex shrink-0 items-center gap-1">
-              <VoiceButton voice={voice} disabled={disabled && !isRequest} />
-              {sendButton && (
+              <VoiceButton voice={voice} disabled={shut} />
+              {stop && !text.trim() && !voice.heard && !adding ? (
+                <button key="stop" type="button" aria-label={stop.label} title={stop.label} onClick={(event) => { toMessageBox(event.currentTarget); stop.act(); }} className={`ml-1.5 ${sendClass(true, true)}`}>
+                  <Square size={11} fill="currentColor" aria-hidden />
+                </button>
+              ) : sendButton && (
                 <button type="button" aria-label={sendLabel ?? "Send"} title={`${sendLabel ?? "Send"} (${shortcutText("send")})`} disabled={!ready} onClick={() => void send()}
                   className={`${voice.shown ? "ml-0.5" : "ml-1.5"} ${sendClass(ready, secondary)} ${sendLabel ? "w-auto! grid-flow-col gap-1.5 px-3 text-[12.5px] whitespace-nowrap @max-[30rem]:px-2" : ""}`}>
                   {sendLabel && <span className="@max-[30rem]:hidden">{sendLabel}</span>}<ArrowUp size={16} strokeWidth={2.25} aria-hidden />

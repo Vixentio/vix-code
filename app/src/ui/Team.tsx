@@ -7,6 +7,7 @@ import type { CloudSteering } from "../model/cloudWatch.ts";
 import type { Lane, Request } from "../model/request.ts";
 import { laneID, typingLine, viewers } from "../model/team.ts";
 import { inTimeOrder, type TeamNote } from "../model/teamNotes.ts";
+import { LongMessage } from "./LongMessage.tsx";
 import { useArrivals } from "./motion.ts";
 import { NoteRow } from "./TeamNotes.tsx";
 import { HandOver } from "./TeamReview.tsx";
@@ -171,7 +172,7 @@ export function Suggestions({ steering, thread, request, notes = [] }: { steerin
           {statusWords[item.status] ?? item.status}
         </span>
       </Voice>
-      <p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere">{item.body}</p>
+      <LongMessage id={item.id}><p className="selectable text-[14px] leading-[22px] whitespace-pre-wrap wrap-anywhere">{item.body}</p></LongMessage>
     </li>;
   });
 }

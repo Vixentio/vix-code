@@ -1,7 +1,7 @@
 // What Vix Code says when a request's agents are all done: that they are, and what each one did in its own words. Pure.
 
 import { parseMarkdown } from "./markdown.ts";
-import { reviewable } from "./publication.ts";
+import { reviewable, writers } from "./publication.ts";
 import { racing } from "./race.ts";
 import type { Request } from "./request.ts";
 
@@ -21,10 +21,12 @@ export function opening(text: string): string {
 
 /** Null while an agent works or waits, with a single agent (its own last message says it), and while a race is undecided. */
 export function wrapUp(request: Request): Part[] | null {
-  if (request.lanes.length < 2 || racing(request) || !reviewable(request)) return null;
+  const alone = request.lanes.length < 2;
+  if (racing(request) || !reviewable(request) || (alone && !request.finish)) return null;
   const parts = request.lanes.filter((lane) => !lane.leftOut).flatMap((lane) => {
     const said = lane.thread?.items.findLast((item) => item.kind === "agent" && item.text.trim());
     return said?.kind === "agent" ? [{ lane: lane.threadId, name: lane.name, text: opening(said.text) }] : [];
   });
-  return parts.length > 1 ? parts : null;
+  // What was put together has an end of its own to tell, though its agents said what they did for the message before.
+  return alone ? (parts.length ? null : parts) : parts.length > 1 || (request.finish && writers(request).length > 1) ? parts : null;
 }

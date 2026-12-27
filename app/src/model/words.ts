@@ -44,8 +44,9 @@ export function workStateWord(state: string): StateWord {
 
 export const FINISHED: StateWord = { word: "Finished", tone: "done" };
 
-/** A local thread's task (the engine's `DeveloperTaskStatus` and `TaskAttention`), in the fleet's words. */
-export function taskStatusWord(status: string, attention?: string | null): StateWord {
+/** A local thread's task (the engine's `DeveloperTaskStatus` and `TaskAttention`), in the fleet's words. `writes`: false for
+ *  an agent that was only asked something. */
+export function taskStatusWord(status: string, attention?: string | null, writes = true): StateWord {
   if (attention === "permission") return { word: "Needs you", tone: "needs-you" };
   if (attention === "planApproval") return { word: "Approve the plan", tone: "needs-you" };
   // A cloud run's result held on the web (model/cloudWatch.ts `cloudHold`).
@@ -56,7 +57,7 @@ export function taskStatusWord(status: string, attention?: string | null): State
   switch (status) {
     case "draft": return { word: "Looking at the project", tone: "running" };
     case "readyToApply": return { word: "Queued", tone: "waiting" };
-    case "applying": return { word: "Making changes", tone: "running" };
+    case "applying": return { word: writes ? "Making changes" : "Looking into it", tone: "running" };
     case "validating": return { word: "Checking the result", tone: "running" };
     case "needsReview": return { word: "Needs review", tone: "review" };
     case "complete": return { word: "Done", tone: "done" };

@@ -114,12 +114,20 @@ export function scrollCorrection(delta: number): number {
  * Whether a stream keeps following its newest row after a scroll. At the very end it does. A move up, by however
  * little, leaves the end (a trackpad moves a pixel or two per event, and while an agent streams the stream is pinned
  * back many times a second: a rule that waits for the reader to be 24 px away never lets them leave). A move down
- * that lands near the end follows again. While find holds the stream it never follows.
+ * that lands near the end follows again. While find holds the stream it never follows. `follow`: whether the stream is
+ * kept at its end at all now; while it isn't, one read from the top was never at it. `grew`: how much taller the stream's
+ * area is than when `lastTop` was taken.
  */
-export function followsAfterScroll(scroll: { fromEnd: number; top: number; lastTop: number; held: boolean; following?: boolean }): boolean {
+export function followsAfterScroll(scroll: { fromEnd: number; top: number; lastTop: number; held: boolean; following?: boolean; follow?: boolean; grew?: number }): boolean {
   if (scroll.held) return false;
   if (scroll.fromEnd < 1) return true;
-  if (scroll.top < scroll.lastTop) return false;
+  // A taller area (the message box is one line again once its message is sent) moves its rows up by itself, and an agent
+  // can write in that same moment.
+  const { grew = 0 } = scroll;
+  if (scroll.top < scroll.lastTop) return grew > 0 && scroll.lastTop - scroll.top <= grew + 1 && !!scroll.following && scroll.follow !== false;
+  // Only a move up leaves the end. A following stream found far from it without one is being resized: the window's edge
+  // is dragged, and its rows wrapped again after the scroll this event is about.
+  if (scroll.following && scroll.follow !== false) return true;
   // An event that moved nothing (the list put the reader's row back, or made room for the find bar) decides nothing:
   // a reader a few pixels above the end isn't taken back to it.
   if (scroll.top === scroll.lastTop && scroll.following !== undefined) return scroll.following;

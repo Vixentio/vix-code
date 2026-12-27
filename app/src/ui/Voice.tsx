@@ -3,7 +3,7 @@ import { User } from "lucide-react";
 import type { ReactNode } from "react";
 
 import { clockTime, selfFaceName } from "./selectors.ts";
-import { useStore } from "./useStore.ts";
+import { useStoreValue } from "./useStore.ts";
 
 /** How wide a conversation gets: all the room it has, until a line would be too long to read back from (a very large
  *  screen with nothing beside it). The box under it is as wide. */
@@ -37,7 +37,7 @@ export function Voice({ you = false, person = false, name, at, title, children }
 
 /** The person's own mark: their picture, else their initial. */
 export function OwnFace({ size = "small", name }: { size?: "small" | "large"; name?: string | null }) {
-  const [{ account, team, profile }] = useStore();
+  const account = useStoreValue((state) => state.account), team = useStoreValue((state) => state.team), profile = useStoreValue((state) => state.profile);
   const { image } = profile.picture;
   const shown = profile.name ?? name ?? selfFaceName(account, team?.members);
   if (image) return <img src={image} alt="" draggable={false} className={`rounded-full object-cover ${size === "large" ? "size-12" : "size-4"}`} />;

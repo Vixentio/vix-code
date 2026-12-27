@@ -5,7 +5,7 @@
 import type { PendingMerge } from "./publication.ts";
 import { reviewable } from "./publication.ts";
 import { racing } from "./race.ts";
-import type { Request } from "./request.ts";
+import { beingPlanned, stands, type Request } from "./request.ts";
 import { laneWorking } from "./steering.ts";
 
 export interface BaseNews {
@@ -87,7 +87,7 @@ export function mergeWords(merge: PendingMerge, lanes: number): Named {
 /** A request the engine can bring the base into: this computer's own, with no pull request yet. */
 function unpublished(request: Request): boolean {
   const publication = request.publication;
-  return !request.cloud && request.phase === "active" && !racing(request) && !publication?.pullRequest && publication?.status !== "publishing";
+  return !request.cloud && stands(request) && !beingPlanned(request) && !racing(request) && !publication?.pullRequest && publication?.status !== "publishing";
 }
 
 export const canSync = (request: Request) => unpublished(request) && reviewable(request);

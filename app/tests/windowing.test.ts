@@ -135,6 +135,19 @@ test("a stream stops following on any move up and follows again at the end", asy
   // An event that moved nothing keeps what was: a reader 10 px above the end whose row was put back isn't taken to it.
   assert.equal(followsAfterScroll({ fromEnd: 10, top: 4990, lastTop: 4990, held: false, following: false }), false);
   assert.equal(followsAfterScroll({ fromEnd: 10, top: 4990, lastTop: 4990, held: false, following: true }), true);
+  // The window's edge is dragged: the area is shorter and its rows taller by the time the event for the last pin comes.
+  assert.equal(followsAfterScroll({ fromEnd: 312, top: 1348, lastTop: 1328, held: false, following: true }), true);
+  assert.equal(followsAfterScroll({ fromEnd: 312, top: 1328, lastTop: 1328, held: false, following: true }), true);
+  // The reader's own move up while it is dragged still leaves the end.
+  assert.equal(followsAfterScroll({ fromEnd: 312, top: 1300, lastTop: 1328, held: false, following: true }), false);
+  // One that isn't kept at its end now was never at it: a reader halfway down it isn't taken there later.
+  assert.equal(followsAfterScroll({ fromEnd: 900, top: 400, lastTop: 100, held: false, following: true, follow: false }), false);
+  // The message box got shorter, so the area grew by 44 and its rows moved, while an agent wrote 300 more.
+  const grown = { fromEnd: 300, top: 1653, lastTop: 1697, held: false, following: true, grew: 44 };
+  assert.equal(followsAfterScroll(grown), true);
+  assert.equal(followsAfterScroll({ ...grown, following: false }), false, "a reader above the end stays there");
+  assert.equal(followsAfterScroll({ ...grown, top: 1600 }), false, "one who went further up left it");
+  assert.equal(followsAfterScroll({ ...grown, top: 1696, grew: 0 }), false, "and so did one who moved a pixel by hand");
   // Find holds the stream wherever it is.
   assert.equal(followsAfterScroll({ fromEnd: 0, top: 5000, lastTop: 5000, held: true }), false);
 });

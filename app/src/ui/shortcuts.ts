@@ -155,7 +155,7 @@ export const SHORTCUTS: Record<ShortcutId, Shortcut> = {
   lineNext: { label: "Next line", scope: "diff", key: "ArrowDown", keys: ["↓"], where: "A diff" },
   linePrevious: { label: "Previous line", scope: "diff", key: "ArrowUp", keys: ["↑"], where: "A diff" },
   lineComment: { label: "Comment on the line", scope: "diff", key: "c", keys: ["C"], where: "A diff line" },
-  findInLane: { label: "Find in this agent", scope: "lanes", key: "f", mod: true, keys: ["⌘", "F"],
+  findInLane: { label: "Find in the conversation", scope: "lanes", key: "f", mod: true, keys: ["⌘", "F"],
     where: "An agent, or a single-agent request" },
   bigTerminal: { label: "Big terminal, or back", scope: "lanes", key: "Enter", mod: true, shift: true, keys: ["⇧", "⌘", "↩"],
     where: "An agent on this computer" },

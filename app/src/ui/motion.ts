@@ -44,7 +44,7 @@ export function useOneByOne(total: number, isNew: boolean, done: () => void): { 
     // The pane opens first.
     const timer = win.setTimeout(() => setShown((now) => now + 1), shown ? ONE_BY_ONE : 320);
     return () => win.clearTimeout(timer);
-  }, [waiting, shown, win]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [waiting, shown, win, isNew]); // eslint-disable-line react-hooks/exhaustive-deps
   return { shown: animated ? Math.min(shown, total) : total, animated };
 }
 

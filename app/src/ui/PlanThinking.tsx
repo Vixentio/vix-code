@@ -1,39 +1,35 @@
 // What is going to happen, in the planner's own words: written before it answers, kept above the plan after. A planner that
 // says nothing (Vixentio's own) leaves the plan to say what comes first (model/plan.ts `planReason`).
 
-import { ThinkingLoader } from "@vixentio/ui/affect/thinking-loader-clean";
-import { useSyncExternalStore } from "react";
+import { useSyncExternalStore, type ReactNode } from "react";
 
 import type { Request } from "../model/request.ts";
 import { replies } from "../model/replies.ts";
 import { LiveReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { Thinking } from "./Thinking.tsx";
+import { thinkingOf } from "./thinkingKind.ts";
 
-const PHASES = ["Reading your request", "Looking through the project", "Working out the steps"];
-const CLOUD = ["Reading the repository in the cloud"];
-
-export function PlanThinking({ request }: { request: Request }) {
+/** `trailing`: what stands on the line while it thinks (Cancel). `past`: of an earlier message only its words are left. */
+export function PlanThinking({ request, trailing, past = false }: { request: Request; trailing?: ReactNode; past?: boolean }) {
   const run = request.herePlan;
   const writing = useSyncExternalStore(replies.subscribe, () => !!replies.of(run?.id));
   const thinking = !request.proposal;
   if (!thinking && !run?.words) return null;
-  const phase = run?.words || writing ? 2 : run?.reads ? 1 : 0;
   return (
     <div className="flex flex-col items-start gap-2.5">
       {run?.words && <Markdown className="selectable md-talk" text={run.words} />}
       <LiveReply of={run?.id} />
-      {(thinking || run?.seconds) && (
-        <ThinkingLoader size="sm" variant="plain" className="vx-thinking" phases={request.cloud ? CLOUD : PHASES} phase={request.cloud ? 0 : phase}
-          done={!thinking} doneLabel={`Thought for ${run?.seconds ?? 1}s`} />
-      )}
+      {thinking ? <Thinking {...thinkingOf(request, writing)} trailing={trailing} />
+        : !past && !!run?.seconds && <p className="text-xs text-fg-tertiary" data-find-skip="">Thought for {run.seconds}s</p>}
     </div>
   );
 }
 
 /** Words Vix Code has whole, said a word at a time when they `arrived` while the request is open. */
 export function Said({ text, arrived }: { text: string; arrived: boolean }) {
-  if (!arrived) return <p className="selectable">{text}</p>;
-  return <p className="selectable">{text.split(/(\s+)/).map((word, index) => (
+  if (!arrived) return <p className="selectable talk-words">{text}</p>;
+  return <p className="selectable talk-words">{text.split(/(\s+)/).map((word, index) => (
     /\s/.test(word) ? word : <span key={index} className="animate-vx-word" style={{ animationDelay: `${Math.min(index * 14, 900)}ms` }}>{word}</span>
   ))}</p>;
 }

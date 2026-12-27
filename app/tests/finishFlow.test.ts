@@ -640,16 +640,19 @@ test("Review is read again after a final pass that was added while it was open",
 });
 
 test("a message to an agent while the checks run ends them, so nothing they find is sent after it", async () => {
-  const { store, calls, id, now, thread, done, checks, server } = await team();
+  const { store, calls, id, now, thread, done, server } = await team();
   await done("Core");
   await done("Page");
   await server("running");
   assert.equal(now().finish!.phase, "checking");
+  const { app } = now().finish!;
   await store.steer(thread("Page"), "Make the header blue");
-  assert.equal(now().finish!.phase, "stopped");
-  assert.ok(calls.includes(`stop app ${now().finish!.app}`));
-  await checks(["test", "failed"]);
-  assert.deepEqual([now().lanes.length, now().finish!.phase], [2, "stopped"], "no final pass for work that goes on");
+  // It's a message of its own: what was being checked ended with the one before it.
+  assert.deepEqual([now().finish, now().exchanges!.length, now().exchanges![0]!.finish!.phase], [undefined, 1, "stopped"]);
+  assert.ok(calls.includes(`stop app ${app}`));
+  store.notification("request.checks", { app, done: true, checks: [{ name: "npm run test", role: "test", state: "failed" }] });
+  await tick();
+  assert.deepEqual([now().lanes.length, now().finish], [2, undefined], "no final pass for work that goes on");
   store.notification("thread.task", { thread: thread("Page"), status: "applying", files: 1, added: 3 });
   await done("Page", { added: 9 });
   assert.equal(now().finish!.phase, "checking");

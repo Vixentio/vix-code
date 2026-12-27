@@ -48,10 +48,39 @@ Some parts of the webview are shared by every screen:
   words, `Asks` the question above the message box, `ChangeLine` the finished work (`model/oneChange.ts`: a count nobody
   reported is left out). With one agent the conversation is that agent's. With several it is `RequestTalk`: the person's
   messages (once each, however many agents got them), what agents answered to them, and Vix Code's words, in time order
-  (`model/requestTalk.ts`). How the work goes is one block under that, changed in place: `RunProgress`, read from the
+  (`model/requestTalk.ts`). All of that is drawn once for each message that began a piece of work (`ExchangeView.tsx`,
+  below): earlier ones stay where they are, their block closed to one line that opens. How the work goes is one block, changed in place: `RunProgress`, read from the
   request each time it's drawn (`model/requestProgress.ts`), so an event that arrives twice shows once. Its stages (plan,
   building, putting together, checking) open to the tasks, agents, handovers, settled files and checks behind them. Each
   agent's whole conversation stays in the panel.
+  A long message of the person's folds to its first lines (`LongMessage.tsx`, `messageFold.ts`): only its drawing, with
+  every word in the page. While an agent works on their words, one line says at what (`Thinking.tsx`), from what the run
+  reported (`thinkingKind.ts`).
+- **A conversation that goes on** (`model/exchange.ts`; `reply` in `store.ts`). A message to finished, stopped or failed
+  work begins an **exchange**: its own words, plan, agents, checks and end. The request's fields hold the one that goes on
+  now; `Request.exchanges` keeps the others as they ended, and nothing later is written into them. `exchangeAt` gives any
+  of them the shape of a request, so the same views draw them all. The planner decides afresh what a message takes
+  (`plan.here` with `after` and `soFar`, `planFollowUpsV1`), reading a copy that has all the work so far: an answer,
+  several agents, one, or going on with what was left unfinished (`continues`). One agent is the one that has everyone's
+  work in its copy already, when there is one (`inHand`). New agents start after all of the work before them
+  (`thread.start` `after`), approved or not; the person's folder and branch aren't touched. Only what an exchange changed
+  is put together and checked: a question, or something that is there already, ends with the answer. Words written while
+  agents work go to them and begin nothing; words written while it is planned are added to it, and so is the answer to a
+  question the planner asked: `instruction` has all of it for planners and agents, `turns` who said what and when, for the
+  conversation. While anything is under way the message box's arrow is Stop until something is written.
+
+  Someone stopped before they were done has nothing to build on, so they are left out of `after` and named in `soFar`. One
+  that had finished before and broke off on a later message is named there too, with that message; what it made before
+  stands, so it is never left out. Going on counts from where that message began (`GoesOn.since`): what was written before
+  the stop is put together and checked with the rest. When all agents were done and only the putting together, checking or
+  trying was stopped or failed, that is what is unfinished: going on does it again, for the message that asked, and starts
+  nobody (`checkUnfinished`). Work the person went past isn't what "continue" means while what they asked after it was
+  never checked. A final pass that ended with a question gets the answer, and goes on with it when it was stopped. Checks
+  that a question cut short go on after it.
+
+  While a message is planned nothing is made or published of the work before it. After Publish the same goes on, into the
+  same pull request. Requests in the cloud, a coordinator's, undecided races and requests over several projects go on as
+  before, with the agents they have.
 - **From agents that are done to finished work** (`model/finish.ts`, moved along by `finishedAppStore.ts`). Agents that
   stopped aren't a finished request. Once all of them are done, the engine puts their work together in one more copy,
   starts its server and runs the project's checks there; its page is opened out of sight. `Request.finish` holds where
@@ -64,8 +93,8 @@ Some parts of the webview are shared by every screen:
   (`browser_check_page`: its own pages at 390 points): a page that scrolls sideways is named, by how much and because of
   what, to the final pass that tries the app anyway, is measured again after it, and is said in the report. It starts no
   agent by itself and keeps nothing from being ready: the page may have been like that before. The report (`report()`) says only what ran, and names a task that was stopped before
-  it began. A reply to finished work goes to one agent with everyone's work (`replyTo`), and ends the checks under way;
-  so do Publish and archiving, which also closes the finished app's copy (what was found stays said, and Try it makes the
+  it began. The final pass belongs to the message it was started for: a later one is planned anew (above), and ends the
+  checks under way; so do Publish and archiving, which also closes the finished app's copy (what was found stays said, and Try it makes the
   app again). Always Ask starts none of this by itself. The person's folder and branch aren't touched.
 - **The panel on the right** (`RequestPanel.tsx`). Several agents' tasks in a few plain groups, the agents with their
   program and place, and the files each changed (`model/requestTasks.ts`; `agentRow.ts` says what each is doing, from what

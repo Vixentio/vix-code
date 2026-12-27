@@ -13,7 +13,7 @@ import { cloudWords } from "./cloudWords.ts";
 import type { ChangedFile } from "./diff.ts";
 import { QUEUED_TEXT_LIMIT } from "./queue.ts";
 import type { Lane, Request } from "./request.ts";
-import { resumable } from "./restore.ts";
+import { resumable } from "./request.ts";
 import { asksToStop, failureSign, heard, latestAt, NO_LOG, speakers, unanswered, unmappedReview } from "./shipEvidence.ts";
 import { canSteer, laneWorking, steerBlocked } from "./steering.ts";
 import { openQuestions } from "./thread.ts";
