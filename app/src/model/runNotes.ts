@@ -8,7 +8,7 @@ import { startFailed } from "./workspaces.ts";
 
 export type RunNote =
   | {
-    step: "plan"; request: string; source: "here" | "server" | "none"; outcome: "one" | "several" | "unclear" | "refused" | "failed"; code?: string;
+    step: "plan"; request: string; source: "here" | "server" | "none"; outcome: "one" | "several" | "unclear" | "answered" | "refused" | "failed"; code?: string;
     agents?: number; waits?: number; seconds?: number; planFirst?: true;
   }
   | { step: "lane"; request: string; lane: number; stage: string; code?: string; waitsFor?: number };

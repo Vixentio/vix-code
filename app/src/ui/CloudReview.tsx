@@ -1,6 +1,6 @@
 import { Button, OBJECT, PaneTabs, StatusDot, type Tone as StatusTone } from "@vixentio/ui";
 import { Cloud, ExternalLink, Globe, GitPullRequest, RefreshCw, Square } from "lucide-react";
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
 
 import { CLOUD_CHANGE_WORDS, cloudReviewState, isPullRequestLink, type CloudChange, type CloudReviewState } from "../model/cloudReview.ts";
 import { laneResult } from "../model/continueHere.ts";
@@ -11,6 +11,7 @@ import type { Thread } from "../model/thread.ts";
 import { CloudPreview } from "./CloudPreview.tsx";
 import { ContinueHere } from "./ContinueHere.tsx";
 import { DiffPanel } from "./DiffPanel.tsx";
+import type { Frame } from "./Review.tsx";
 import { requestTitle, stopControl } from "./selectors.ts";
 import { Split } from "./Split.tsx";
 import { WaitingForReview } from "./TeamReview.tsx";
@@ -26,9 +27,9 @@ const STATUS: Record<CloudReviewState["kind"], { word: string; tone: StatusTone 
   ended: { word: "Ended", tone: "draft" },
 };
 
-/** Review for a request's cloud lanes: what the agent did, its change when the server lets this person read it, and Publish. */
-/** `leading` and `actions`: the window's own controls at the ends of the top row, as Review takes them. */
-export function CloudReview({ request, leading, actions }: { request: Request; leading?: ReactNode; actions?: ReactNode }) {
+/** Review for a request's cloud lanes: what the agent did, its change when the server lets this person read it, and Publish.
+ *  The window's own controls and tabs are in its top row, as Review takes them. */
+export function CloudReview({ request, leading, actions, beside }: { request: Request } & Frame) {
   const [state, store] = useStore();
   const lanes = cloudReviewLanes(request);
   const lane = lanes.find((candidate) => candidate.threadId === request.followed) ?? lanes[0];
@@ -37,7 +38,7 @@ export function CloudReview({ request, leading, actions }: { request: Request; l
   const counts = changeCounts(saved?.run === lane.thread.cloud.run ? saved.change : undefined, lane.thread);
   return (
     <Split direction="horizontal" label="Resize result and changes">
-      <Result key={lane.threadId} request={request} lane={lane} thread={lane.thread} leading={leading} />
+      <Result key={lane.threadId} request={request} lane={lane} thread={lane.thread} leading={leading} beside={beside} />
       <section className="flex h-full flex-col" aria-label="Changes by agent">
         {/* As local Review draws it: a pane's strip with one tab per agent (its name). */}
         <PaneTabs label="Changes by agent" value={lane.threadId} onChange={(threadId) => store.follow(request.id, threadId)}
@@ -61,7 +62,7 @@ function changeCounts(change: CloudChange | undefined, thread: Thread) {
   return thread.task?.files ? { files: thread.task.files, added: null, removed: null } : null;
 }
 
-function Result({ request, lane, thread, leading }: { request: Request; lane: Lane; thread: Thread; leading?: ReactNode }) {
+function Result({ request, lane, thread, leading, beside }: { request: Request; lane: Lane; thread: Thread } & Frame) {
   const [state, store] = useStore();
   const [busy, setBusy] = useState(false);
   const cloud = thread.cloud!;
@@ -91,8 +92,8 @@ function Result({ request, lane, thread, leading }: { request: Request; lane: La
   return (
     <section aria-label="Result" className="flex h-full flex-col">
       {/* The same anatomy as a local request's Review: a pane's strip with its state, its facts, the change as an object. */}
-      <PaneTabs label="Pull request" value="pr" onChange={() => {}} drag leading={leading}
-        tabs={[{ value: "pr", label: "Pull request", icon: <GitPullRequest size={14} aria-hidden /> }]}
+      <PaneTabs label="Pull request" value="pr" onChange={(tab) => beside?.choose(tab)} drag leading={leading}
+        tabs={[{ value: "pr", label: "Pull request", icon: <GitPullRequest size={14} aria-hidden /> }, ...beside?.tabs ?? []]}
         trailing={<div className="px-1 text-xs" role="status"><StatusDot tone={status.tone} word={status.word} /></div>} />
       <div className="flex min-h-0 flex-1 flex-col px-6">
       <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1 py-5 wrap-anywhere">

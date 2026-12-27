@@ -12,6 +12,7 @@ import { modelLabel } from "../model/cloud.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { isRunning } from "../model/thread.ts";
 import { ago, THIS_HOST } from "../model/words.ts";
+import { withRemoved } from "../removeProject.ts";
 import { ProductMark } from "./AgentMarks.tsx";
 import { AgentLimits, AgentsToday } from "./AgentLimits.tsx";
 import { ComputersLine, MonthMeterLine } from "./Glance.tsx";
@@ -48,7 +49,8 @@ export function Usage() {
 
   const calls = useMemo(() => Object.fromEntries(Object.entries(read.calls).flatMap(([thread, entry]) => entry.calls ? [[thread, entry.calls]] : [])),
     [read.calls]);
-  const lines = useMemo(() => localUsage(Object.values(state.requests), read.lanes, span, now, calls), [state.requests, read.lanes, span, now, calls]);
+  // What a project taken out of Vix Code had used was used all the same.
+  const lines = useMemo(() => localUsage(Object.values(withRemoved(state)), read.lanes, span, now, calls), [state.requests, state.removedRequests, read.lanes, span, now, calls]);
 
   // A lane's turn that ends while the page is open: its figures, and its calls when its row is open, are read again.
   const working = useRef<Set<string> | null>(null);
@@ -192,7 +194,7 @@ function LocalRows({ lines, now, open, toggle, calls }: {
   /** Each opened lane's calls, or null when this engine doesn't report them. */
   calls: CallReads | null;
 }) {
-  const [, store] = useStore();
+  const [{ requests }, store] = useStore();
   const columns = { clock: lines.some((line) => line.activeMs !== null), spend: true };
   return (
     <PlanRows columns={columns}>
@@ -216,7 +218,9 @@ function LocalRows({ lines, now, open, toggle, calls }: {
             onClick={() => toggle(line)}
           />
         );
-        const opener = expanded ? [(
+        // Its project was taken out of Vix Code: the figures stay, with nothing to open.
+        const here = !!requests[line.requestId];
+        const opener = expanded && here ? [(
           <li key={`${line.requestId}:open`} className="col-span-full flex items-center gap-2 pt-0.5 pr-2.5 pb-3 pl-9 text-xs">
             <button className="text-fg-secondary hover:text-fg hover:underline" onClick={() => store.show({ kind: "thread", id: line.requestId })}>Open request</button>
           </li>
@@ -232,7 +236,7 @@ function LocalRows({ lines, now, open, toggle, calls }: {
             spend={<Spend lanes={[]} extras={[extra]} />}
             columns={columns}
             title={rowTitle(extra.label, [], [extra])}
-            onClick={() => store.show({ kind: "thread", id: line.requestId })}
+            onClick={here ? () => store.show({ kind: "thread", id: line.requestId }) : undefined}
           />
         ));
         if (single && !extras.length) {
@@ -248,7 +252,7 @@ function LocalRows({ lines, now, open, toggle, calls }: {
             spend={<Spend lanes={[lane]} />}
             columns={columns}
             title={rowTitle(lane.name, [lane])}
-            onClick={() => rightPanel.goTo(store, line.requestId, lane.threadId)}
+            onClick={here ? () => rightPanel.goTo(store, line.requestId, lane.threadId) : undefined}
           />
         ), ...(expanded ? [<Calls key={`${line.requestId}:${lane.threadId}:calls`} lane={lane} read={calls?.[lane.threadId]} on={!!calls} now={now} />] : [])]), ...extras, ...opener];
       })}

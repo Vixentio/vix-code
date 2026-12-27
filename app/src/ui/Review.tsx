@@ -1,5 +1,5 @@
 import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
-import { Button, OBJECT, PaneTabs, Select, StatusDot } from "@vixentio/ui";
+import { Button, OBJECT, PaneTabs, Select, StatusDot, type PaneTab } from "@vixentio/ui";
 import { ChevronDown, CornerDownLeft, ExternalLink, GitBranch, GitPullRequest, ListChecks, Pencil, RefreshCw } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
@@ -7,7 +7,7 @@ import { keptReverts, pendingRevert } from "../checkpointStore.ts";
 import { hostName, isHost } from "../model/codeHost.ts";
 import { toCheck } from "../model/leftOut.ts";
 import { followUpsHere, laneFeature, publishBaseHere, publishOnWindows } from "../model/engineFeatures.ts";
-import { allPublished, changedOutcome, followUpDue, followUpReady, followUpWords, joinOpen, listedFiles, mergeOpen, takesFollowUp, writers, type Publication } from "../model/publication.ts";
+import { allPublished, changedOutcome, followUpDue, followUpReady, followUpWords, joinOpen, listedFiles, mergeOpen, replacesWords, takesFollowUp, updateHelps, writers, type Publication } from "../model/publication.ts";
 import { baseLine, chosenBase, offersBaseChoice } from "../model/publishBase.ts";
 import { moveOffer } from "../model/pullStack.ts";
 import { mergePlace, pullName, pullTitle } from "../model/mergeRequest.ts";
@@ -19,6 +19,7 @@ import { openThreads, reviewSteer } from "../model/pullPage.ts";
 import { laneNow, pullLane } from "../model/shipIt.ts";
 import { PullOrder, startedFrom, StartNext } from "./PullOrder.tsx";
 import { usePullPage, usePullStack } from "./usePullPage.ts";
+import { Attribution } from "./Attribution.tsx";
 import { AcrossStrip } from "./Across.tsx";
 import { BaseSync } from "./BaseSync.tsx";
 import { FolderTryRow } from "./FolderTry.tsx";
@@ -36,19 +37,36 @@ import { useStore } from "./useStore.ts";
 
 type Props = { request: Request; publication: Publication };
 /** The window's own controls at the ends of the top row: `leading` (the app menu while the sidebar is hidden) on the
- *  first strip, `actions` (Thread, the request's menu) on the last. Review's strips are the window's top row. */
-type Frame = { leading?: ReactNode; actions?: ReactNode };
+ *  first strip, `actions` (Thread, the request's menu) on the last. Review's strips are the window's top row, so the
+ *  window's terminals and browser tabs stand `beside` the first one's own. */
+export type Frame = { leading?: ReactNode; actions?: ReactNode; beside?: { tabs: PaneTab<string>[]; choose: (value: string) => void } };
 
-export function Review({ request, publication, leading, actions }: Props & Frame) {
+export function Review({ request, publication, leading, actions, beside }: Props & Frame) {
   return (
     <Split direction="horizontal" label="Resize pull request and changes">
-      <PullRequest request={request} publication={publication} leading={leading} />
+      <PullRequest request={request} publication={publication} leading={leading} beside={beside} />
       <Changes key={request.followed} request={request} publication={publication} actions={actions} />
     </Split>
   );
 }
 
-function PullRequest({ request, publication, leading }: Props & { leading?: ReactNode }) {
+/** Brings the newest base into the agents' copies, where what doesn't fit is marked for them. */
+function UpdateTheBranch({ id }: { id: string }) {
+  const [, store] = useStore(), [busy, setBusy] = useState(false), [problem, setProblem] = useState<string | null>(null);
+  const update = async () => {
+    setBusy(true); setProblem(null);
+    try {
+      if ((await store.updateBranch(id)).state !== "merged") setProblem("There is nothing newer to bring in.");
+    } catch (error) { setProblem((error as { message?: string })?.message || "The branch couldn’t be updated. Try again."); }
+    setBusy(false);
+  };
+  return <>
+    <Button variant="primary" disabled={busy} onClick={() => void update()}>{busy ? "Updating the branch…" : "Update the branch"}</Button>
+    {problem && <p role="alert" className="basis-full text-xs text-warning">{problem}</p>}
+  </>;
+}
+
+function PullRequest({ request, publication, leading, beside }: Props & Frame) {
   const [state, store] = useStore();
   const reverted = writers(request).some(lane => pendingRevert(state.checkpoints[lane.threadId]));
   // An engine with `revertFileV1` publishes what is left after a revert; an older one waits for the agent's next turn.
@@ -88,6 +106,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
   const planned = beingPlanned(request);
   const addable = !planned && (followUpReady(publication) && !settling && !questions.length && !reverted && !review.held);
   const words = followUpWords(publication);
+  const replaced = replacesWords(publication);
   // Words that aren't rewritten when a file is left out: the title, and a description the person wrote.
   const hints = locked || nothing ? [] : toCheck(title, request.described?.body === undefined ? null : request.described.leftOut ?? [],
     changedOutcome(request, Object.fromEntries(request.lanes.map((lane) => [lane.threadId, state.checkpoints[lane.threadId]?.turns])), listedFiles(publication)));
@@ -112,8 +131,8 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
     <section aria-label={pane} className="flex h-full flex-col">
       {/* A pane's strip, as the changes beside it have: what this pane is (its number once published), its state at the
           right end. */}
-      <PaneTabs label={pane} value="pr" onChange={() => {}} drag leading={leading}
-        tabs={[{ value: "pr", label: pullRequest ? pullTitle(pullRequest) : pane, icon: site ? <GitBranch size={14} aria-hidden /> : <GitPullRequest size={14} aria-hidden /> }]}
+      <PaneTabs label={pane} value="pr" onChange={(tab) => beside?.choose(tab)} drag leading={leading}
+        tabs={[{ value: "pr", label: pullRequest ? pullTitle(pullRequest) : pane, icon: site ? <GitBranch size={14} aria-hidden /> : <GitPullRequest size={14} aria-hidden /> }, ...beside?.tabs ?? []]}
         trailing={<div className="px-1 text-xs" role="status">
           {nothing && <StatusDot tone="waiting" word="Nothing to publish" />}
           {status === "ready" && !nothing && !reverted && unsettled && (publication.merge?.conflicts.length || publication.joins?.some((join) => join.conflicts.length) ? <StatusDot tone="needs-you" word="Conflicts left" />
@@ -137,6 +156,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
           </div>
         )}
 
+        {replaced && <p role="status" className="mt-2 px-1 text-xs leading-5 text-fg-secondary">{replaced}</p>}
         {into && (
           <div className="mt-2 px-1">
             {choosing && (
@@ -220,6 +240,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
             </span>
           </div>
         )}
+        <Attribution request={request} publication={publication} />
         <IssueReply request={request} className="mt-4 px-1" />
         {request.localTeam?.status === "shared" && <LocalTeamReview request={request} followed={review.covered} />}
       </div>
@@ -240,7 +261,7 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
             onRecover={(action) => void store.recoverPublish(id, action)} onCheck={() => void store.checkPublish(id)} />}
           {error && <p role="alert" className="selectable mt-5 text-warning">{error}</p>}
           {publication.reason === "integrationConflict" && pairs ? <LaneConflictChoices request={request} locked={busy || store.bases.changing(id)} /> : conflicts && <>
-            <p className="mt-2 text-xs text-fg-secondary">{publication.reason === "conflictMarkers" ? "Ask the agent to finish them, or edit the files in its copy."
+            <p className="mt-2 text-xs text-fg-secondary">{publication.reason === "conflictMarkers" || publication.reason === "newestBaseConflict" ? "Ask the agent to finish them, or edit the files in its copy."
               : "Open a copy to compare the changes."}</p>
             <div className="mt-2 flex flex-wrap gap-2">
               {writers(request).map(lane => <Button key={lane.threadId} size="sm" onClick={() => void store.openCopy(lane.threadId, "editor")}>
@@ -253,9 +274,10 @@ function PullRequest({ request, publication, leading }: Props & { leading?: Reac
               {conflicts.map((path, index) => <li key={index}>{path}</li>)}
             </ul>
           )}
-          {status === "failed" && !blocker && (
-            <Button className="mt-3" onClick={() => void store.checkPublish(id)}><RefreshCw size={13} />Check again</Button>
-          )}
+          {status === "failed" && !blocker && <div className="mt-3 flex flex-wrap gap-2">
+            {updateHelps(publication) && <UpdateTheBranch id={id} />}
+            <Button onClick={() => void store.checkPublish(id)}><RefreshCw size={13} />Check again</Button>
+          </div>}
         </div>
       )}
       {questions.length > 0 && (

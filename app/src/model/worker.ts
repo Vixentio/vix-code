@@ -14,8 +14,8 @@ export interface WorkerTask {
   from?: "coordinator";
 }
 
-export function workerTask(request: Pick<Request, "lanes"> & Partial<Pick<Request, "race">> | undefined, lane: Pick<Lane, "id" | "brief" | "areas"> & Partial<Pick<Lane, "thread">> | undefined): WorkerTask | null {
-  if (!request || !lane || lane.id === "main" || request.race) return null;
+export function workerTask(request: Pick<Request, "lanes"> & Partial<Pick<Request, "race">> | undefined, lane: Pick<Lane, "id" | "brief" | "areas"> & Partial<Pick<Lane, "thread" | "exchange">> | undefined): WorkerTask | null {
+  if (!request || !lane || lane.id === "main" || (request.race && !lane.exchange)) return null;
   const first = lane.thread?.items[0];
   const coordinated = first?.kind === "you" && first.from === "coordinator";
   if (request.lanes.length < 2 && !coordinated) return null;

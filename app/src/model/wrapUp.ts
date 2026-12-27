@@ -7,7 +7,8 @@ import type { Request } from "./request.ts";
 
 const LONGEST = 600;
 
-export interface Part { lane: string; name: string; text: string }
+/** `text`: how its last message opens; `whole`: all of it. */
+export interface Part { lane: string; name: string; text: string; whole: string }
 
 /** The first thing an agent says in its last message: its opening paragraph, with the list right under it when it leads to one. */
 export function opening(text: string): string {
@@ -25,7 +26,7 @@ export function wrapUp(request: Request): Part[] | null {
   if (racing(request) || !reviewable(request) || (alone && !request.finish)) return null;
   const parts = request.lanes.filter((lane) => !lane.leftOut).flatMap((lane) => {
     const said = lane.thread?.items.findLast((item) => item.kind === "agent" && item.text.trim());
-    return said?.kind === "agent" ? [{ lane: lane.threadId, name: lane.name, text: opening(said.text) }] : [];
+    return said?.kind === "agent" ? [{ lane: lane.threadId, name: lane.name, text: opening(said.text), whole: said.text }] : [];
   });
   // What was put together has an end of its own to tell, though its agents said what they did for the message before.
   return alone ? (parts.length ? null : parts) : parts.length > 1 || (request.finish && writers(request).length > 1) ? parts : null;

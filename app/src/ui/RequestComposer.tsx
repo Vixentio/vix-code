@@ -66,11 +66,15 @@ export function RequestComposer({ request }: { request: Request }) {
             options={[...(picks === "all" ? [] : [{ value: PICKS, label: "Vix Code" }]), { value: EVERY, label: "Every agent" }, ...gets.map((lane) => ({ value: lane.threadId, label: lane.name }))]} />
         )}
         onSend={async (text, attachments) => {
-          if (one === null) return next ? store.reply(request.id, text, attachments) : store.apps.goOn(request.id, text, attachments);
+          if (one === null) {
+            if (next) return store.reply(request.id, text, attachments);
+            await store.writesMore(request.id);
+            return store.apps.goOn(request.id, text, attachments);
+          }
           const threads = target.map((lane) => lane.threadId);
           // What every agent is told, the ones that haven't started read when they do.
-          const failed = target === gets ? await store.tellAll(request.id, text, threads, attachments)
-            : (await Promise.all(threads.map(async (thread) => await store.steer(thread, text, attachments) ? [] : [thread]))).flat();
+          const failed = target === gets ? await store.askOrTell(request.id, text, threads, attachments)
+            : (await Promise.all(threads.map(async (thread) => await store.say(thread, text, attachments) ? [] : [thread]))).flat();
           setMissed(failed.length < target.length ? failed : []);
           return !failed.length;
         }}

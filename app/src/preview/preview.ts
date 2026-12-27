@@ -1409,6 +1409,7 @@ export function installPreview(): string {
       // `&coordinate=older`: an engine without coordinateV1 (New request offers no Coordinate; preview/coordinator.ts).
       coordinate: search.get("coordinate") === "older" ? "engine" : "available",
       planHere: "available",
+      collab1: "available",
       planFollowUps: "available",
       // `&plans=older`: an engine without plansV2, stopTaskV1 and retryFailedV1 (a waiting plan takes no words).
       ...(search.get("plans") === "older" ? { plans2: "engine", stopTask: "engine", retryFailed: "engine" } : { plans2: "available", stopTask: "available", retryFailed: "available" }),
@@ -1930,7 +1931,7 @@ export function installPreview(): string {
         }
         // `?preview=refused`: without Vixentio's planner, Claude Code on this Mac splits the request.
         case "here_plan_make":
-          if (scenario === "conversation") return talkPlan(String(a.plan), (params) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan: a.plan, at: Date.now(), ...params } }));
+          if (scenario === "conversation") return talkPlan(String(a.plan), !!a.atWork, (params) => void emit("engine://notification", { method: "plan.hereActivity", params: { plan: a.plan, at: Date.now(), ...params } }));
           return scenario === "refused" ? thinkAloud(String(a.plan), search.has("one") ? null : refunds, search.get("hold")) : { succeeded: false, reason: "failed" };
         case "here_plan_stop":
           return {};

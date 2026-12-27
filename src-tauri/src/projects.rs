@@ -64,6 +64,19 @@ struct Settings {
     /// on with that one (new_project.rs).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     github_started: BTreeMap<Uuid, String>,
+    /// Folders the person took out of Vix Code, the latest last: one that's added again gets its old id, so its
+    /// conversations are its own again. Absent in an older file: none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "load_removed")]
+    removed: Vec<Project>,
+}
+
+/// The most removed folders remembered; past it the oldest is forgotten, and would be a new project if added again.
+const MAX_REMOVED: usize = 100;
+
+// A damaged section remembers nothing; the rest of the file survives.
+fn load_removed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Project>, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(serde_json::from_value(value).unwrap_or_default())
 }
 
 /// How archived requests are kept on this computer. A file without this section has the defaults.
@@ -638,35 +651,45 @@ impl Projects {
         Ok(())
     }
 
-    /// Adds a chosen folder (or answers the project it already is).
+    /// The projects the person took out of Vix Code whose folders are remembered.
+    pub(crate) fn removed(&self) -> Vec<Uuid> {
+        self.settings.lock().unwrap().removed.iter().map(|p| p.id).collect()
+    }
+
+    /// Adds a chosen folder (or answers the project it already is). One that was here before is the same project again.
     pub async fn add(&self, chosen: &Path) -> Result<Project, Failure> {
         let root = validate_folder(chosen)?;
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.clone();
-        let list = &mut next.projects;
-        if let Some(existing) = list.iter().find(|p| p.root == root) {
+        if let Some(existing) = next.projects.iter().find(|p| p.root == root) {
             return Ok(existing.clone());
         }
         let name = root
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_else(|| "Project".into());
+        let before = next.removed.iter().position(|p| p.root == root);
         let project = Project {
-            id: Uuid::new_v4(),
+            id: before.map_or_else(Uuid::new_v4, |at| next.removed.remove(at).id),
             name,
             root,
         };
-        list.push(project.clone());
+        next.projects.push(project.clone());
         self.save(&next)?;
         *settings = next;
         Ok(project)
     }
 
+    /// Takes a project out of Vix Code. Only this file changes: nothing in its folder is read or written.
     pub async fn remove(&self, id: Uuid) -> Result<(), Failure> {
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.clone();
-        let list = &mut next.projects;
-        list.retain(|p| p.id != id);
+        if let Some(at) = next.projects.iter().position(|p| p.id == id) {
+            let project = next.projects.remove(at);
+            next.removed.push(project);
+            let over = next.removed.len().saturating_sub(MAX_REMOVED);
+            next.removed.drain(..over);
+        }
         next.environment_trust.remove(&id);
         next.runs_trust.remove(&id);
         next.dependencies_off.remove(&id);
@@ -816,6 +839,89 @@ mod tests {
         assert_eq!(Projects::load(file.clone()).list().await, vec![added.clone()]);
         projects.remove(added.id).await.unwrap();
         assert!(Projects::load(file).list().await.is_empty());
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn a_removed_folder_is_remembered_and_added_again_is_the_same_project() {
+        let base = folder("removed");
+        for name in ["acme", "beta"] {
+            std::fs::create_dir_all(base.join(name).join(".git")).unwrap();
+        }
+        let file = base.join("settings.json");
+        let projects = Projects::load(file.clone());
+        let acme = projects.add(&base.join("acme")).await.unwrap();
+        let beta = projects.add(&base.join("beta")).await.unwrap();
+        // Until something is removed the file has no new section: an older build reads it as before.
+        let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert!(saved.get("removed").is_none());
+        projects.approve_file(acme.id, &"a".repeat(64)).unwrap();
+        projects.remove(acme.id).await.unwrap();
+        projects.remove(Uuid::new_v4()).await.unwrap();
+
+        // After a restart too, and it has nothing the person allowed it before.
+        let again = Projects::load(file.clone());
+        assert_eq!((again.list().await, again.removed()), (vec![beta.clone()], vec![acme.id]));
+        assert_eq!(again.add(&base.join("acme")).await.unwrap(), acme);
+        assert_eq!((again.list().await, again.removed()), (vec![beta, acme.clone()], vec![]));
+        assert_eq!(again.approved_file(acme.id), None);
+
+        // The oldest is forgotten past the most that are kept, and a damaged section remembers nothing.
+        for at in 0..=MAX_REMOVED {
+            let path = base.join(format!("more-{at}"));
+            std::fs::create_dir_all(path.join(".git")).unwrap();
+            let more = again.add(&path).await.unwrap().id;
+            again.remove(more).await.unwrap();
+        }
+        assert_eq!(again.removed().len(), MAX_REMOVED);
+        assert_eq!(Projects::load(file.clone()).removed(), again.removed());
+        let mut damaged: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        damaged["removed"] = serde_json::json!("many");
+        std::fs::write(&file, serde_json::to_vec(&damaged).unwrap()).unwrap();
+        let loaded = Projects::load(file);
+        assert_eq!((loaded.list().await.len(), loaded.removed()), (2, vec![]));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Every file and folder under `root`, with what's in it and when it was written.
+    fn everything(root: &Path) -> Vec<(PathBuf, Option<Vec<u8>>, std::time::SystemTime)> {
+        let mut found = Vec::new();
+        let mut left = vec![root.to_path_buf()];
+        while let Some(path) = left.pop() {
+            let about = std::fs::symlink_metadata(&path).unwrap();
+            let words = about.is_file().then(|| std::fs::read(&path).unwrap());
+            if about.is_dir() {
+                left.extend(std::fs::read_dir(&path).unwrap().map(|entry| entry.unwrap().path()));
+            }
+            found.push((path, words, about.modified().unwrap()));
+        }
+        found.sort();
+        found
+    }
+
+    #[tokio::test]
+    async fn removing_a_project_leaves_its_folder_its_files_and_its_git_state_as_they_were() {
+        let base = folder("untouched");
+        let repository = base.join("shop");
+        make_scratch(&repository).await.unwrap();
+        // Work of the person's own: a changed file, a new one, and one that's staged.
+        std::fs::write(repository.join("README.md"), "mine\n").unwrap();
+        std::fs::write(repository.join("notes.txt"), "not added\n").unwrap();
+        std::fs::write(repository.join("staged.txt"), "added\n").unwrap();
+        let git = |args: &'static [&'static str]| crate::base_diff::run(crate::base_diff::git(&repository), args, 4096);
+        git(&["add", "staged.txt"]).await.unwrap();
+        let status = &["status", "--porcelain=v2", "--branch"];
+        let before = git(status).await.unwrap();
+        assert!(!before.is_empty());
+        let files = everything(&repository);
+
+        let projects = Projects::load(base.join("settings/settings.json"));
+        let id = projects.add(&repository).await.unwrap().id;
+        projects.remove(id).await.unwrap();
+        assert_eq!(everything(&repository), files);
+        assert_eq!(projects.add(&repository).await.unwrap().id, id);
+        assert_eq!(everything(&repository), files);
+        assert_eq!(git(status).await.unwrap(), before);
         let _ = std::fs::remove_dir_all(base);
     }
 

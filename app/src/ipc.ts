@@ -26,7 +26,7 @@ import type { FileSides } from "./model/pictures.ts";
 import type { PullStatus } from "./model/pullStatus.ts";
 import { mergePlace } from "./model/mergeRequest.ts";
 import type { CheckLog, MergeMethod } from "./model/pullPage.ts";
-import type { Draft, PullRequest } from "./model/publication.ts";
+import type { Draft, PullRequest, Replaced } from "./model/publication.ts";
 import type { Decision, GitHubRecoveryAction, HostPolicy, TaskAction } from "./model/host.ts";
 import type { AttachmentRef, KeptAttachment, SecretFinding } from "./model/attachments.ts";
 import type { Machine, MachineAddress } from "./terminal/machines.ts";
@@ -142,6 +142,9 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "finishedChecks"
   /** An agent starts from what several others made, also where they changed the same lines, and settles it (`settlesV1`). */
   | "settles"
+  /** Words to an agent say how they arrived and never twice, one that failed takes them too, a question about the work is
+   *  answered from what is known of it, and what comes after a merge gets a pull request of its own. */
+  | "collab1"
   /** Who wrote each line of a lane's file (`lineAuthorsV1`). */
   | "lineAuthors"
   /** A lane's copy holds only the project's folders agents get (`laneFoldersV1`). */
@@ -313,9 +316,10 @@ export const publishing = {
   preflight: (threads: string[]) => call<unknown>("thread_publish_preflight", { threads }),
   /** `base`: one of the preflight's `pullRequestBases` (`publishBaseRefV1`); left out, the engine uses its first. */
   publish: (threads: string[], { title, body, draft, note }: Draft & { note?: string }, base?: string, round?: { url: string; head: string }) =>
-    call<PullRequest>("thread_publish", { threads, title, body, draft, ...(note && { note }), ...(round && { round }), ...(base === undefined ? {} : { base }) }),
-  /** Merges `base` into the request's lanes' copies (`updateBranchV1`). Nothing is pushed until Publish. */
-  updateBranch: (threads: string[], base: string) => call<unknown>("thread_merge_base", { threads, base }),
+    call<PullRequest & { replaced?: Replaced }>("thread_publish", { threads, title, body, draft, ...(note && { note }), ...(round && { round }), ...(base === undefined ? {} : { base }) }),
+  /** Merges `base` into the request's lanes' copies (`updateBranchV1`); left out, the pull request's own. Nothing is
+   *  pushed until Publish. */
+  updateBranch: (threads: string[], base?: string) => call<unknown>("thread_merge_base", { threads, ...(base === undefined ? {} : { base }) }),
   /** `syncBaseV1`, for a request that isn't published yet (sync_base.rs): what its base has that it hasn't, bringing
    *  that into the lanes' copies (or finishing it), and taking it out again. Nothing is committed or pushed. */
   baseNews: (threads: string[]) => call<BaseNews>("thread_base_news", { threads }),
@@ -598,11 +602,11 @@ export interface PlanRead { plan?: string; answers?: { question: string; answer:
 export const threads = {
   openCopy: (thread: string, target: CopyTarget) => call<string | null>("open_copy", { thread, target }),
   start: (thread: string, project: string, instruction: string, mode: string, model: string | null = null, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, agent?: AgentKind, attachments?: AttachmentRef[], startPoint?: StartPoint,
-    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean) =>
+    options?: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean, maxTurns?: number) =>
     call<{ thread: string; task: string; copy: string; branch?: string; agent?: string; waiting?: boolean; conflicts?: string[] }>("thread_start", {
       thread, project, instruction, mode, model, startPoint, after, agentName, trustedSha256, team, agent: agent && agent !== DEFAULT_AGENT ? agent : null,
       attachments: attachments?.length ? attachments : null, options: options ?? null, ...(restore ? { restore: true } : {}), ...(changes ? { changes } : {}), ...(settle ? { settle: true } : {}),
-      ...(planFirst ? { planFirst } : {}), ...(planApproved ? { planApproved } : {}),
+      ...(planFirst ? { planFirst } : {}), ...(planApproved ? { planApproved } : {}), ...(maxTurns ? { maxTurns } : {}),
     }),
   /** A lane's model and options from its next turn (`laneOptionsV1`); the whole set, absent values being the defaults. */
   configure: (thread: string, model: string | null, options: { effort: string | null; thinking: boolean | null; fast: boolean | null } | null) =>
@@ -614,8 +618,9 @@ export const threads = {
   answer: (question: string, answer: "allowOnce" | "alwaysAllow" | "deny") => call<unknown>("thread_answer", { question, answer }),
   /** `plan`: the one that was read; `answers`: to its own questions (`plansV2`). */
   approvePlan: (thread: string, read: PlanRead = {}) => call<unknown>("thread_approve_plan", { thread, ...read }),
-  steer: (thread: string, text: string, attachments?: AttachmentRef[]) =>
-    call<unknown>("thread_steer", { thread, text, attachments: attachments?.length ? attachments : null }),
+  /** `message`: this message's own id, so it never arrives twice however often it is sent (`collab1`). */
+  steer: (thread: string, text: string, attachments?: AttachmentRef[], message?: string) =>
+    call<unknown>("thread_steer", { thread, text, attachments: attachments?.length ? attachments : null, ...(message ? { message } : {}) }),
   stop: (thread: string) => call<unknown>("thread_stop", { thread }),
   revert: (thread: string, edit: { path: string; scope: string; turn?: number; hunk: number | null; diff: string }) =>
     call<number>("thread_revert", { thread, edit }),
@@ -687,10 +692,11 @@ export const acrossPlan = {
 /** How one request of one project is split, worked out on this computer (engine `planHereV1`, src-tauri/src/here_plan.rs):
  *  one answer once Claude Code has read the project, its `proposal` still to be checked (model/plan.ts). */
 export const herePlan = {
-  /** `followUp`: the agents whose work is there already, in the order it's put together, and what was asked and done. */
-  make: (plan: string, project: string, instruction: string, context: string | null, followUp?: { after: string[]; soFar: string }) =>
-    call<{ succeeded: boolean; reason?: string; proposal?: unknown; costUSD?: number }>("here_plan_make",
-      { plan, project, instruction, context, after: followUp?.after ?? null, soFar: followUp?.soFar ?? null }),
+  /** `followUp`: the agents whose work is there already, in the order it's put together, and what was asked and done.
+   *  `atWork`: they work on it now, and only a question that this answers is answered. `answered`: its words were the answer. */
+  make: (plan: string, project: string, instruction: string, context: string | null, followUp?: { after?: string[]; soFar: string; atWork?: true }) =>
+    call<{ succeeded: boolean; reason?: string; proposal?: unknown; answered?: boolean; costUSD?: number }>("here_plan_make",
+      { plan, project, instruction, context, after: followUp?.after ?? null, soFar: followUp?.soFar ?? null, ...(followUp?.atWork ? { atWork: true } : {}) }),
   stop: (plan: string) => call<unknown>("here_plan_stop", { plan }),
 };
 

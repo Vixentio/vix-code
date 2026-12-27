@@ -265,7 +265,7 @@ function useSend(lane: Lane) {
     }
     if (!canSteer(lane, followUp)) return setProblem(blocked);
     setBusy(true);
-    const sent = await store.steer(thread, guidance);
+    const sent = await store.say(thread, guidance);
     setBusy(false);
     if (!sent) return setProblem("It couldn’t be sent.");
     store.commented(thread, drafts);

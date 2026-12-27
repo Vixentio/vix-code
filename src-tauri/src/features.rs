@@ -227,6 +227,10 @@ pub struct Features {
     /// by session_search.rs).
     #[serde(rename = "sessionSearch")]
     pub session_search: Availability,
+    /// `collab1`: a message to an agent has an id and says how it arrived, a failed agent takes words with its next try, a
+    /// start may set its turns, a question about the work is answered from what is known of it (here_plan.rs), and work after
+    /// a merge or a close gets a pull request of its own.
+    pub collab1: Availability,
 }
 
 fn has_capability(hello: &Value, name: &str) -> bool {
@@ -310,6 +314,7 @@ impl Features {
             plan_here: engine("planHereV1"),
             plan_follow_ups: engine("planFollowUpsV1"),
             session_search: engine("sessionSearchV1"),
+            collab1: engine("collab1"),
         }
     }
 
@@ -418,7 +423,7 @@ mod tests {
         let features = Features::from_hello(&hello, true);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine"})
+            json!({"hosting":"platform","publish":"platform","move":"platform","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"platform","baseRef":"engine","publishBaseRef":"platform","updateBranch":"platform","syncBase":"platform","macReview":"platform","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"platform","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"platform","pushOnlyPublish":"platform","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine","collab1":"engine"})
         );
         let words: Vec<_> = ALL
             .iter()
@@ -443,7 +448,7 @@ mod tests {
         let features = Features::from_hello(&json!({"capabilities":["threadsV1"]}), false);
         assert_eq!(
             serde_json::to_value(features).unwrap(),
-            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine"})
+            json!({"hosting":"engine","publish":"engine","move":"engine","sideChat":"engine","fork":"engine","pause":"engine","usage":"engine","bots":"engine","connectors":"engine","attachments":"engine","attachmentSecrets":"engine","publishFollowUp":"engine","baseRef":"engine","publishBaseRef":"engine","updateBranch":"engine","syncBase":"engine","macReview":"engine","projectRuns":"engine","startProgress":"engine","restorePatch":"engine","agentLimits":"engine","agentModels":"engine","rawOutput":"engine","aiReview":"engine","coordinate":"engine","teamContext":"engine","browser":"engine","proof":"engine","botMemory":"engine","botChat":"engine","botAgents":"engine","claudeProviders":"engine","claudeGateways":"engine","revertFile":"engine","contextUsage":"engine","folderTry":"engine","finishedApp":"engine","finishedChecks":"engine","settles":"engine","plans2":"engine","stopTask":"engine","retryFailed":"engine","lineAuthors":"engine","laneFolders":"engine","laneConflicts":"engine","teardown":"engine","laneMessages":"engine","summarise":"engine","backgroundStop":"engine","gitlabPublish":"engine","pushOnlyPublish":"engine","ownTerminal":"engine","planAcross":"engine","planHere":"engine","planFollowUps":"engine","sessionSearch":"engine","collab1":"engine"})
         );
         assert_eq!(
             refusal(Feature::Publish, features.publish).unwrap(),

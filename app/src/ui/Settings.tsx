@@ -62,7 +62,6 @@ import { META, SETTING, Setting, SettingsGroup, SettingsPage, SettingsQuery, Set
 import { PROJECT_SETUP } from "./settingsIndex.ts";
 import { findSettings, matchesQuery, matchParts, SETTINGS_NAV, searchSettings, settingsLabel, type ListedToday, type SettingFound, type SettingsPlace } from "./settingsNav.ts";
 import { showSetting, stepResult } from "./settingsShow.ts";
-import { RemoveProject } from "./RemoveProject.tsx";
 import { SlackSettings } from "./SlackSettings.tsx";
 import { useStore } from "./useStore.ts";
 import { WorktreesSheet } from "./Worktrees.tsx";
@@ -1036,7 +1035,7 @@ function ProjectRow({ project, busy, dragging, handle, onNewGroup, unfolds }: {
   const [{ projectGroups, engine }, store] = useStore();
   const { settings } = useComfort();
   const [showSetup, setShowSetup] = useState(false);
-  const [sheet, setSheet] = useState<"worktrees" | "remove" | null>(null);
+  const [sheet, setSheet] = useState<"worktrees" | null>(null);
   const query = useContext(SettingsQuery);
   const target = useContext(SettingsTarget);
   const within = unfolds && PROJECT_SETUP.some((name) => name === target);
@@ -1079,14 +1078,13 @@ function ProjectRow({ project, busy, dragging, handle, onNewGroup, unfolds }: {
             )}
             <MenuItem onClick={onNewGroup}><Plus size={14} aria-hidden className={icon} />New group with this project…</MenuItem>
             <div role="separator" className="mx-2 my-1 h-px bg-hairline" />
-            <MenuItem aria-haspopup="dialog" aria-label={`Remove ${project.name}`} disabled={busy} title={busy ? "Stop its agents first" : undefined} onClick={() => setSheet("remove")}>
+            <MenuItem aria-haspopup="dialog" aria-label={`Remove ${project.name}`} onClick={() => store.askRemoveProject(project.id)}>
               <Trash2 size={14} aria-hidden className={icon} />Remove…
             </MenuItem>
           </Menu>
         </div>
       </div>
       {sheet === "worktrees" && <WorktreesSheet project={project} close={() => setSheet(null)} />}
-      {sheet === "remove" && <RemoveProject project={project} close={() => setSheet(null)} />}
       {showSetup && (
         <>
           {settings.presets.length > 0 && (

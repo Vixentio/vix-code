@@ -28,6 +28,8 @@ import { archivedOf } from "./workspaces.ts";
 import { delivered } from "./pushOnly.ts";
 import { withoutResult } from "./toolResults.ts";
 import { savedFinish, VERSION_ROOM } from "./finish.ts";
+import { savedReview } from "./findings.ts";
+import { savedAsides } from "./asides.ts";
 import type { Exchange, GoesOn } from "./exchange.ts";
 
 export const SNAPSHOT_VERSION = 1;
@@ -250,7 +252,8 @@ function savedLane(value: unknown, now: number): Lane | null {
   const threadId = idOf(raw?.threadId);
   if (!raw || !threadId || typeof raw.id !== "string" || typeof raw.name !== "string") return null;
   // Queued follow-ups come back held: nothing is sent on launch.
-  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, told: _told, leftOut: _leftOut, retried: _retried, replaced: _replaced, counted: _counted, holds: _holds, asked: _asked, attached: _attached, exchange: _exchange, finished: _finished, ...lane } = raw as unknown as Lane;
+  const { queued: _queued, pinned: _pinned, usage: _usage, reviewCosts: _reviews, task: _task, told: _told, leftOut: _leftOut, retried: _retried, replaced: _replaced, counted: _counted, holds: _holds, asked: _asked, attached: _attached, exchange: _exchange, finished: _finished, review: _review, rechecks: _rechecks, ...lane } = raw as unknown as Lane;
+  const review = savedReview(raw.review), rechecks = strings(raw.rechecks).filter((id) => /^F\d+$/.test(id));
   const attached = savedAttachments(raw.attached);
   const queued = restoredQueue(raw.queued);
   const usage = keptUsage(raw.usage);
@@ -275,6 +278,8 @@ function savedLane(value: unknown, now: number): Lane | null {
     ...(typeof raw.holds === "string" ? { holds: text(raw.holds, VERSION_ROOM) } : {}),
     ...(typeof raw.asked === "string" && raw.asked ? { asked: text(raw.asked, 20_000) } : {}),
     ...(attached ? { attached } : {}),
+    ...(review ? { review } : {}),
+    ...(rechecks.length ? { rechecks } : {}),
     areas: strings(raw.areas),
     started: raw.started === true,
     thread: raw.thread ? savedThread(raw.thread, now) : null,
@@ -348,7 +353,8 @@ export function parseSaved(value: unknown, now: number): Request | null {
   if (lanes.some((lane) => !lane)) return null;
   const phase = PHASES.has(raw.phase as RequestPhase) ? (raw.phase as RequestPhase) : "active";
   const followed = idOf(raw.followed);
-  const { proposalAt, forkedFrom: _from, planBefore: _before, attachments: _attached, turns: _turns, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, exchanges: _exchanges, askedAt: _asked, goesOn: _on, candidate: _candidate, ...rest } = raw as unknown as Request;
+  const asides = savedAsides(raw.asides);
+  const { proposalAt, asides: _asides, forkedFrom: _from, planBefore: _before, attachments: _attached, turns: _turns, pinned: _pinned, talks: _talks, app: _app, finish: _finish, seenAt, archived: _archived, issue: _issue, race: _race, coordinator: _coordinator, goalContext: _goal, lessons: _lessons, name: _name, renamed: _renamed, notes: _notes, described: _described, across: _across, acrossPlan: _plan, herePlan: _here, planCosts: _costs, changes: _changes, exchanges: _exchanges, askedAt: _asked, goesOn: _on, candidate: _candidate, ...rest } = raw as unknown as Request;
   const race = parseRace(raw.race, lanes.map((lane) => lane!.id));
   // A coordinator that ran when the app closed ran in the engine that closed with it: it comes back stopped.
   const coordinator = parseCoordinator(raw.coordinator, now);
@@ -373,6 +379,7 @@ export function parseSaved(value: unknown, now: number): Request | null {
     ...(raw.app === true ? { app: true } : {}),
     ...(finish ? { finish } : {}),
     ...savedExchanges(raw, now),
+    ...(asides.length ? { asides } : {}),
     ...savedTurns(raw.turns, now),
     ...(timestamp(seenAt).at !== undefined ? { seenAt } : {}),
     ...(archived ? { archived } : {}),

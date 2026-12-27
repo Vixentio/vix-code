@@ -23,19 +23,23 @@ const DRAWN_DIAGRAMS = 12;
 /** An image's address is shown up to this long (a data address can be very long). */
 const SHOWN_ADDRESS = 200;
 
+/** Puts words on the clipboard and says whether it took them: it can refuse, or not be there at all. */
+export const putOnClipboard = (clipboard: Pick<Clipboard, "writeText"> | undefined, text: string): Promise<"copied" | "refused"> =>
+  (clipboard?.writeText(text) ?? Promise.reject()).then(() => "copied", () => "refused");
+
 export function useCopy(text: string) {
   const win = useWindow();
-  const [copied, setCopied] = useState(false);
+  const [said, setSaid] = useState<"copied" | "refused" | null>(null);
   const timer = useRef<number | null>(null);
   useEffect(() => () => { if (timer.current !== null) window.clearTimeout(timer.current); }, []);
   const copy = () => {
-    void win.navigator.clipboard?.writeText(text).then(() => {
-      setCopied(true);
+    void putOnClipboard(win.navigator.clipboard, text).then((word) => {
+      setSaid(word);
       if (timer.current !== null) window.clearTimeout(timer.current);
-      timer.current = window.setTimeout(() => setCopied(false), 1500);
-    }, () => undefined);
+      timer.current = window.setTimeout(() => setSaid(null), word === "copied" ? 1500 : 4000);
+    });
   };
-  return { copied, copy };
+  return { copied: said === "copied", refused: said === "refused", copy };
 }
 
 function CopyAddress({ href }: { href: string }) {

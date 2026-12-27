@@ -285,20 +285,23 @@ test("choosing a lane follows it; settings open on their section", async () => {
   assert.equal(toggled, 1);
 });
 
-test("removing a project reads the list again; a failure is said in the banner", async () => {
+test("removing a project reads the list again; a failure is said in the question, and the project stays", async () => {
   let list = [project, { id: "p2", name: "api", root: "/work/api" }];
   const store = createStore(ports({
     listProjects: async () => list,
     removeProject: async (id) => {
-      if (id === "p3") throw { reason: "invalid", message: "No such project." };
+      if (id === "p1") throw { reason: "invalid", message: "No such project." };
       list = list.filter((item) => item.id !== id);
     },
   }));
   await store.load();
-  await store.removeProject("p2");
+  store.askRemoveProject("p2");
+  assert.equal(await store.confirmRemoveProject(), true);
   assert.deepEqual(store.get().projects.map((item) => item.id), ["p1"]);
-  await store.removeProject("p3");
-  assert.equal(store.get().banner, "No such project.");
+  store.askRemoveProject("p1");
+  assert.equal(await store.confirmRemoveProject(), false);
+  assert.deepEqual(store.get().removingProject, { id: "p1", busy: false, error: "No such project." });
+  assert.deepEqual(store.get().projects.map((item) => item.id), ["p1"]);
 });
 
 test("the palette's needs-you entries and the count of this computer's requests are the inbox's", async () => {

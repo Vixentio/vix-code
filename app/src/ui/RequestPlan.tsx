@@ -13,6 +13,7 @@ import { laneAgentChoice, type Request } from "../model/request.ts";
 import { AgentPicker, ModelPicker, useAgents } from "./AgentPicker.tsx";
 import { MODES, THIS_HOST } from "../model/words.ts";
 import { Composer } from "./Composer.tsx";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Voice } from "./Voice.tsx";
 import { PlanCost } from "./PlanCost.tsx";
@@ -171,13 +172,13 @@ export function RequestPlan({ request, past = false, later = false, row }: { req
 
   if (phase === "cancelled") return (
     <li className="message">
-      <p className="text-fg-secondary">Plan cancelled.</p>
+      <p className="selectable text-fg-secondary">Plan cancelled.</p>
       {!request.cloud && !past && <Button className="mt-3" data-retry="" onClick={() => void store.retryPlan(id)}>Try again</Button>}
     </li>
   );
   if (phase === "failed") return (
     <li className="message">
-      <p role={past ? undefined : "status"} className="text-fg-secondary">{request.planError?.message}</p>
+      <p role={past ? undefined : "status"} className="selectable text-fg-secondary">{request.planError?.message}</p>
       {past ? null : request.cloud ? localProject && state.engine.state === "ready" && !engineBlocked && (
         <Button variant="primary" className="mt-3" onClick={() => void store.startOne(id, localProject)}>{`Start one agent on ${HOST}`}</Button>
       ) : <Button variant="primary" className="mt-3" data-retry="" onClick={() => void store.retryPlan(id)}>Try again</Button>}
@@ -232,7 +233,7 @@ export function RequestPlan({ request, past = false, later = false, row }: { req
       <div className={planArrived ? "animate-vx-enter" : undefined}>
       {!proposal ? null : proposal.status === "unclear" ? (
         <>
-          <Markdown className="selectable md-talk" text={proposal.question} />
+          <div className={COPYABLE}><Markdown className="selectable md-talk" text={proposal.question} /><CopyMessage text={proposal.question} /></div>
           <div className="mt-3 flex flex-wrap gap-2">
             {proposal.choices.map((choice) => (
               <Button key={choice.label} variant={choice.recommended ? "primary" : "quiet"} className="h-auto! py-1"
@@ -246,7 +247,7 @@ export function RequestPlan({ request, past = false, later = false, row }: { req
         </>
       ) : (
         <>
-          {proposal.status === "one_agent" && proposal.title && !request.herePlan?.words && <h2 className="font-medium">{proposal.title}</h2>}
+          {proposal.status === "one_agent" && proposal.title && !request.herePlan?.words && <h2 className="selectable font-medium">{proposal.title}</h2>}
           {/* Its planner said how it got here, above; one that didn't leaves the plan to say it. */}
           {!request.herePlan?.words && <Said arrived={planArrived} text={planSaid(request)} />}
           {proposal.status === "planned" && <>

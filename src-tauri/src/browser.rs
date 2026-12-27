@@ -73,6 +73,7 @@ const CHECK_EVERY: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 2
 /// How long after its last call ended an agent still counts as using the lane's browser.
 const AGENT_FOR: Duration = Duration::from_secs(90);
 /// How long WebKit takes a page's own step for the click before it (its transient activation).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 const CLICK_COUNTS: Duration = Duration::from_secs(5);
 /// One agent call, end to end (the engine waits 35 s).
 const CALL_WAIT: Duration = Duration::from_secs(30);
@@ -465,6 +466,7 @@ impl Browsers {
 
     /// Whether the tab's page may ask for a file now, which stops the app until the person answers: only a page they can see
     /// (`seen`), and not because of something the agent just did there. A click counts for the page for some seconds.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn may_choose(&self, thread: Uuid, id: u64, seen: bool) -> bool {
         self.lane(thread, |lane| {
             let agents = lane.agent_tab == Some(id)
@@ -585,6 +587,7 @@ impl Browsers {
 
     /// WebKit's word on where the page is, also after a step it made in its own code. Such a step never leaves the site, so
     /// any other address is a load's, which has its own word (`page_started`). False when nothing is new.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn stepped(&self, thread: Uuid, id: u64, url: Option<&Url>, back: bool, forward: bool) -> bool {
         self.lane(thread, |lane| {
             let Some(tab) = lane.tab(id) else { return false };
@@ -1136,14 +1139,12 @@ fn build_tab(
             emit(&events, &closed, thread);
         }
         tauri::WindowEvent::Resized(size) => {
+            let scaled = || size.to_logical::<f64>(page.scale_factor().unwrap_or(1.0)).width;
             #[cfg(target_os = "macos")]
-            let own = page.ns_window().ok().map(|own| macos::content_size(own).0);
+            let width = page.ns_window().map_or_else(|_| scaled(), |own| macos::content_size(own).0);
             #[cfg(not(target_os = "macos"))]
-            let own = None::<f64>;
-            let width = own
-                .unwrap_or_else(|| size.to_logical::<f64>(page.scale_factor().unwrap_or(1.0)).width)
-                .round() as u32;
-            if closed.set_width(thread, id, width) {
+            let width = scaled();
+            if closed.set_width(thread, id, width.round() as u32) {
                 emit(&events, &closed, thread);
             }
         }

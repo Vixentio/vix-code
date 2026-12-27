@@ -31,9 +31,9 @@ export function taskGroups(request: Pick<Request, "lanes">): TaskGroup[] {
 /** A piece of the request, and who works on it: one agent mostly, several when the planner gave it more. */
 export interface RequestTask { id: string; title: string; lanes: Lane[] }
 
-/** The final pass puts the others' work in order: it's an agent, not one more task. */
+/** The final pass puts the others' work in order, and one that looks again checks what was put right: agents, not more tasks. */
 export function requestTasks(request: Pick<Request, "lanes">): RequestTask[] {
-  return byTask(request.lanes.filter((lane) => !isFinalPass(lane))).map(({ task, agents }) => ({
+  return byTask(request.lanes.filter((lane) => !isFinalPass(lane) && !lane.rechecks)).map(({ task, agents }) => ({
     id: agents[0]!.id, lanes: agents, title: task ?? taskTitle(request, agents[0]!),
   }));
 }

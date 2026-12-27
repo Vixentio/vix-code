@@ -85,11 +85,11 @@ test("saved drafts are checked", () => {
 });
 
 function ports(kept = new Map<string, string>()): Ports {
-  let id = 0;
+  let id = 0, projects = [{ id: "p1", name: "Shop", root: "/shop" }];
   return {
     preferences: { getItem: (key: string) => kept.get(key) ?? null, setItem: (key: string, value: string) => { kept.set(key, value); } },
     accountState: async () => ({ signedIn: false, userId: null, email: null }), signOut: async () => {}, engineStatus: async () => ({ state: "ready", message: null }),
-    listProjects: async () => [{ id: "p1", name: "Shop", root: "/shop" }], removeProject: async () => {}, workList: async () => ({ work: [] }),
+    listProjects: async () => projects, removeProject: async (gone: string) => { projects = projects.filter((project) => project.id !== gone); }, workList: async () => ({ work: [] }),
     planRequest: async () => { throw { reason: "x", message: "" }; }, start: async () => ({}), answer: async () => ({}), approvePlan: async () => ({}), steer: async () => ({}), stop: async () => ({}),
     newID: () => T(++id), now: () => ++id,
   } as unknown as Ports;
@@ -119,6 +119,7 @@ test("removing a project removes its drafts", async () => {
   const store = createStore(ports());
   await store.load();
   store.todo.add("p1", "Fix");
-  await store.removeProject("p1");
+  store.askRemoveProject("p1");
+  assert.equal(await store.confirmRemoveProject(), true);
   assert.deepEqual(store.get().todos, []);
 });

@@ -55,7 +55,9 @@ export function savedSender(value: unknown): Sender | undefined {
 export type ChatItem = { at?: number } & (
   /** The person's message, with what was attached to it (model/attachments.ts; absent: none). `from`: words a coordinator
    *  (model/coordinator.ts) sent the lane, shown as from it rather than from the person. */
-  | { kind: "you"; id: string; text: string; attachments?: import("./attachments.ts").Attachment[]; from?: Sender }
+  | { kind: "you"; id: string; text: string; attachments?: import("./attachments.ts").Attachment[]; from?: Sender;
+      /** The engine didn't take it, so no turn follows from it. */
+      refused?: true }
   | { kind: "agent"; id: string; text: string }
   /** `subagent`: the call that started the subagent whose step this is (model/agentWork.ts). Absent: the agent's own.
    *  `result`: what the call did, while the window is open (model/toolResults.ts); never saved. */
@@ -81,6 +83,8 @@ export interface Thread {
   updatedAt: number;
   /** When the agent last started working again after it had stopped (a follow-up's turn). Absent: since createdAt. */
   turnStartedAt?: number;
+  /** When the last one ended, on this window's clock. */
+  turnEndedAt?: number;
   task: TaskInfo | null;
   items: ChatItem[];
   /** Files the agent wrote, newest last, and when it last wrote one. */
@@ -224,7 +228,9 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
       let next: Thread = { ...started, task, stopping: ended ? false : thread.stopping, ...(task.agent ? { agent: task.agent } : {}) };
       if (isRunning(thread) && !isRunning(next)) next = turnOver(next);
       // A new turn: the agent works again after it had stopped, so its clock starts now, not when the lane was made.
-      return !isRunning(thread) && isRunning(next) ? { ...next, turnStartedAt: now } : next;
+      // One that broke off before it began anything is over too.
+      const broke = (task.status === "failed" || task.status === "stopped") && task.status !== thread.task?.status;
+      return !isRunning(thread) && isRunning(next) ? { ...next, turnStartedAt: now } : !isRunning(next) && (isRunning(thread) || broke) ? { ...next, turnEndedAt: now } : next;
     }
     case "thread.activity": {
       const kind = params.kind;
@@ -297,7 +303,10 @@ export function apply(thread: Thread, method: string, params: Params, now: numbe
       }
       if (!dividers.length) return thread;
       dividers.sort((a, b) => a.number - b.number);
-      return { ...touched, items: [...thread.items, ...dividers], ...(wroteAt ? { wroteAt } : {}) };
+      // Words sent as soon as a turn ended are here before the engine has recorded it: they begin the next one.
+      let end = thread.items.length;
+      while (end > 1 && thread.items[end - 1]!.kind === "you" && (thread.items[end - 1]!.at ?? 0) >= (thread.turnEndedAt ?? Infinity)) end -= 1;
+      return { ...touched, items: [...thread.items.slice(0, end), ...dividers, ...thread.items.slice(end)], ...(wroteAt ? { wroteAt } : {}) };
     }
     case "thread.profileSwitched": {
       // The agent's usage limit was reached on one sign-in; the lane went on with the next in the person's order.
@@ -330,6 +339,10 @@ export function said(thread: Thread, message: string, now: number, attachments?:
 export function notice(thread: Thread, tone: "failed" | "info", message: string, now: number, at?: unknown): Thread {
   return { ...thread, updatedAt: now, items: [...thread.items, { kind: "notice", ...timestamp(at), id: itemID(thread.id, "notice", thread.items, thread.earlier), tone, text: message }] };
 }
+
+/** Words the engine didn't take: they stay where the person reads them, over why. */
+export const unheard = (thread: Thread, id: string | undefined): Thread =>
+  (id ? { ...thread, items: thread.items.map((item) => (item.id === id && item.kind === "you" ? { ...item, refused: true as const } : item)) } : thread);
 
 /** The engine still accepts a follow-up on a review task even when its final diff is empty.
  * Cloud runs can report review without local file counts. */

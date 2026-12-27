@@ -2,7 +2,7 @@ import { ChevronDown } from "lucide-react";
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 
 import { claimedKeys, SEQUENCE_MS } from "./shortcuts.ts";
-import { isTypedKey, revealScrolls, treeNavKey, typeAheadReach, TYPE_AHEAD_MS, type TreeRow } from "./treeKeys.ts";
+import { isMenuKey, isTypedKey, revealScrolls, treeNavKey, typeAheadReach, TYPE_AHEAD_MS, type TreeRow } from "./treeKeys.ts";
 
 // The sidebar's tree for assistive technology and the keyboard (WAI-ARIA's tree pattern): `role="tree"` with
 // `treeitem`s that hold their row and, when they have children, a `role="group"`. One tab stop (roving tabindex);
@@ -238,10 +238,19 @@ export interface TreeItemProps {
   /** Its own keys, before the tree's (a request's ⌥⇧↑ and ⌥⇧↓ move it). */
   onKeyDown?: (event: React.KeyboardEvent<HTMLDivElement>) => void;
   /** Drag and drop on its row (a request is moved among its project's). */
-  rowProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "draggable" | "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop" | "onDragEnd" | "onContextMenu">;
+  rowProps?: Pick<React.HTMLAttributes<HTMLDivElement>, "draggable" | "onDragStart" | "onDragOver" | "onDragLeave" | "onDrop" | "onDragEnd">;
+  /** Its menu, asked for with a right click on its row, or with Shift+F10 or the Menu key while it has the focus: where
+   *  it opens. */
+  onMenu?: (at: { x: number; y: number }) => void;
 }
 
-export function TreeItem({ id, name, rowClassName = "", title, current, disabled, onActivate, fold, foldsApart = false, row, children, className = "", groupClassName = "", reach, onKeyDown, rowProps }: TreeItemProps) {
+/** Where a menu asked for from the keyboard opens: at the row's words, just under them. */
+function under(item: HTMLElement) {
+  const row = (item.querySelector(":scope > .tree-row") ?? item).getBoundingClientRect();
+  return { x: row.left + 16, y: row.bottom };
+}
+
+export function TreeItem({ id, name, rowClassName = "", title, current, disabled, onActivate, fold, foldsApart = false, row, children, className = "", groupClassName = "", reach, onKeyDown, onMenu, rowProps }: TreeItemProps) {
   const tree = useContext(Context);
   // A row with its own action (a request with lanes, Team work) has no chevron: opening it also unfolds it, so one
   // folded from the keyboard can always be opened again with the pointer.
@@ -258,8 +267,16 @@ export function TreeItem({ id, name, rowClassName = "", title, current, disabled
     <div role="treeitem" data-tree-key={id} aria-label={name} aria-expanded={fold ? fold.open : undefined}
       aria-current={current ? "page" : undefined} aria-selected={current ? true : undefined} aria-disabled={disabled || undefined}
       data-reach={reach || undefined} tabIndex={-1} className={`tree-item ${className}`}
-      onKeyDown={onKeyDown ? (event) => { if (event.target === event.currentTarget) onKeyDown(event); } : undefined}>
-      <div {...rowProps} className={`tree-row ${rowClassName}`} title={title} onClick={activate}>{row}</div>
+      aria-haspopup={onMenu ? "menu" : undefined}
+      onKeyDown={onKeyDown || onMenu ? (event) => {
+        if (event.target !== event.currentTarget) return;
+        if (!onMenu || !isMenuKey(event)) return onKeyDown?.(event);
+        event.preventDefault();
+        event.stopPropagation();
+        onMenu(under(event.currentTarget));
+      } : undefined}>
+      <div {...rowProps} className={`tree-row ${rowClassName}`} title={title} onClick={activate}
+        onContextMenu={onMenu ? (event) => { event.preventDefault(); onMenu({ x: event.clientX, y: event.clientY }); } : undefined}>{row}</div>
       {children !== undefined && <div role="group" hidden={fold ? !fold.open : undefined} className={groupClassName || undefined}>{children}</div>}
     </div>
   );

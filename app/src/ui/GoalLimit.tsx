@@ -5,13 +5,15 @@ import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { AFTER_LIMIT, goalUse, limitReached, uncountedWords, useWords, type GoalUse } from "../model/goalLimit.ts";
 import { goalRequests, type Goal } from "../model/goals.ts";
 import { isRunning } from "../model/thread.ts";
+import { withRemoved } from "../removeProject.ts";
 import { usage } from "./usageRead.ts";
 import { useStore } from "./useStore.ts";
 
 /** What a goal with a limit has used: its agents' reported costs are read when it shows, and again after each turn.
  *  `reading`: a dollar limit's costs haven't been read once yet. */
 export function useGoalUse(goal: Goal | null): { use: GoalUse; reached: string | null; reading: boolean } | null {
-  const [{ requests }] = useStore();
+  const [{ requests: here, removedRequests }] = useStore();
+  const requests = useMemo(() => withRemoved({ requests: here, removedRequests }), [here, removedRequests]);
   const { lanes, loadedAt } = useSyncExternalStore(usage.subscribe, usage.get);
   const dollars = goal?.limit?.dollars ?? null;
   const working = goal && dollars !== null

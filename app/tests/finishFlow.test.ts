@@ -297,7 +297,7 @@ test("an agent whose run broke off is tried again by itself, once for good", asy
 });
 
 test("what trying again can't help isn't tried again by itself, nor what the person stopped", async () => {
-  for (const [code, state] of [["noCredit"], ["notSignedIn"], ["usageLimited"], ["maxTurns"], ["timedOut"], ["GuardViolation", "stoppedByGuard"], ["agentExited", "cancelled"]]) {
+  for (const [code, state] of [["noCredit"], ["notSignedIn"], ["usageLimited"], ["timedOut"], ["GuardViolation", "stoppedByGuard"], ["agentExited", "cancelled"]]) {
     const resumed: string[] = [];
     const { now, done } = await team({ features: { retryFailed: "available" }, ports: { resume: async (id: string) => { resumed.push(id); return {}; } } as never });
     await done("Page", { status: state === "cancelled" ? "stopped" : "failed", state: state ?? "failed", failure: { code, message: "It ended." } });
@@ -389,6 +389,17 @@ test("a final pass that broke off is taken up again without calling the person, 
   assert.deepEqual([now().finish?.phase, now().lanes.length], ["settling", 3]);
 });
 
+test("an agent whose turns ran out goes on from where it is, once", async () => {
+  const resumed: string[] = [], OUT = { status: "failed", state: "failed", files: 1, failure: { code: "maxTurns", message: "The agent used all its turns." } };
+  const { now, done, thread } = await team({ features: { retryFailed: "available" }, ports: { resume: async (id: string) => { resumed.push(id); return {}; } } as never });
+  await done("Page", OUT);
+  assert.deepEqual([resumed, lastOf(now(), "Page").retried], [[thread("Page")], true]);
+  assert.ok(lastOf(now(), "Page").thread!.items.some((item) => item.kind === "notice" && /goes on from there once more/.test(item.text)));
+  await done("Page", { status: "applying", state: "executing" });
+  await done("Page", OUT);
+  assert.equal(resumed.length, 1);
+});
+
 test("nobody goes on without an agent whose work others were built on", async () => {
   const { store, id, now, done } = await team({ names: ["Core"], after: ["Page"], features: RETRIES });
   await done("Core");
@@ -414,7 +425,7 @@ test("the person tries a failed agent again: its run goes on, one that never beg
   const { store, engine, calls, id, now, thread, done } = await team({ names: ["Core", "Mail"], after: ["Page"], features: { retryFailed: "available" },
     ports: { resume: async (each: string, text?: string) => { resumed.push(`${each} ${text}`); return {}; } } as never });
   await done("Core");
-  await done("Mail", { status: "failed", state: "failed", failure: { code: "maxTurns", message: "The agent used all its turns." } });
+  await done("Mail", { status: "failed", state: "failed", failure: { code: "timedOut", message: "The agent took too long." } });
   assert.equal(canTryAgain(lastOf(now(), "Mail"), true), true);
   assert.equal(canTryAgain(lastOf(now(), "Mail"), false), false, "an older engine takes only some of them back up");
   assert.equal(canTryAgain(lastOf(now(), "Core"), true), false);
@@ -592,6 +603,57 @@ test("archiving takes the question of a final pass that hasn't started with it",
   assert.deepEqual(store.get().environments.prompts, []);
   assert.equal(now().lanes.at(-1)!.cancelled, true);
   assert.equal(now().finish?.phase, "needsYou");
+});
+
+test("the app's tab, and an agent's own, go with the request when it's archived or removed, and stay when it's published", async () => {
+  const closed: string[] = [];
+  const page = (thread: string, url: string) => ({ thread, keep: false, stopped: false, active: 1, agent: { using: false, action: null, at: null },
+    tabs: [{ id: 1, url, title: "", loading: false, canBack: false, canForward: false, width: null, started: false, failed: false, window: false }] });
+  const opened = async () => {
+    closed.length = 0;
+    const flow = await checking({ ports: {
+      browser: { support: async () => ({ available: true, pick: true, profiles: true }), state: async (thread: string) => ({ ...page(thread, ""), tabs: [] }),
+        pageOpen: async (thread: string, url: string) => page(thread, url), pageClose: async (thread: string) => { closed.push(thread); } } as unknown as Ports["browser"],
+      publishing: { preflight: async () => CHECKED, publish: async () => ({ branch: "vixentio/tracker", pullRequest: { number: 4, url: "https://github.com/acme/web/pull/4" } }) } as unknown as Ports["publishing"],
+      archive: async () => ({}),
+    } });
+    const { store, id, now, thread } = flow;
+    await store.browser.load();
+    await store.browser.openApp("other", 41_090, true);
+    await store.browser.openAgentApp(thread("Core"), 41_020);
+    const own = store.get().browser.pages[1]!;
+    await store.apps.tryIt(id);
+    const app = now().finish!.app;
+    assert.deepEqual(store.get().browser.pages, ["other", own, app]);
+    return { ...flow, own, app };
+  };
+  const pages = ({ store }: Awaited<ReturnType<typeof opened>>) => store.get().browser.pages;
+
+  const archived = await opened();
+  await archived.store.apps.stop(archived.id);
+  assert.deepEqual(pages(archived).length, 3, "Stop leaves it open");
+  await archived.store.workspaces.archive(archived.id, "keep");
+  assert.deepEqual([pages(archived), closed.sort()], [["other"], [archived.own, archived.app].sort()]);
+  archived.store.workspaces.restore(archived.id);
+  await archived.store.apps.tryIt(archived.id);
+  await archived.server("running");
+  assert.deepEqual(pages(archived), ["other", archived.now().finish!.app], "one tab again");
+
+  const removed = await opened();
+  await removed.store.apps.stop(removed.id);
+  removed.store.askRemove(removed.id);
+  await removed.store.confirmRemove();
+  assert.equal(removed.store.get().requests[removed.id], undefined, removed.store.get().removing?.error ?? "");
+  assert.deepEqual([pages(removed), closed.sort()], [["other"], [removed.own, removed.app].sort()]);
+
+  const published = await opened();
+  await published.store.review(published.id);
+  published.store.editPublication(published.id, { title: "Tracker" });
+  await published.store.publish(published.id);
+  assert.equal(published.now().publication?.status, "published");
+  assert.deepEqual([pages(published), closed], [["other", published.own, published.app], []]);
+  await published.store.workspaces.archive(published.id, "keep");
+  assert.deepEqual(pages(published), ["other"], "put away later, its app goes too");
 });
 
 test("Publish ends the checks under way: no agent is added while the pull request opens, and one that fails can go on", async () => {

@@ -5,7 +5,7 @@ import type { AgentKind } from "./agents.ts";
 import { agentVoice } from "./agents.ts";
 import type { PlanResponsibility } from "./plan.ts";
 import type { PullStatus } from "./pullStatus.ts";
-import { raceLoser } from "./race.ts";
+import { raced, raceLoser } from "./race.ts";
 import { laneAgent, type KeptUsage, type Lane, type Request } from "./request.ts";
 import type { Ship } from "./shipIt.ts";
 import { delivered } from "./pushOnly.ts";
@@ -66,7 +66,7 @@ export function outcomeOf(request: Request, lane: Lane): Outcome | null {
   if (raceLoser(request, lane)) return "notUsed";
   if (delivered(request.publication) || request.archived?.merged) return "kept";
   if (request.archived) return "notUsed";
-  return request.race?.winner ? "kept" : null;
+  return raced(request, lane) && request.race!.winner ? "kept" : null;
 }
 
 /** The person wrote to the agent after a finished turn. A coordinator's words, and Vix Code's own, aren't theirs. */

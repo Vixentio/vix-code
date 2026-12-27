@@ -7,6 +7,7 @@ import {
   budgetLine, coordinatorState, endWords, entryWords, type Coordinator, type CoordinatorEntry,
 } from "../model/coordinator.ts";
 import type { Request } from "../model/request.ts";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { MessageTime } from "./Events.tsx";
 import { LiveReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
@@ -68,11 +69,11 @@ function Footer({ request, coordinator }: { request: Request; coordinator: Coord
   if (coordinator.state === "ended") {
     return (
       <div className={`text-xs text-fg-secondary ${coordinator.entries.length || request.lanes.length ? "mt-3 border-t border-hairline pt-3" : "mt-1"}`}>
-        {summary && <Markdown className="selectable md-talk mb-2 text-[13px] text-fg" text={summary} />}
+        {summary && <div className={`mb-2 ${COPYABLE}`}><Markdown className="selectable md-talk text-[13px] text-fg" text={summary} /><CopyMessage text={summary} /></div>}
         <p role="status" className="flex items-baseline gap-2">
           {/* The sentence says what the word would: the dot keeps the state's colour, the word is for screen readers. */}
           <StatusDot {...state} className="shrink-0" wordClassName="sr-only" />
-          <span className={`min-w-0 ${state.tone === "failed" ? "text-danger" : ""}`}>{ending}</span>
+          <span className={`selectable min-w-0 ${state.tone === "failed" ? "text-danger" : ""}`}>{ending}</span>
         </p>
         <p className="mt-1 flex flex-wrap items-center gap-x-2 text-fg-tertiary">
           {coordinator.end?.reason !== "notStarted" && <span className="tabular-nums">{budgetLine(coordinator, now)}</span>}
@@ -137,7 +138,7 @@ export function CoordinatorPlan({ request }: { request: Request }) {
   if (!coordinator) return null;
   const waits = coordinator.entries.length ? null : coordinator.state === "starting" ? "Starting Claude Code…" : coordinator.state === "running" ? "Reading the request…" : null;
   const said = parts(coordinator.entries).filter(({ text, steps }) => text !== null || steps.some((step) => step.kind !== "lane")).map(({ key, at, text, steps }) => ({ id: key, at, node: <>
-    {text !== null && <Markdown className="selectable md-talk" text={text} />}
+    {text !== null && <div className={COPYABLE}><Markdown className="selectable md-talk" text={text} /><CopyMessage text={text} /></div>}
     {steps.length > 0 && <Steps entries={steps} request={request} />}
   </> }));
   return <>

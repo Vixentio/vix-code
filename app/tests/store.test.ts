@@ -117,7 +117,8 @@ test("groups of projects load with the projects, change only through Rust and fo
   assert.deepEqual(asked, ["ungroup g1", "rename g1  ", "create Acme p1,p2", "move p2 null"]);
 
   // Rust takes a removed project from its group; the window reads the groups again.
-  await store.removeProject("p2");
+  store.askRemoveProject("p2");
+  assert.equal(await store.confirmRemoveProject(), true);
   await new Promise((resolve) => setImmediate(resolve));
   assert.deepEqual(store.get().projectGroups, [{ id: "g1", name: "Acme", projects: ["p1"] }]);
 
@@ -575,6 +576,28 @@ test("conflicts wait for a decision, then retry exactly once from committed stat
   assert.equal(needsYouItems(current()).length, 0);
   store.notification("thread.task", { thread: "t2", status: "needsReview", files: 1 });
   assert.deepEqual(calls[4]![4], ["t2"]);
+});
+
+test("an agent that goes on after one other settles what the project changed at the same place meanwhile", async () => {
+  const agents = [{ name: "API", responsibility: "implement", brief: "Build the API.", depends_on: [], areas: [] }, { name: "Page", responsibility: "implement", brief: "Build the page.", depends_on: ["API"], areas: [] }];
+  const calls: Parameters<Ports["start"]>[] = [];
+  const store = createStore(ports({
+    planRequest: async () => gateway({ ...planned, agents }),
+    start: async (...args) => {
+      calls.push(args);
+      if (!args[4]?.length) return {};
+      if (!args[13]) throw { reason: "baseConflict", message: "The earlier changes conflict.", files: ["src/api.ts"] };
+      return { conflicts: ["src/api.ts"] };
+    },
+  }));
+  store.engineStatus({ state: "ready", message: null, features: { ...store.get().engine.features, laneBase: "available", settles: "available" } } as never);
+  const id = await store.startRequest(project, "Refunds", "auto"), current = () => store.get().requests[id]!;
+  await store.approveRequest(id);
+  store.notification("thread.task", { thread: current().lanes[0]!.threadId, status: "needsReview", files: 1 });
+  await new Promise((resolve) => setTimeout(resolve, 5));
+  assert.deepEqual([calls.length, calls[0]![13], calls[1]![13]], [2, undefined, true]);
+  assert.ok(!needsYouItems(current()).some(({ kind }) => kind === "baseConflict"), "nobody is asked");
+  assert.ok(store.get().threads[current().lanes[1]!.threadId]!.items.some((item) => "text" in item && /^Starts by settling src\/api\.ts, which changed at the same place in your project meanwhile\.$/.test(String(item.text))));
 });
 
 test("work that overlaps is settled by the agent that builds on it, or by a final pass before one that only reads", async () => {
@@ -1128,7 +1151,7 @@ test("a published lane takes a follow-up, and Publish adds it to the same pull r
 
   round = 1;
   store.notification("thread.activity", { thread: id, kind: "narration", text: "Fixed the check in refund.ts." });
-  store.notification("thread.task", { thread: id, status: "needsReview", state: "readyForReview", files: 1 });
+  store.notification("thread.task", { thread: id, status: "needsReview", state: "readyForReview", files: 1, added: 2, removed: 1 });
   assert.ok(followUpDue(request()));
   assert.equal(needsYouItems(request())[0]?.kind, "review");
   await store.checkPublish(id);
@@ -1157,7 +1180,7 @@ test("a published lane takes a follow-up, and Publish adds it to the same pull r
 
   // Someone else pushed to the branch: the engine refuses, and the pull request stays as it was.
   assert.equal(await store.steer(id, "And the review comment"), true);
-  store.notification("thread.task", { thread: id, status: "needsReview", state: "readyForReview", files: 1 });
+  store.notification("thread.task", { thread: id, status: "needsReview", state: "readyForReview", files: 1, added: 4, removed: 1 });
   await store.checkPublish(id);
   moved = true;
   await store.publish(id);

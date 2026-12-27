@@ -3,7 +3,7 @@
 // Pure: the list (ui/Events.tsx) asks where each line goes.
 
 import { rowKey, type LaneRow } from "./findInLane.ts";
-import { stepsTools } from "./steps.ts";
+import { stepNow, stepsTools, stepsWords, stepTools } from "./steps.ts";
 import type { Invocation } from "./usage.ts";
 
 /** One turn's work: where its line goes, the rows it folds and what the line can honestly say. */
@@ -25,6 +25,8 @@ export interface WorkGroup {
   ended: number | null;
   /** The agent said or did something in it: a turn that was refused has no model that answered. */
   answered: boolean;
+  /** Steps in it that a rule or the person refused. */
+  denied: number;
 }
 
 /** The model that answered in an ended turn, as the agent reported it: the last run that was going between the turn's first
@@ -56,6 +58,7 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     if (end <= start) return;
     const span = rows.slice(start, end);
     let steps = 0;
+    let denied = 0;
     let started: number | null = null;
     let latest: number | null = null;
     let turn: number | null = null;
@@ -72,6 +75,7 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
       if (row.kind !== "steps") { seen(row.at); continue; }
       for (const tool of stepsTools(row)) {
         steps += 1;
+        if (tool.allowed === false) denied += 1;
         seen(tool.at, tool.durationMs);
         if (typeof tool.succeeded !== "boolean" && tool.durationMs === undefined) unfinished = true;
       }
@@ -81,7 +85,7 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     groups.push({
       key: "work" + rowKey(rows[start]!), at: start, steps, turn, running, started,
       ended: running ? null : turnEnd(turnAt, started, unfinished ? null : latest),
-      answered: steps > 0 || span.some((row) => row.kind === "agent"),
+      answered: steps > 0 || span.some((row) => row.kind === "agent"), denied,
     });
   };
   rows.forEach((row, index) => {
@@ -105,4 +109,52 @@ export function workLine(group: Pick<WorkGroup, "running" | "started" | "ended" 
   // A turn that ended with no tool work and no recorded time (its checkpoint alone) has nothing to say on the line.
   if (!group.steps) return "";
   return `${verb} · ${group.steps} ${group.steps === 1 ? "step" : "steps"}`;
+}
+
+/** Words shorter than this can be a mere sign-off ("All set. The list is up to date."), which takes a sentence or two; an
+ *  answer with something to tell takes more. What an agent says between its steps is mostly shorter too, so little of the
+ *  way there is taken for an answer. When in doubt more is shown: an answer nobody sees is worse than a line too many. */
+const SIGN_OFF = 200;
+/** After "Done." or "All set." even one line can be the answer: when it's this many times as long. */
+const TIMES = 10;
+
+/** Where the answer of an ended turn starts, up to its row `end`: the agent's last words, or, when those are short, the last
+ *  long ones before them in the turn (a list, a second paragraph, or a last word like "Done." makes shorter ones an answer
+ *  too). -1 when it said nothing. */
+export function answerAt(rows: readonly LaneRow[], end = rows.length): number {
+  let newest = -1, last = 0;
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "you" || (row.kind === "turn" && newest >= 0)) break;
+    if (row.kind !== "agent") continue;
+    const text = row.text.trim();
+    if (text.length >= SIGN_OFF || (newest >= 0 && (text.includes("\n") || text.length >= TIMES * last))) return index;
+    if (newest < 0) [newest, last] = [index, text.length];
+  }
+  return newest;
+}
+
+/** What the line of a closed turn stands for, by its key: every row but the agent's newest words, which end as its answer
+ *  (`answerAt`, with all it said after that), and what went wrong. Nothing of a turn the agent never took up: that is all
+ *  there is to see. `earlier`: of an earlier message, where passing news is history too. `writing`: the agent is writing
+ *  its next words, so the ones before them aren't the newest any more. */
+export function foldedRows(rows: readonly LaneRow[], groups: readonly WorkGroup[], { earlier = false, writing = false } = {}): Map<string, number[]> {
+  return new Map(groups.map(({ key, at, running, answered }) => {
+    const span: number[] = [];
+    for (let index = at; answered && index < rows.length && rows[index]!.kind !== "you" && rows[index]!.kind !== "turn"; index += 1) span.push(index);
+    const from = !running ? answerAt(rows, at + span.length) : writing ? -1 : span.findLast((index) => rows[index]!.kind === "agent") ?? -1;
+    return [key, span.filter((index) => {
+      const row = rows[index]!;
+      return !(row.kind === "agent" && from >= 0 && index >= from) && !(row.kind === "notice" && (row.tone === "failed" || !earlier));
+    })];
+  }));
+}
+
+/** What a turn under way is at, beside its closed line, from its newest row: the step it takes, or the last one it took. Null
+ *  when that row is its own words, which stand under the line, and for a step that was denied. */
+export function stepUnderWay(row: LaneRow | undefined): string | null {
+  if (row?.kind !== "steps") return null;
+  const last = row.rows.at(-1)!, tools = stepTools(last);
+  if (tools.at(-1)!.allowed === false) return null;
+  return tools.some((tool) => tool.allowed !== false && typeof tool.succeeded !== "boolean") ? stepNow(last) : stepsWords({ ...row, rows: [last] });
 }

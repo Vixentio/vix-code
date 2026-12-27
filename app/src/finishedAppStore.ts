@@ -10,7 +10,8 @@ import type { Attachment } from "./model/attachments.ts";
 import { devServerTab } from "./model/browser.ts";
 import { coordinatorActive } from "./model/coordinator.ts";
 import { laneFeature } from "./model/engineFeatures.ts";
-import { aloneAt, changedNow, exchangeNow, lanesNow, stillOut, wasCut, withoutStopped, work } from "./model/exchange.ts";
+import { allFindings, concluded, type Finding, forFinalPass, heldBy, holdsUp, inOneMessage, moveTo, repairBrief, settling } from "./model/findings.ts";
+import { aloneAt, changedNow, exchangeAt, exchangeNow, lanesNow, stillOut, wasCut, withoutStopped, work } from "./model/exchange.ts";
 import {
   base, broken, failures, finalPass, finishOf, finishStep, fixBrief, goOnBrief, isOver, making, outside, parseChecks, passFits, passInHand, passing, rested, ROUNDS, settleBrief, told, together, triesOf, tryBrief,
   unsolved, verdicts, version, wrongPackages, type Finish, type FinishPage, type FinishPhase, type FinishStep,
@@ -33,6 +34,9 @@ export function createFinishedApps(
     start(request: string): void;
     /** A step it reached, for Diagnostics. */
     note(step: FinishStep): void;
+    /** What agents said of a review's findings was read and taken further: true while somebody is at one. */
+    reviewed(id: string): boolean;
+    now(): number;
     /** The request as it is once its work goes on: nothing of Review's stands. */
     reopened(request: Request): Request;
     /** A message of Vix Code's own to an agent; false when it couldn't go. */
@@ -136,32 +140,48 @@ export function createFinishedApps(
   }
 
   /** Everyone's work goes to one agent: the final pass that has it in its copy, or a new one after all of them. */
-  function send(id: string, phase: FinishPhase, brief: string, change: Partial<Finish> = {}) {
-    const request = read().requests[id];
+  function send(id: string, phase: FinishPhase, brief: string, change: Partial<Finish> = {}, findings: readonly Finding[] = []) {
+    let request = read().requests[id];
     if (!request?.finish || isOver(request)) return;
+    const has = (thread: string) => moveTo(request!, new Set(findings.map(({ id: each }) => each)), { state: "repairing", at: hooks.now(), by: thread });
     const { finish } = request;
     const next: Finish = { ...finish, ...change, phase, ...(phase === "trying" ? { tried: true } : { rounds: finish.rounds + 1 }) };
     const inHand = passInHand(request);
     if (inHand) {
-      save({ ...request, finish: { ...next, by: inHand.threadId } });
-      void hooks.tell(inHand.threadId, brief).then((sent) => { if (!sent) ask(id, "The final pass couldn’t be reached."); });
+      save({ ...has(inHand.threadId), finish: { ...next, by: inHand.threadId } });
+      void hooks.tell(inHand.threadId, brief).then((sent) => {
+        const now = read().requests[id];
+        if (sent || !now) return;
+        // Nobody has what it was sent for.
+        if (findings.length) save(moveTo(now, new Set(findings.map(({ id: each }) => each)), { state: "open", at: hooks.now(), by: inHand.threadId, words: "It couldn’t be passed on to the final pass." }));
+        ask(id, "The final pass couldn’t be reached.");
+      });
       return;
     }
+    const thread = ports.newID();
+    request = has(thread);
     // What Review checked is of the older work. An earlier final pass whose work counts stays among those the new one starts
     // after: what it did, the person's own wishes to it too, isn't dropped. Only one that never got that far is.
     const open = hooks.reopened(request);
     const without = { ...open, lanes: open.lanes.map((lane) => (phase === "settling" && isFinalPass(lane) && !lane.counted ? { ...lane, replaced: true as const } : lane)) };
     if (!passFits(without)) return ask(id, "There are too many agents on this request to add one that settles it. Settle it in Review.", change);
-    const pass = finalPass(without, brief, ports.newID());
+    const pass = finalPass(without, brief, thread);
     save({ ...without, lanes: [...without.lanes, pass], finish: { ...next, by: pass.threadId } });
     hooks.start(id);
   }
 
-  /** Nothing failed: it's ready, unless the final pass tried something that doesn't work. */
+  /** What keeps finished work from being ready although nothing failed. */
+  const held = (request: Request) => [broken(request), heldBy(exchangeAt(request))].filter(Boolean).join(" ");
+  /** Nothing failed: it's ready, unless the final pass tried something that doesn't work, or a review found what isn't put
+   *  right. What an earlier message left open is said, and holds nothing up: the person went on. */
   function done(id: string) {
-    const why = broken(read().requests[id]!);
-    if (why) ask(id, why);
-    else put(id, { phase: "ready", mend: undefined });
+    const before = read().requests[id]!, request = concluded(before, exchangeAt(before), hooks.now());
+    if (request !== before) save(request);
+    const why = held(request), view = exchangeAt(request);
+    if (why) return ask(id, why);
+    const now = new Set(allFindings(view).map(({ id: each }) => each));
+    const older = allFindings(request).filter((finding) => holdsUp(finding) && !now.has(finding.id)).map(({ title }) => title.replace(/[.]$/, ""));
+    put(id, { phase: "ready", mend: undefined, why: older.length ? `Still open from before: ${older.join("; ")}.` : undefined });
   }
 
   /** Once the app answered or didn't, its page was looked at and every check ended: what follows from it. */
@@ -171,15 +191,23 @@ export function createFinishedApps(
     if (!request || isOver(request) || finish?.phase !== "checking" || !finish.checked) return;
     if (finish.server && !(finish.started === false || (finish.started && finish.page !== undefined))) return;
     const list = verdicts(finish);
-    const tries = triesOf(request);
+    const tries = triesOf(request), fits = !!passInHand(request) || passFits(request);
+    // What a review found and nobody whose work it is could put right. One that is there already takes a message's worth.
+    const mends = finish.mend && can("settles") && finish.rounds < ROUNDS && fits, inHand = !!passInHand(request);
+    const found = (beside = 0) => (!mends ? [] : inHand ? inOneMessage(forFinalPass(request), beside) : forFinalPass(request));
     if (!list.some(({ state }) => state === "failed")) {
-      if (finish.mend && tries.length && !finish.tried && finish.page?.opened && can("settles") && (passInHand(request) || passFits(request))) return send(id, "trying", tryBrief(tries, finish.page.phone));
+      const list = found();
+      if (list.length) return send(id, "fixing", repairBrief(list, true), {}, list);
+      if (finish.mend && tries.length && !finish.tried && finish.page?.opened && can("settles") && fits) return send(id, "trying", tryBrief(tries, finish.page.phone));
       return done(id);
     }
     // Nothing an agent could change: the registry didn't answer, or there is no network.
     if ((finish.server ? env(finish.app)?.step === "installing" : list[0]!.id === "packages") && !wrongPackages(finish.lines)) return put(id, { phase: "failed", why: "The project’s packages couldn’t be installed, so nothing could be checked.", mend: undefined });
     const code = list.filter((each) => each.state === "failed" && !outside(each));
-    if (code.length && finish.mend && can("settles") && finish.rounds < ROUNDS && (passInHand(request) || passFits(request))) return send(id, "fixing", fixBrief(code, !!aloneAt(request)));
+    if (code.length && mends) {
+      const brief = fixBrief(code, !!aloneAt(request)), also = found(brief.length + 2);
+      return send(id, "fixing", [brief, ...(also.length ? [repairBrief(also, true)] : [])].join("\n\n"), {}, also);
+    }
     ask(id, unsolved(list, finish.rounds ? `, after ${finish.rounds === 1 ? "one try" : `${finish.rounds} tries`} to fix it` : ""));
   }
 
@@ -221,10 +249,13 @@ export function createFinishedApps(
       const out = stillOut(request);
       if (out !== request) save(request = out);
       if (isOver(request)) return;
+      // What a review found goes to whoever it is about first, and nothing is made of the work until that is settled.
+      const waits = hooks.reviewed(id);
+      request = read().requests[id]!;
       const without = withoutStopped(request);
       if (without !== request) save(request = without);
       const { finish } = request;
-      if (!together(request)) {
+      if (waits || !together(request)) {
         // Somebody goes on, so what is being made of the work is of no use.
         if (making(finish)) await cancel(id);
         return;
@@ -248,6 +279,8 @@ export function createFinishedApps(
         if (finish.of !== version(request)) return make(id, { mend: true });
         if (trying) return done(id);
         const list = verdicts({ ...finish, phase: "needsYou" });
+        // It was only to look at what a review found, and nothing had to change for that.
+        if (finish.phase === "fixing" && !list.some(({ state }) => state === "failed")) return done(id);
         if (finish.phase === "settling") return ask(id, unfit(finish.overlaps ?? []));
         return ask(id, `${upper(failures(list))}, and the final pass changed nothing.`);
       }
@@ -308,6 +341,19 @@ export function createFinishedApps(
         if (now?.state === "starting") return void opening.set(app, true);
       }
       await make(id, { open: true });
+    },
+    /** The person decided about something a review found: what was held up by it goes on. */
+    async decided(id: string, change: (request: Request) => Request) {
+      const before = read().requests[id];
+      if (!before || isOver(before)) return;
+      const after = change(before), { finish } = after;
+      if (after === before) return;
+      save(after);
+      if (finish?.phase === "needsYou" && finish.why === held(before) && finish.of === version(after) && heldBy(exchangeAt(after)) !== heldBy(exchangeAt(before)) && !settling(after) && !forFinalPass(after).length) return done(id);
+      await this.settled(id);
+      const now = read().requests[id];
+      // Nobody whose work it is can take it: whoever has everyone's does.
+      if (now?.finish?.phase === "needsYou" && !settling(now) && forFinalPass(now).length) await this.again(id);
     },
     /** Try again: another go at what stopped it, with the final pass allowed to work on it. */
     async again(id: string) {

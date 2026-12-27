@@ -43,6 +43,8 @@ export interface Environment {
   hibernating?: boolean;
   busy?: boolean;
   error?: string;
+  /** Which start this server is from: another number each time one comes up. */
+  run?: number;
 }
 
 export const IDLE_MINUTES = 15;

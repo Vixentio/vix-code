@@ -28,6 +28,7 @@ import { TeamComposer, TeamNotes } from "./TeamNotes.tsx";
 import { WaitingBase } from "./BaseSync.tsx";
 import { CloudRunEnvironmentRow } from "./CloudEnvironment.tsx";
 import { Composer, ComposerWhere } from "./Composer.tsx";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { PickedElements } from "./PickedElement.tsx";
 import { pickedMessage, picksMessageLimit } from "../model/pickedElement.ts";
 import { EarlierItems } from "./EarlierItems.tsx";
@@ -63,7 +64,7 @@ import { usePromptHistory } from "./PromptHistory.tsx";
 import { LaneChoiceControls, SignInLine, UsageLimitLine } from "./LaneOptions.tsx";
 import { useAgents } from "./AgentPicker.tsx";
 import { canConfigure, DEFAULT_CHOICE, renewalFailed, signInMissing } from "../model/laneOptions.ts";
-import { startFailed } from "../model/workspaces.ts";
+import { startFailed, takesWordsAgain } from "../model/workspaces.ts";
 import { DEFAULT_AGENT } from "../model/agents.ts";
 
 function isModeID(value: string | null | undefined): value is ModeID {
@@ -118,7 +119,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
       }))} />
       <Stream follow={request.phase === "active" || now > 0} end={now}>
         <ol className={`${TALK} pt-[26px] pb-5`} aria-live="polite" aria-relevant="additions">
-          <li className="message" data-key={exchangeRow(0)}>
+          <li className={`message ${COPYABLE}`} data-key={exchangeRow(0)}>
             <Voice you={!request.cloud?.movedFromMac} name={request.cloud?.movedFromMac ? "Team request" : undefined} at={request.createdAt}>
               {visibility && visibility.tone !== "refused" && (
                 <span className="flex min-w-0 items-center gap-1 text-fg-tertiary" title={`${request.localTeam?.teamTitle} · ${request.localTeam?.name}`}>
@@ -141,6 +142,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
             {/* What the person attached, over their words; each lane got its own copies (the first lane's are shown). */}
             {views[0]!.attachments && <SentAttachments items={views[0]!.attachments} thread={request.lanes[0]?.threadId ?? request.id} />}
             <LongMessage id={request.id}><p className="selectable talk-words whitespace-pre-wrap">{turnsOf(views[0]!)[0]!.text}</p></LongMessage>
+            <CopyMessage text={turnsOf(views[0]!)[0]!.text} />
             {visibility?.tone === "refused" && <p role="status" data-find-skip="" className="mt-1.5 text-xs text-fg-secondary">{visibility.text}</p>}
           </li>
           {request.cloud && (
@@ -175,7 +177,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
         {(closed || out) && (
           <div className={`flex flex-wrap items-center justify-between gap-2 ${goesOn ? "mb-2 px-3.5" : "border-t border-hairline pt-4"}`}>
             {publishing && !pullRequest && !pushed ? <StatusDot tone="running" word="Publishing…" />
-              : <StatusDot tone={open ? "waiting" : "done"} word={open ? (pushed ? "Goes into the pushed branch" : "Goes into the same pull request") : pushed ? "Pushed" : "Published"} />}
+              : <StatusDot tone={open ? "waiting" : "done"} word={open ? (pushed ? "Not in the pushed branch yet" : "Not in the pull request yet") : pushed ? "Pushed" : "Published"} />}
             <Button size={goesOn ? "sm" : undefined} onClick={() => void store.review(request.id)}>
               {pullRequest ? pullTitle(pullRequest) : pushed ? "Open review" : cloud?.pullRequest ? `Pull request #${cloud.pullRequest.number}` : "Review"}
             </Button>
@@ -227,18 +229,23 @@ export function LaneComposer({ request, followed, above, conversation = false }:
   const plans = laneFeature(engine, "plans2");
   const atPlan = !cloud && thread.task?.attention === "planApproval", planOver = !canResume && resumable(followed, plans);
   const next = conversation && takesReply(request);
-  const canSend = next || canSteer(followed, followUp, plans);
-  const send = (text: string, attachments?: Attachment[]) => (next ? store.reply(request.id, text, attachments) : store.steer(thread.id, text, attachments));
+  const goesOn = takesWordsAgain(followed, laneFeature(engine, "collab1"));
+  const canSend = next || goesOn || canSteer(followed, followUp, plans);
   // The lane's model and options change mid-chat on an engine that says what each agent takes (`laneOptionsV1`).
   const laneKind = facts.agentKind ?? thread.agent ?? DEFAULT_AGENT;
   const configurable = !cloud && !followed.gone && canConfigure(agents);
   // ⌥⏎ (design § 6.2): queue while the agent works; send at once when it waits for a follow-up anyway.
-  const queueAction = next ? "send" : queueKey(followed, followUp, plans);
+  const queueAction = next || goesOn ? "send" : queueKey(followed, followUp, plans);
   // The elements picked in this lane's preview window go with its next message, with their notes and pictures.
   const picks = (!cloud && previewWindows.picked[thread.id]) || [];
+  // The conversation's own box, while its one agent works and waits for nothing: a question is answered from what is known of
+  // the work, as it is with several agents. Words about picked elements are for the agent.
+  const asks = conversation && !!facts.active && !thread.task?.attention && !picks.length;
+  const send = async (text: string, attachments?: Attachment[]) => (next ? store.reply(request.id, text, attachments)
+    : asks ? !(await store.askOrTell(request.id, text, [thread.id], attachments)).length : store.say(thread.id, text, attachments));
   // Their pictures go only where this lane takes attachments now (an engine that takes them; not a stopped lane, which
   // resumes with words only); elsewhere they go described.
-  const picturesOff = !!attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume || planOver });
+  const picturesOff = !!attachOff({ cloud: false, engine: engine.features?.attachments, resumable: canResume || planOver || goesOn });
   const prompts = environments.prompts.filter(p => p.request === request.id);
   const pending = needsYouItems(request);
   const primaryPending = pending.some(item => item.kind === "permission" || item.kind === "lanePlanApproval" || item.kind === "baseConflict");
@@ -261,7 +268,7 @@ export function LaneComposer({ request, followed, above, conversation = false }:
       : canSend && (atPlan || planOver) ? "Ask for a change to the plan"
       // The line over the box says it failed; the box, how to write to it.
       : failed && stuck.again && !offered ? "Try again, then write here"
-      : canResume || (followUp && canSend && thread.task?.status === "complete") ? `Follow up with ${followed.name ?? "the agent"}…`
+      : canResume || goesOn || (followUp && canSend && thread.task?.status === "complete") ? `Follow up with ${followed.name ?? "the agent"}…`
       : (canSend ? oneAgent(request) ? "Reply, or ask for a change" : `Steer ${followed.name ?? "agent"}…` : (facts.status.word ?? ""));
   return (
     <div ref={box} className="shrink-0">

@@ -2,7 +2,8 @@ import { cloudReviewable } from "./cloudReview.ts";
 import { changedFiles, type ChangedFile } from "./diff.ts";
 import { parsePublishPreflight, type PublishPreflight } from "./host.ts";
 import { parseBases } from "./publishBase.ts";
-import { firstWords } from "./exchange.ts";
+import { changedNow, exchangeAt, exchangeNow, firstWords } from "./exchange.ts";
+import { lastWords } from "./oneChange.ts";
 import { cutShort, instructionTitle, stands, type Lane, type Request } from "./request.ts";
 import { openQuestions } from "./thread.ts";
 import { withCloses } from "./issues.ts";
@@ -48,7 +49,12 @@ export interface Draft {
   draft: boolean;
 }
 
+/** A pull request of the request that takes nothing more. */
+export interface Replaced { number: number; state: "merged" | "closed" }
+
 export interface Publication extends Draft {
+  /** What was published before was merged or closed: this is what was made since, for a pull request of its own. */
+  replaces?: Replaced;
   /** `unavailable`: this engine withholds Publish on this platform (Windows), or the project is on a host
    *  Publish doesn't work with (`reason` "unsupportedHost", with the words in `error`); nothing was checked. */
   status: "checking" | "ready" | "blocked" | "recovering" | "publishing" | "published" | "failed" | "unavailable";
@@ -153,6 +159,11 @@ export function followUpReady(publication: Publication): boolean {
 
 /** The base in the copies isn't settled (`syncBaseV1`): a conflict marker is left, or bringing it in was cut short. */
 export const mergeOpen = (publication: Publication): boolean => !!publication.merge && (!!publication.merge.unfinished || publication.merge.conflicts.length > 0);
+
+/** Whether Update the branch gets past what Publish was refused for: what was merged is in the base by now, so the copies can
+ *  be brought there, and an update that broke off halfway goes on. */
+export const updateHelps = ({ reason, replaces }: Pick<Publication, "reason" | "replaces">): boolean =>
+  (reason === "newestBaseConflict" || reason === "updateUnfinished") && replaces?.state !== "closed";
 
 /** One agent's change in another's copy isn't settled (`laneConflictsV1`): a marker is left, or it was cut short. */
 export const joinOpen = (joins: readonly LaneJoin[] | undefined): boolean => !!joins?.some((join) => join.unfinished || join.conflicts.length > 0);
@@ -312,6 +323,25 @@ export function branchUpdate(raw: unknown): BranchUpdate | null {
   return { state: answer.state, branch: answer.branch, commit: answer.commit, conflicts, unpublished: typeof answer.unpublished === "number" ? answer.unpublished : 0 };
 }
 
+function replacedOne(value: unknown): Replaced | undefined {
+  const { number, state } = (value ?? {}) as Record<string, unknown>;
+  return typeof number === "number" && Number.isInteger(number) && number > 0 && (state === "merged" || state === "closed") ? { number, state } : undefined;
+}
+/** Where what was made since goes, once a pull request takes nothing more. Null while there is none. */
+export const replacesWords = ({ replaces, pullRequest }: Pick<Publication, "replaces" | "pullRequest">): string | null =>
+  (replaces && !pullRequest ? `Pull request #${replaces.number} was ${replaces.state}. What changed since goes into a new one.` : null);
+
+/** What a new pull request says after one that was merged or closed: only what was asked and done since. */
+export function draftSince(request: Request): Draft | null {
+  const from = (request.exchanges ?? []).findLastIndex(({ out }) => out) + 1, now = exchangeNow(request);
+  const since = Array.from({ length: Math.max(0, now - from + 1) }, (_, index) => from + index).filter((index) => (index === now ? changedNow(request) : request.exchanges![index]!.changed)).map((index) => exchangeAt(request, index));
+  const last = since.at(-1);
+  if (!from || !last) return null;
+  const title = (last.proposal && last.proposal.status !== "unclear" && last.proposal.title) || instructionTitle(last.instruction);
+  const said = since.flatMap((view) => view.lanes.filter(({ writes }) => writes).map(({ threadId }) => lastWords(view, threadId)).filter(Boolean));
+  return { title: Array.from(title).slice(0, 256).join(""), body: Array.from(said.join("\n\n")).slice(0, 20_000).join(""), draft: false };
+}
+
 export function checkedPublication(raw: unknown): Partial<Publication> {
   const preflight = parsePublishPreflight(raw);
   const answer = (raw ?? {}) as Record<string, unknown>;
@@ -329,5 +359,6 @@ export function checkedPublication(raw: unknown): Partial<Publication> {
     merge: pendingMerge(answer.merge),
     joins: laneJoins(answer.joins),
     bases: parseBases(answer.pullRequestBases),
+    replaces: replacedOne(answer.replaces),
   };
 }

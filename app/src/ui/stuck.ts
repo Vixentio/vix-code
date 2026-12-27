@@ -5,6 +5,7 @@ import { laneFeature } from "../model/engineFeatures.ts";
 import { canGoOnWithout, isOver } from "../model/finish.ts";
 import { isFinalPass, laneStage, resumable, type Lane, type Request } from "../model/request.ts";
 import { canTryAgain } from "../model/workspaces.ts";
+import { raced } from "../model/race.ts";
 
 const names = new Intl.ListFormat("en", { type: "conjunction" });
 
@@ -31,7 +32,7 @@ export interface Stuck {
  *  pass, and one Vix Code is trying again by itself. */
 export function stuckAgent(request: Request, lane: Lane, engine: EngineStatus): Stuck | null {
   const stage = laneStage(lane, request.lanes);
-  if ((stage !== "failed" && stage !== "stopped") || request.cloud || lane.cloud || lane.thread?.cloud || lane.thread?.again || isFinalPass(lane) || request.race || isOver(request)) return null;
+  if ((stage !== "failed" && stage !== "stopped") || request.cloud || lane.cloud || lane.thread?.cloud || lane.thread?.again || isFinalPass(lane) || raced(request, lane) || isOver(request)) return null;
   // Nobody waits for one that was left out, and it can still be taken back.
   const waiting = lane.leftOut ? [] : waitingOn(request.lanes, lane).map(({ name }) => name);
   return {

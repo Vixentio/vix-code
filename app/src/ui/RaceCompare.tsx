@@ -5,7 +5,7 @@
 
 import { Button, PaneTabs, Segmented, Select, StatusDot } from "@vixentio/ui";
 import { Columns3, ListOrdered, Trophy } from "lucide-react";
-import { useEffect, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 
 import { threads as engineThreads, type Failure } from "../ipc.ts";
 import { changedFiles, parseUnifiedDiff, type ChangedFile, type DiffHunk } from "../model/diff.ts";
@@ -16,6 +16,7 @@ import { taskStatusWord } from "../model/words.ts";
 import { DiffBlock } from "./Code.tsx";
 import { FilePath, LineCounts } from "./FilePath.tsx";
 import { codeLang } from "./codeColour.ts";
+import type { Frame } from "./Review.tsx";
 import type { ChangeReader, WalkthroughTarget } from "../model/walkthrough.ts";
 import { usage } from "./usageRead.ts";
 import { useWalkthrough, Walkthrough } from "./Walkthrough.tsx";
@@ -33,7 +34,7 @@ const COLUMNS = [
   "grid-cols-[repeat(4,minmax(208px,1fr))]",
 ] as const;
 
-export function RaceCompare({ request, leading, actions }: { request: Request; leading?: ReactNode; actions?: ReactNode }) {
+export function RaceCompare({ request, leading, actions, beside }: { request: Request } & Frame) {
   const [, store] = useStore();
   const lanes = request.lanes.filter((lane) => lane.started && !lane.cancelled);
   const [files, setFiles] = useState<Record<string, Files>>({});
@@ -79,9 +80,9 @@ export function RaceCompare({ request, leading, actions }: { request: Request; l
   const columns = COLUMNS[Math.min(Math.max(lanes.length, 1), 4) - 1];
   return (
     <section aria-label="Compare the race" className="flex h-full min-h-0 flex-col">
-      <PaneTabs label="Compare" value={tab} onChange={setTab} drag leading={leading}
+      <PaneTabs<string> label="Compare" value={tab} onChange={(next) => (next === "compare" || next === "walkthrough" ? setTab(next) : beside?.choose(next))} drag leading={leading}
         tabs={[{ value: "compare", label: `Compare ${lanes.length} agents`, icon: <Columns3 size={14} aria-hidden /> },
-          { value: "walkthrough", label: "Walkthrough", icon: <ListOrdered size={14} aria-hidden /> }]}
+          { value: "walkthrough", label: "Walkthrough", icon: <ListOrdered size={14} aria-hidden /> }, ...beside?.tabs ?? []]}
         trailing={<div className="flex items-center gap-1">{actions}</div>} />
       {tab === "walkthrough" ? <LaneWalkthrough lanes={lanes} /> : <div className="min-h-0 flex-1 overflow-auto px-6 py-5">
         <p className="mb-4 max-w-[720px] text-fg-secondary">

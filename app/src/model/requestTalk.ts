@@ -13,8 +13,8 @@ export type TalkEntry = { id: string; at: number } & (
    *  what was attached. */
   | { kind: "you"; text: string; to: string[] | null; thread: string; attachments?: Attachment[] }
   /** An agent's last message in the turn the person's message started or changed; only its first words when several agents
-   *  answer the same. `name`: null when Vix Code itself answers, by whichever agent has everyone's work. */
-  | { kind: "answer"; thread: string; name: string | null; text: string }
+   *  answer the same, `whole` is then all of it. `name`: null when Vix Code itself answers, by whichever agent has everyone's work. */
+  | { kind: "answer"; thread: string; name: string | null; text: string; whole?: string }
 );
 type Answer = Extract<TalkEntry, { kind: "answer" }> & { to: string };
 
@@ -83,6 +83,6 @@ export function requestTalk(request: Pick<Request, "lanes" | "race">): TalkEntry
   return talk.map((entry): TalkEntry => {
     if (entry.kind === "you") return entry.to && entry.to.length >= working(entry.at) ? { ...entry, to: null } : entry;
     const { to, ...answer } = entry;
-    return to && answered.get(message(entry))! > 1 ? { ...answer, text: opening(answer.text) } : answer;
+    return to && answered.get(message(entry))! > 1 ? { ...answer, text: opening(answer.text), whole: answer.text } : answer;
   });
 }

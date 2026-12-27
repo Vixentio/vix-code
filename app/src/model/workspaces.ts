@@ -105,8 +105,12 @@ export function canTryAgain(lane: Pick<Lane, "started" | "thread" | "cloud" | "g
   return task?.status === "failed" && task.state !== "stoppedByGuard" && !lane.gone && !lane.cloud && !lane.thread!.cloud && (retries || TAKEN_BACK_UP.has(task.failure?.code ?? ""));
 }
 
-/** Whether Vix Code tries it again by itself, with an engine that has `retryFailed`: once for each agent, ever. */
-export const triesAgain = (lane: Lane): boolean => !lane.retried && canTryAgain(lane, true) && BROKE_OFF.has(lane.thread!.task?.failure?.code ?? "");
+/** Whether the person's words take up an agent whose turn failed, with an engine that has `collab1`: they go on from there. */
+export const takesWordsAgain = (lane: Lane, here: boolean): boolean => here && canTryAgain(lane, true) && !startFailed(lane);
+
+/** Whether Vix Code tries it again by itself, with an engine that has `retryFailed`: once for each agent, ever. One whose
+ *  turns ran out goes on from where it is, the same way. */
+export const triesAgain = (lane: Lane): boolean => !lane.retried && canTryAgain(lane, true) && (BROKE_OFF.has(lane.thread!.task?.failure?.code ?? "") || lane.thread!.task?.failure?.code === "maxTurns");
 
 /** The sentence over a failed start, with what to do about setup when that's what failed. */
 export function startFailureHint(thread: Thread): string | null {

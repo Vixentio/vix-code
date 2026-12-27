@@ -136,7 +136,7 @@ function TaskMenu({ goal, row, edit }: { goal: Goal; row: GoalRow; edit: () => v
 function facts(goal: Goal, row: GoalRow): string[] {
   return [
     ...(row.request && goal.share && row.task.share !== goal.share && !row.item ? ["Its request isn’t shared with the team"] : []),
-    ...(row.missing ? ["Its request isn’t on this computer or in the team’s list"] : []),
+    ...(row.missing ? ["Its request isn’t in Vix Code or in the team’s list"] : []),
     ...(row.byHand ? [goal.share ? "Set by hand" : "Set by you"] : []),
   ];
 }

@@ -49,6 +49,8 @@ impl AppState {
 const MODES: &[&str] = &["alwaysAsk", "auto", "bypassPermissions"];
 const ANSWERS: &[&str] = &["allowOnce", "alwaysAllow", "deny"];
 const QUICK: Option<Duration> = Some(Duration::from_secs(30));
+/// The most turns a start may give its agent, as in the engine.
+const MAX_TURNS: u32 = 120;
 
 pub(crate) fn bounded(text: &str, limit: usize, what: &str) -> Result<String, Failure> {
     let text = text.trim();
@@ -158,6 +160,29 @@ fn plan_params(params: &mut Value, first: bool, approved: bool, engine: crate::f
     } else {
         params["planFirst"] = json!(first);
     }
+}
+
+/// `thread.start`'s `maxTurns` (`collab1`): the most turns the agent takes in one run. An older engine isn't told, and keeps
+/// its usual limit.
+fn turns_param(params: &mut Value, turns: Option<u32>, engine: crate::features::Availability) -> Result<(), Failure> {
+    let Some(turns) = turns else { return Ok(()) };
+    if !(1..=MAX_TURNS).contains(&turns) {
+        return Err(Failure::invalid(&format!("Give the agent 1 to {MAX_TURNS} turns.")));
+    }
+    if engine == crate::features::Availability::Available {
+        params["maxTurns"] = json!(turns);
+    }
+    Ok(())
+}
+
+/// `thread.steer`'s params. `message` is the message's own id (`collab1`): however often it is sent, the agent has it once,
+/// and the answer's `delivery` says how it arrived. An older engine isn't told.
+fn steer_params(thread: Uuid, text: &str, message: Option<Uuid>, engine: crate::features::Availability) -> Result<Value, Failure> {
+    let mut params = json!({ "thread": thread, "text": bounded(text, 4_000, "The message")? });
+    if let Some(message) = message.filter(|_| engine == crate::features::Availability::Available) {
+        params["message"] = json!(message);
+    }
+    Ok(params)
 }
 
 /// An answer to one of a plan's own questions, approved with it.
@@ -862,6 +887,7 @@ pub async fn thread_start(
     changes: Option<Vec<String>>,
     plan_first: Option<bool>,
     plan_approved: Option<bool>,
+    max_turns: Option<u32>,
 ) -> Result<Value, Failure> {
     let project = state
         .projects
@@ -904,6 +930,7 @@ pub async fn thread_start(
         plan_approved == Some(true),
         session.features.plans2,
     );
+    turns_param(&mut params, max_turns, session.features.collab1)?;
     if let Some(team) = team {
         let reviews = session.features.mac_review == crate::features::Availability::Available;
         params["team"] = team_block(&state, &project, &team, reviews).await?;
@@ -1074,16 +1101,19 @@ pub async fn thread_steer(
     thread: Uuid,
     text: String,
     attachments: Option<Vec<AttachmentRef>>,
+    message: Option<Uuid>,
 ) -> Result<Value, Failure> {
-    let text = bounded(&text, 4_000, "The message")?;
     let session = state.engine.session().await?;
+    let mut params = steer_params(thread, &text, message, session.features.collab1)?;
     confirm::bypass_lane(&session, &state.projects, &confirmations, thread).await?;
     let attached = attachments.unwrap_or_default();
-    let mut params = json!({ "thread": thread, "text": text });
     if !attached.is_empty() {
         attach(&mut params, placed(&session, &store, &attached, thread)?);
     }
-    let answer = session.request("thread.steer", params, QUICK).await?;
+    // An agent takes words between two steps, which can be minutes apart. The engine answers when it has them, or its turn is
+    // over; an older one is waited for as before.
+    let deadline = if params.get("message").is_some() { None } else { QUICK };
+    let answer = session.request("thread.steer", params, deadline).await?;
     // Sent: the composer's draft has served; the lane keeps its copies.
     store.discard(&attached);
     Ok(answer)
@@ -1398,6 +1428,34 @@ mod tests {
         assert_eq!(said(false, true, Available), json!({"planApproved": true}));
         assert_eq!(said(false, false, Available), json!({"planFirst": false}));
         assert_eq!(said(true, true, Engine), json!({}));
+    }
+
+    #[test]
+    fn turns_and_a_messages_id_go_only_to_an_engine_that_knows_them() {
+        use crate::features::Availability::{Available, Engine};
+        let turns = |turns, engine| {
+            let mut params = json!({});
+            turns_param(&mut params, turns, engine).map(|()| params)
+        };
+        assert_eq!(turns(None, Available).unwrap(), json!({}));
+        for most in [1, MAX_TURNS] {
+            assert_eq!(turns(Some(most), Available).unwrap(), json!({ "maxTurns": most }));
+            assert_eq!(turns(Some(most), Engine).unwrap(), json!({}));
+        }
+        for refused in [0, MAX_TURNS + 1] {
+            assert_eq!(turns(Some(refused), Available).unwrap_err().reason, "invalidInput");
+        }
+
+        let (thread, message) = (Uuid::new_v4(), Uuid::new_v4());
+        let plain = json!({ "thread": thread, "text": "Go on" });
+        assert_eq!(steer_params(thread, " Go on ", None, Available).unwrap(), plain);
+        assert_eq!(steer_params(thread, "Go on", Some(message), Engine).unwrap(), plain);
+        // The engine keeps ids in lowercase, as they are written here.
+        let sent = steer_params(thread, "Go on", Some(message), Available).unwrap();
+        assert_eq!(sent["message"], message.to_string().to_lowercase());
+        for refused in [" ", &"x".repeat(4_001)] {
+            assert_eq!(steer_params(thread, refused, None, Available).unwrap_err().reason, "invalidInput");
+        }
     }
 
     #[test]

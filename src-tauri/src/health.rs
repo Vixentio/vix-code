@@ -182,6 +182,7 @@ const HOSTED_ENDED: &[&str] = &[
 
 /// Whether hosting has something to hand back: a teammate's run here, a held lease or a host request being answered.
 /// An idle host (online or not) has nothing to drain; its lease expires as before.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn hosting_busy(state: &Value) -> bool {
     state["holdsWork"] == true || state["isAnswering"] == true || hosted_runs(state)
 }

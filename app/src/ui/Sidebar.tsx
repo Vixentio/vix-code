@@ -80,7 +80,7 @@ function RequestItem({ request, selected, held, store }: { request: Request; sel
   return <>
     <TreeItem id={`request:${request.id}`} name={rowName(title, unread && "unread", request.pinned && "pinned", apart && "in its own window", beside && `with ${beside}`, agent, status.word)}
       title={[title, paused ? PAUSED : summary.detail, agent, model, branch, beside ? `One change with ${beside}` : null, request.pinned ? "Pinned" : null, apart ? "In its own window" : null].filter(Boolean).join(" · ")}
-      rowClassName={over ? "bg-selection!" : ""} current={chosen}
+      rowClassName={over ? "bg-selection!" : ""} current={chosen} onMenu={setMenu}
       onKeyDown={(event) => {
         const delta = reorderKey(event);
         if (delta === null) return;
@@ -89,7 +89,6 @@ function RequestItem({ request, selected, held, store }: { request: Request; sel
         store.moveRequest(request.id, delta);
       }}
       rowProps={{
-        onContextMenu: (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); },
         draggable: true,
         onDragStart: (event) => { event.dataTransfer.setData(DRAG_TYPE, request.id); event.dataTransfer.effectAllowed = "move"; },
         onDragOver: (event) => { if (event.dataTransfer.types.includes(DRAG_TYPE)) { event.preventDefault(); setOver(true); } },
@@ -156,21 +155,22 @@ function FolderItem({ folder, title, cloud = false, tight = false, open, selecte
   // The label counts every request the project holds, folded or not.
   const count = folder.requests.length;
   const memory = cloud ? null : projectMemory(state, folder.id);
+  const here = !cloud && state.projects.some((project) => project.id === folder.id);
   const newRequest = () => { store.pickProject(folder.id); store.show({ kind: "new" }); };
   const toggle = `${fold.open ? "Hide" : "Show"} ${folder.name}’s requests`;
   return <>
     <TreeItem id={`folder:${folder.id}`} name={rowName(folder.name, requestCount(count))} title={title} className={tight ? "" : SECTION} rowClassName={`group/folder ${SECTION_HEAD}`} fold={fold}
       // A click on this computer's project opens New request in it and leaves its requests as they are: the chevron
-      // under the pointer folds them (← and → from the keyboard). A cloud project only folds.
-      foldsApart={!cloud} onActivate={cloud ? undefined : newRequest}
-      rowProps={cloud ? undefined : { onContextMenu: (event) => { event.preventDefault(); setMenu({ x: event.clientX, y: event.clientY }); } }}
+      // under the pointer folds them (← and → from the keyboard). A cloud project only folds, as does one that left Vix
+      // Code before its folder was remembered: nothing new can start in it.
+      foldsApart={here} onActivate={here ? newRequest : undefined} onMenu={cloud ? undefined : setMenu}
       row={<><span className="min-w-0 truncate">{folder.name}</span>
         {cloud && <Cloud aria-hidden size={12} className="shrink-0" />}
         {count > 0 && <HeadFold fold={fold} title={toggle} group="folder" />}
         <span className="flex-1" />
         {!fold.open && <FoldedFacts count={count} working={activeAgents(folder.requests) > 0} />}
         {/* For the pointer; the keyboard's ways are Return, ⌃⇧` and the palette, so the tree keeps one tab stop. */}
-        {!cloud && <span className="hidden shrink-0 items-center group-hover/folder:flex">
+        {here && <span className="hidden shrink-0 items-center group-hover/folder:flex">
           <HeadButton title={`New terminal in ${folder.name}`} data-new-terminal={folder.id} onClick={() => void newProjectTerminal(store, folder.id)}><SquareTerminal size={14} /></HeadButton>
           <HeadButton title={`New request in ${folder.name}`} onClick={newRequest}><Plus size={14} /></HeadButton>
         </span>}</>}>
@@ -190,10 +190,12 @@ function FolderItem({ folder, title, cloud = false, tight = false, open, selecte
     </TreeItem>
     {menu && (
       <ContextMenu key={`${menu.x} ${menu.y}`} at={menu} label={`${folder.name} actions`} onClose={() => setMenu(null)}>
-        <MenuItem onClick={newRequest}>New request</MenuItem>
-        <MenuItem onClick={() => void newProjectTerminal(store, folder.id)}>New terminal</MenuItem>
+        {here && <MenuItem onClick={newRequest}>New request</MenuItem>}
+        {here && <MenuItem onClick={() => void newProjectTerminal(store, folder.id)}>New terminal</MenuItem>}
         {memory && <MenuItem onClick={() => store.show(memory.view)}>Team memory</MenuItem>}
         {count > 0 && <MenuItem onClick={() => fold.set(!fold.open)}>{fold.open ? "Hide requests" : "Show requests"}</MenuItem>}
+        {here && <div role="separator" className="mx-2 my-1 h-px bg-hairline" />}
+        {here && <MenuItem aria-haspopup="dialog" onClick={() => store.askRemoveProject(folder.id)}>Remove Project…</MenuItem>}
       </ContextMenu>
     )}
   </>;

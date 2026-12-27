@@ -148,7 +148,13 @@ pub fn parse_line(line: &str) -> Option<Incoming> {
         let mut failure = Failure::new(reason, message);
         if matches!(
             reason,
-            "baseConflict" | "integrationConflict" | "otherLanesConflict" | "conflictMarkers" | "conflictNotText" | "editedInLane"
+            "baseConflict"
+                | "integrationConflict"
+                | "newestBaseConflict"
+                | "otherLanesConflict"
+                | "conflictMarkers"
+                | "conflictNotText"
+                | "editedInLane"
         ) {
             if let Some(files) = error.pointer("/data/files").and_then(Value::as_array) {
                 failure.files = files
@@ -424,7 +430,13 @@ mod tests {
         };
         let bad = json!(["src/a.rs", "../a", "/tmp/b", "x".repeat(513), "a\nb", 1]);
         assert_eq!(parse("integrationConflict", bad.clone())["files"], json!(["src/a.rs"]));
-        for reason in ["baseConflict", "conflictMarkers", "conflictNotText", "editedInLane"] {
+        for reason in [
+            "baseConflict",
+            "newestBaseConflict",
+            "conflictMarkers",
+            "conflictNotText",
+            "editedInLane",
+        ] {
             assert_eq!(parse(reason, bad.clone())["files"], json!(["src/a.rs"]), "{reason}");
         }
         assert_eq!(parse("baseConflict", json!(vec!["a"; 51]))["files"].as_array().unwrap().len(), 50);

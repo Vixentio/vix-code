@@ -1,9 +1,11 @@
-import { Button, OBJECT, StateGlyph } from "@vixentio/ui";
+import { Button, OBJECT, StateGlyph, type GlyphKind } from "@vixentio/ui";
 import { ChevronRight, ExternalLink } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { laneFeature } from "../model/engineFeatures.ts";
-import { making, passing, stoppable, type Verdict } from "../model/finish.ts";
+import { cutOff, isOver, making, passing, stoppable, type Verdict } from "../model/finish.ts";
+import { stateOf, unconfirmed, wordsOn, type Finding, type FindingState } from "../model/findings.ts";
+import { plainLine } from "../model/markdown.ts";
 import { MARK, requestProgress, type Progress, type Stage, type StageID } from "../model/requestProgress.ts";
 import { laneStage, laneStateWord, missed, type Lane, type Request } from "../model/request.ts";
 import { taskStatusWord } from "../model/words.ts";
@@ -59,7 +61,7 @@ export function RunProgress({ request, past = false }: { request: Request; past?
             {stages.map((stage) => {
               const inside = insideOf(stage.id, progress, request, past);
               // What went wrong and what is being checked is read without a press; the rest is one away.
-              const shown = !!inside && (open[stage.id] ?? (stage.id === "check" && (finish?.phase === "checking" || stage.mark === "needs-you" || stage.mark === "failed") || (stage.id === "join" && progress.replying)));
+              const shown = !!inside && (open[stage.id] ?? (stage.id === "check" && (finish?.phase === "checking" || stage.mark === "needs-you" || stage.mark === "failed") || (stage.id === "join" && progress.replying) || (stage.id === "review" && stage.mark === "needs-you")));
               const here = busy && stage.mark === "running";
               return (
                 <li key={stage.id}>
@@ -124,6 +126,10 @@ function insideOf(stage: StageID, progress: Progress, request: Request, past: bo
       {progress.lanes.map(agent)}
       <Handovers request={request} />
     </>;
+    case "review": return progress.findings.length ? <>
+      {progress.findings.map((finding) => <Found key={finding.id} finding={finding} request={request} past={past} />)}
+      {progress.rechecks.map(agent)}
+    </> : null;
     case "join": {
       if (progress.replying) return agent(progress.pass!);
       const pass = progress.pass && (finish?.overlaps?.length || finish?.phase === "settling") ? progress.pass : undefined;
@@ -197,16 +203,47 @@ function Handovers({ request }: { request: Request }) {
   </>;
 }
 
+const FOUND: Record<FindingState, { mark: GlyphKind; word: string }> = {
+  reported: { mark: "waiting", word: "Found" }, assigned: { mark: "waiting", word: "Goes to its agent" }, queued: { mark: "waiting", word: "Goes to its agent" }, repairing: { mark: "running", word: "Being fixed" },
+  fixed: { mark: "review", word: "Fixed" }, verified: { mark: "review", word: "Fixed and checked" }, rejected: { mark: "review", word: "Not a problem" }, left: { mark: "draft", word: "Left as it is" },
+  asks: { mark: "needs-you", word: "For you to decide" }, open: { mark: "failed", word: "Not fixed" },
+};
+
+/** One thing a review found, and how it stands; a press shows where it is, what shows it and what came of it. */
+function Found({ finding, request, past }: { finding: Finding; request: Request; past: boolean }) {
+  const store = useActions(), [open, setOpen] = useState(false), id = useId();
+  // Nobody is at it: whether it stays or is put right is the person's to say, here too.
+  const yours = !past && !isOver(request) && ["asks", "open"].includes(stateOf(finding)), accept = unconfirmed(finding) ? "Accept it" : "Leave it";
+  const { mark, word } = FOUND[stateOf(finding)], words = plainLine(wordsOn(finding)), by = finding.steps.at(-1)?.by, who = request.lanes.find(({ threadId, review }) => threadId === by && !review)?.name;
+  return <>
+    <button type="button" className={`${INNER} hover:bg-hover`} aria-expanded={open} aria-controls={id} onClick={() => setOpen(!open)}>
+      <StateGlyph kind={mark} />
+      <span className="min-w-0 flex-1 truncate text-fg" title={finding.title}>{finding.title}</span>
+      <span className="shrink-0">{word}</span>
+      <Chevron open={open} />
+    </button>
+    {open && <dl id={id} className="selectable mb-1 grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 pl-6 break-words animate-vx-fade">
+      {finding.where && <><dt>Where</dt><dd className="font-mono text-[11px] text-fg">{finding.where}</dd></>}
+      {finding.why && <><dt>Why</dt><dd className="whitespace-pre-wrap text-fg">{finding.why}</dd></>}
+      {words && words !== finding.title && <><dt>{who ?? "Now"}</dt><dd className="whitespace-pre-wrap text-fg">{words}</dd></>}
+    </dl>}
+    {yours && <div className="flex min-h-7 items-center justify-end gap-2 pb-1 pl-6">
+      <Button size="sm" variant="quiet" aria-label={`${accept}: ${finding.title}`} onClick={() => void store.decideFinding(request.id, finding.id, "leave")}>{accept}</Button>
+      <Button size="sm" variant="quiet" aria-label={`Fix it: ${finding.title}`} onClick={() => void store.decideFinding(request.id, finding.id, "fix")}>Fix it</Button>
+    </div>}
+  </>;
+}
+
 const CHECK = {
   waiting: { mark: "waiting", word: "" }, running: { mark: "running", word: "Running" }, passed: { mark: "review", word: "Passed" },
   failed: { mark: "failed", word: "Failed" }, notRun: { mark: "waiting", word: "Not run" }, tooWide: { mark: "waiting", word: "Too wide" },
 } as const;
 
-/** One thing that was looked at, with its lines when it failed. */
+/** One thing that was looked at, with its lines when it failed or couldn't be run. */
 export function Check({ check }: { check: Verdict }) {
-  const { mark, word } = CHECK[check.state];
+  const { mark } = CHECK[check.state], word = cutOff(check) ? "Took too long" : CHECK[check.state].word;
   const [open, setOpen] = useState<boolean | null>(null);
-  const lines = check.state === "failed" ? check.lines : undefined;
+  const lines = check.state === "failed" || check.state === "notRun" ? check.lines : undefined;
   const shown = !!lines && (open ?? false);
   const row = <>
     <StateGlyph kind={mark} />

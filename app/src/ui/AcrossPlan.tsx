@@ -8,6 +8,7 @@ import { agentName, DEFAULT_AGENT } from "../model/agents.ts";
 import { newAgentsBlocked } from "../model/engineHealth.ts";
 import { matchedTeam, summariseRequest, type Request } from "../model/request.ts";
 import { MODES } from "../model/words.ts";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { Voice } from "./Voice.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
@@ -40,8 +41,9 @@ export function AcrossPlanView({ request, plan }: { request: Request; plan: Acro
   const ready = state.engine.state === "ready" && !blocked;
   const names = named(plan.projects.map(({ name }) => name));
   const cost = <PlanCost request={request} />;
+  const summary = plan.summary && <div className={COPYABLE}><Markdown className="selectable md-talk" text={plan.summary} /><CopyMessage text={plan.summary} /></div>;
 
-  if (phase === "cancelled") return <li className="message text-fg-secondary">Plan cancelled.</li>;
+  if (phase === "cancelled") return <li className="selectable message text-fg-secondary">Plan cancelled.</li>;
   if (phase === "failed") return (
     <li className="message">
       <p role="status" className="selectable text-fg-secondary">{request.planError?.message}</p>
@@ -60,7 +62,7 @@ export function AcrossPlanView({ request, plan }: { request: Request; plan: Acro
         </div>
       ) : phase === "active" ? (
         <>
-          {plan.summary && <Markdown className="selectable md-talk" text={plan.summary} />}
+          {summary}
           <PlanHeading title="Plan" count={`${plan.parts.length} ${plan.parts.length === 1 ? "part" : "parts"} started`}>{cost}</PlanHeading>
           <ol className={`${OBJECT} mt-1 divide-y divide-hairline px-4`} aria-label="Parts of the plan">
             {plan.parts.map((part) => {
@@ -85,7 +87,7 @@ export function AcrossPlanView({ request, plan }: { request: Request; plan: Acro
         </>
       ) : (
         <div className={arrived ? "animate-vx-enter" : undefined}>
-          {plan.summary && <Markdown className="selectable md-talk" text={plan.summary} />}
+          {summary}
           <PlanHeading title="Plan" count={`${plan.parts.length} ${plan.parts.length === 1 ? "part" : "parts"}`}>
             {cost}
           </PlanHeading>

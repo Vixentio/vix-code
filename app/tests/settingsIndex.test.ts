@@ -83,7 +83,7 @@ test("the matching part of a name is marked, and only when the name has it", () 
 });
 
 test("a project is removed only by the question that says its folder isn't touched", () => {
-  const callers = readdirSync(UI, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file) && readFileSync(new URL(file, UI), "utf8").includes("removeProject("));
+  const callers = readdirSync(UI, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file) && readFileSync(new URL(file, UI), "utf8").includes("confirmRemoveProject("));
   assert.deepEqual(callers, ["RemoveProject.tsx"]);
-  assert.match(readFileSync(new URL("RemoveProject.tsx", UI), "utf8"), /role="alertdialog"[\s\S]*The folder isn’t touched[\s\S]*autoFocus[^>]*onClick=\{cancel\}/);
+  assert.match(readFileSync(new URL("RemoveProject.tsx", UI), "utf8"), /role="alertdialog"[\s\S]*Remove this project from Vix Code\?[\s\S]*Your project files will remain on your computer\.[\s\S]*autoFocus[^}]*\}[^}]*store\.cancelRemoveProject\(\)/);
 });

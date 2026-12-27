@@ -33,6 +33,7 @@ export interface WindowPage {
 /** What asks or says something over a window: each belongs to the window it was opened from. */
 const OVER: Record<OverName, (state: State) => unknown> = {
   removing: (state) => state.removing,
+  removingProject: (state) => state.removingProject,
   renaming: (state) => state.renaming,
   noting: (state) => state.noting,
   messaging: (state) => state.messaging,
@@ -46,7 +47,7 @@ const OVER: Record<OverName, (state: State) => unknown> = {
   restart: (state) => state.restartingEngine,
   banner: (state) => state.banner,
 };
-export type OverName = "removing" | "renaming" | "noting" | "messaging" | "sharing" | "goal" | "archiving" | "forking" | "newBot" | "scheduled" | "newProject" | "restart" | "banner";
+export type OverName = "removing" | "removingProject" | "renaming" | "noting" | "messaging" | "sharing" | "goal" | "archiving" | "forking" | "newBot" | "scheduled" | "newProject" | "restart" | "banner";
 const OVER_NAMES = Object.keys(OVER) as OverName[];
 
 /** How many extra windows can be open (the core holds the same number). */

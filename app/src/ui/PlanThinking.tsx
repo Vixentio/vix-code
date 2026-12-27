@@ -5,6 +5,7 @@ import { useSyncExternalStore, type ReactNode } from "react";
 
 import type { Request } from "../model/request.ts";
 import { replies } from "../model/replies.ts";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { LiveReply } from "./LiveReply.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { Thinking } from "./Thinking.tsx";
@@ -18,7 +19,7 @@ export function PlanThinking({ request, trailing, past = false }: { request: Req
   if (!thinking && !run?.words) return null;
   return (
     <div className="flex flex-col items-start gap-2.5">
-      {run?.words && <Markdown className="selectable md-talk" text={run.words} />}
+      {run?.words && <div className={`w-full ${COPYABLE}`}><Markdown className="selectable md-talk" text={run.words} /><CopyMessage text={run.words} /></div>}
       <LiveReply of={run?.id} />
       {thinking ? <Thinking {...thinkingOf(request, writing)} trailing={trailing} />
         : !past && !!run?.seconds && <p className="text-xs text-fg-tertiary" data-find-skip="">Thought for {run.seconds}s</p>}
@@ -28,8 +29,7 @@ export function PlanThinking({ request, trailing, past = false }: { request: Req
 
 /** Words Vix Code has whole, said a word at a time when they `arrived` while the request is open. */
 export function Said({ text, arrived }: { text: string; arrived: boolean }) {
-  if (!arrived) return <p className="selectable talk-words">{text}</p>;
-  return <p className="selectable talk-words">{text.split(/(\s+)/).map((word, index) => (
+  return <div className={COPYABLE}><p className="selectable talk-words">{!arrived ? text : text.split(/(\s+)/).map((word, index) => (
     /\s/.test(word) ? word : <span key={index} className="animate-vx-word" style={{ animationDelay: `${Math.min(index * 14, 900)}ms` }}>{word}</span>
-  ))}</p>;
+  ))}</p><CopyMessage text={text} /></div>;
 }

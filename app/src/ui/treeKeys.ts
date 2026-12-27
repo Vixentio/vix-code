@@ -15,6 +15,9 @@ export function treeKey(key: string, at: { index: number; count: number; group: 
   return null;
 }
 
+/** The keyboard's way to a row's menu: the Menu key, and Shift+F10 where there is none. */
+export const isMenuKey = (event: { key: string; shiftKey: boolean }) => event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey);
+
 /** A row of the sidebar's tree as its keys see it: how deep it sits, whether it folds (null when it doesn't) and the
  * words it is found by when someone types its first letters. Only the rows on screen are listed, in reading order. */
 export interface TreeRow {

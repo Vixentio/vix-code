@@ -13,7 +13,7 @@ const lane = (thread: string, url: string, title = "", more: object = {}) => ({
 });
 
 /** The window over a Rust that opens every page, with the calls it got. */
-async function made(more: Record<string, unknown> = {}, available = true) {
+async function made(more: Record<string, unknown> = {}, available = true, ports: Record<string, unknown> = {}) {
   const calls: unknown[][] = [];
   let id = 0;
   const store = createStore({
@@ -31,6 +31,7 @@ async function made(more: Record<string, unknown> = {}, available = true) {
     workList: async () => ({ work: [] }),
     newID: () => `b${id += 1}`,
     now: () => 1000,
+    ...ports,
   } as unknown as Ports);
   await store.load();
   await store.browser.load();
@@ -146,16 +147,57 @@ test("Try it opens the finished app as a tab of the strip, and the next time goe
   assert.deepEqual([opened.at(-1), store.get().browser.pages], [["open", "app", "http://127.0.0.1:41050/"], ["app"]], "a closed one opens again");
 });
 
-test("Try it for one agent's work is a tab of the strip too, never the agent's own, and shows the work as it is now", async () => {
+test("Try it for one agent's work is a tab of the strip too, never the agent's own; its page is loaded again only for a new server or changed work", async () => {
   const calls: unknown[][] = [];
   const did = (word: string) => async (thread: string, tab: number) => { calls.push([word, thread, tab]); return null; };
-  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show") });
-  await Promise.all([store.browser.openAgentApp("agent", 41030), store.browser.openAgentApp("agent", 41030)]);
+  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show") },
+    true, { start: async () => ({}) });
+  const agent = await store.startThread(store.get().projects[0]!, "A shop", "auto");
+  store.environment.known(agent);
+  const server = (state: string) => store.notification("environment.state", { thread: agent, state, port: 41030 });
+  server("running");
+  await Promise.all([store.browser.openAgentApp(agent, 41030), store.browser.openAgentApp(agent, 41030)]);
   const [app, ...more] = store.get().browser.pages;
-  assert.ok(app && app !== "agent" && !more.length);
+  assert.ok(app && app !== agent && !more.length);
   assert.deepEqual([store.get().view, opened], [web(app), [["open", app, "http://127.0.0.1:41030/"]]]);
-  await store.browser.openAgentApp("agent", 41030);
-  assert.deepEqual([calls, store.get().browser.pages], [[["reload", app, 1]], [app]]);
+  store.show({ kind: "new" });
+  await store.browser.openAgentApp(agent, 41030);
+  assert.deepEqual([calls, store.get().browser.pages, store.get().view], [[], [app], web(app)], "what was typed into it stays");
+  store.notification("thread.task", { thread: agent, status: "needsReview", files: 2, added: 9 });
+  await store.browser.openAgentApp(agent, 41030);
+  assert.deepEqual(calls.splice(0), [["reload", app, 1]], "the agent changed something");
+  server("stopped");
+  server("running");
+  await store.browser.openAgentApp(agent, 41030);
+  assert.deepEqual(calls.splice(0), [["reload", app, 1]], "the server is a new one");
+  await store.browser.openAgentApp(agent, 41030);
+  assert.deepEqual([calls, opened.length], [[], 1]);
+});
+
+test("looking at anything else keeps the tabs and their pages as they are; Back and Forward land on the one that was in front", async () => {
+  const calls: unknown[][] = [];
+  const did = (word: string) => async (...args: unknown[]) => { calls.push([word, ...args]); return null; };
+  const { store, calls: opened } = await made({ state: async (thread: string) => ({ ...lane(thread, ""), tabs: [] }), reload: did("reload"), show: did("show"), close: did("close tab") },
+    true, { start: async () => ({}) });
+  const request = await store.startThread(store.get().projects[0]!, "A shop", "auto");
+  await store.browser.openApp("shop", 41030, true);
+  await store.browser.openApp("docs", 41050, true);
+  const loads = opened.length;
+  const kept = (what: string) => assert.deepEqual([store.get().browser.pages, opened.length, calls], [["shop", "docs"], loads, []], what);
+  store.goBack();
+  assert.deepEqual(store.get().view, web("shop"));
+  store.goForward();
+  assert.deepEqual(store.get().view, web("docs"));
+  kept("Back and Forward between them");
+  for (const view of [{ kind: "thread", id: request }, { kind: "thread", id: request, review: true }, { kind: "settings", section: "general" }, { kind: "tasks" }, { kind: "new" }] as const) {
+    store.show(view);
+    kept(JSON.stringify(view));
+    store.goBack();
+    assert.deepEqual(store.get().view, web("docs"), `Back from ${JSON.stringify(view)}`);
+    store.goForward();
+    store.goBack();
+    kept(`and back from ${JSON.stringify(view)}`);
+  }
 });
 
 test("a finished app whose page didn't open is tried again, and pressing twice opens one page", async () => {

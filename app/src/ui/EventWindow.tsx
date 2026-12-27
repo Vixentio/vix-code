@@ -26,6 +26,8 @@ export const StreamArea = createContext<{
  */
 export const FIND_REVEAL = "vx-find-reveal";
 export const FIND_RELEASE = "vx-find-release";
+/** The reader opened or closed something in the stream: what is under it moves, so no list puts a row back where it was. */
+export const STREAM_TURNED = "vx-stream-turned";
 
 /** Below this many rows a list is drawn whole. */
 export const WINDOW_FROM = 150;
@@ -64,9 +66,11 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
     };
     // Find closed: the row it found is drawn only when the window would draw it.
     const release = () => setRevealed(null);
+    const turned = () => { anchor.current = null; };
     area.addEventListener(FIND_REVEAL, reveal);
     area.addEventListener(FIND_RELEASE, release);
-    return () => { area.removeEventListener(FIND_REVEAL, reveal); area.removeEventListener(FIND_RELEASE, release); };
+    area.addEventListener(STREAM_TURNED, turned);
+    return () => { area.removeEventListener(FIND_REVEAL, reveal); area.removeEventListener(FIND_RELEASE, release); area.removeEventListener(STREAM_TURNED, turned); };
   }, [stream]);
   const revealedIndex = revealed === null ? -1 : keys.indexOf(revealed);
   // The row a reader scrolled back is reading stays drawn wherever it moves, so rows that come in above it (a long

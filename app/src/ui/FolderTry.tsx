@@ -5,6 +5,7 @@ import { laneFeature } from "../model/engineFeatures.ts";
 import { stayedWords, tryWords } from "../model/folderTry.ts";
 import { reviewable, writers } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
+import { withRemoved } from "../removeProject.ts";
 import { useStore } from "./useStore.ts";
 
 const FILES_SHOWN = 8;
@@ -47,14 +48,15 @@ export function FolderTryStatus() {
   const [state, store] = useStore();
   return Object.entries(state.tries).map(([id, { on, busy, error }]) => {
     if (!on) return null;
-    const request = Object.values(state.requests).find((each) => !each.cloud && writers(each).some((lane) => on.threads.includes(lane.threadId)));
-    const name = state.projects.find((project) => project.id === id)?.name ?? "a project";
+    // Its project can have been taken out of Vix Code meanwhile: the changes are still in the folder, and Take out works.
+    const request = Object.values(withRemoved(state)).find((each) => !each.cloud && writers(each).some((lane) => on.threads.includes(lane.threadId)));
+    const here = state.projects.find((project) => project.id === id), name = here?.name ?? request?.projectName ?? "a removed project";
     return (
-      <Menu key={id} label={`${name}: a request’s changes are in your folder`} place="above-right" width="w-64"
+      <Menu key={id} label={`${name}: a request’s changes are in ${here ? "your folder" : "a folder you removed from Vix Code"}`} place="above-right" width="w-64"
         triggerClassName="flex h-6 max-w-56 shrink-0 items-center gap-1.5 rounded-control px-1.5 text-warning hover:bg-hover"
         trigger={<><FolderInput size={13} aria-hidden className="shrink-0" /><span className="truncate">Trying in {name}</span></>}>
-        <p className="px-2 py-1.5 text-xs leading-5 text-fg-secondary wrap-anywhere">{error ?? `${request ? `“${request.title}”` : "A request’s change"} is in your ${name} folder.`}</p>
-        {request && <MenuItem onClick={() => store.show({ kind: "thread", id: request.id, review: true })}>Open the request</MenuItem>}
+        <p className="px-2 py-1.5 text-xs leading-5 text-fg-secondary wrap-anywhere">{error ?? `${request ? `“${request.title}”` : "A request’s change"} is in ${here ? `your ${name} folder` : "a folder you removed from Vix Code"}.`}</p>
+        {request && here && <MenuItem onClick={() => store.show({ kind: "thread", id: request.id, review: true })}>Open the request</MenuItem>}
         <MenuItem disabled={!!busy} onClick={() => void store.tries.takeOut(id)}>Take out</MenuItem>
       </Menu>
     );

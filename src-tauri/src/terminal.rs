@@ -1190,7 +1190,7 @@ impl Terminals {
     }
 
     /// Terminals open now.
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn open_count(&self) -> usize {
         self.open.lock().unwrap().len()
     }

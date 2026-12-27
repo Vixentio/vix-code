@@ -9,6 +9,7 @@ import { hostedFinished } from "../model/host.ts";
 import { isRunning } from "../model/thread.ts";
 import { agentName, agentVoice } from "../model/agents.ts";
 import { meterWords, nextReset, statusMeters, windowName, windowWords } from "../model/limits.ts";
+import { withRemoved } from "../removeProject.ts";
 import { limits } from "./limitsRead.ts";
 import { LimitBar, TONE_INK, UsagePanel } from "./UsagePanel.tsx";
 import { usage } from "./usageRead.ts";
@@ -133,7 +134,7 @@ export function AgentsToday() {
     if (before && [...before].some((thread) => !now.has(thread))) void usage.load(true);
   }, [state.threads]);
 
-  const days = useMemo(() => usedToday(Object.values(state.requests), read.lanes, read.loadedAt, Date.now()), [state.requests, read.lanes, read.loadedAt]);
+  const days = useMemo(() => usedToday(Object.values(withRemoved(state)), read.lanes, read.loadedAt, Date.now()), [state.requests, state.removedRequests, read.lanes, read.loadedAt]);
   if (!days.length) return null;
   return (
     <span role="group" aria-label="Agents today on this computer" className="flex min-w-0 shrink items-center gap-3 overflow-hidden">

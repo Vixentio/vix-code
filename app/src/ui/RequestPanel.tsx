@@ -13,6 +13,7 @@ import { laneView } from "../terminal/laneView.ts";
 import { agentRow } from "./agentRow.ts";
 import { EmptyState } from "./EmptyState.tsx";
 import { useOneByOne } from "./motion.ts";
+import type { Frame } from "./Review.tsx";
 import { rightPanel, type PanelList } from "./rightPanel.ts";
 import { HOST, laneHost } from "./selectors.ts";
 import { LaneFaces } from "./Team.tsx";
@@ -25,16 +26,20 @@ function withAgents(request: Request): { newest: number; all: number[] } {
   return { newest: all.at(-1) ?? now, all };
 }
 
+const isList = (tab: string): tab is PanelList => ["tasks", "agents", "changes"].includes(tab);
+
 /** Beside the conversation of a request several agents work on: its tasks, its agents and what they changed, each a list
  *  that updates in place. A row opens that agent in the panel's own place, and Back returns here. The tasks and agents are
  *  those of the person's newest message; an earlier one's are a press away. */
-export function RequestPanel({ request, onReview, onHide, leading }: {
+export function RequestPanel({ request, onReview, onHide, leading, beside }: {
   request: Request;
   /** Review (or Compare, or the pull request), where there's something to review. */
   onReview?: { label: string; run: () => void };
   onHide: () => void;
   /** The window's own controls, when this panel is the first of the top row. */
   leading?: ReactNode;
+  /** The window's terminals and browser tabs, then too. */
+  beside?: Frame["beside"];
 }) {
   const [{ agents: known }] = useStore();
   useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
@@ -53,8 +58,8 @@ export function RequestPanel({ request, onReview, onHide, leading }: {
   return (
     <section className="@container flex h-full min-h-0 flex-col" aria-label="The request’s tasks and agents">
       {/* A very narrow panel (large text): the names stay whole and their counts go. */}
-      <PaneTabs<PanelList> label="Tasks and agents" value={shown} onChange={(list) => rightPanel.show(request.id, list)} drag leading={leading} className="[&>div:has([role=tablist])]:pl-2.5 @max-[17rem]:[&_[data-count]]:hidden @max-[17rem]:[&_[role=tab]]:px-1.5"
-        tabs={[{ value: "tasks", label: "Tasks", count: requestTasks(view).filter(has).length }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }]}
+      <PaneTabs<string> label="Tasks and agents" value={shown} onChange={(tab) => (isList(tab) ? rightPanel.show(request.id, tab) : beside?.choose(tab))} drag leading={leading} className="[&>div:has([role=tablist])]:pl-2.5 @max-[17rem]:[&_[data-count]]:hidden @max-[17rem]:[&_[role=tab]]:px-1.5"
+        tabs={[{ value: "tasks", label: "Tasks", count: requestTasks(view).filter(has).length }, { value: "agents", label: "Agents", count }, { value: "changes", label: "Changes", count: changes.count ?? undefined }, ...beside?.tabs ?? []]}
         trailing={<Tooltip><button type="button" data-panel-hide="" className={ICON_TRIGGER} aria-label="Hide tasks and agents" onClick={onHide}><PanelRightClose size={15} aria-hidden /></button></Tooltip>} />
       <div role="tabpanel" aria-label={shown === "tasks" ? "Tasks" : shown === "agents" ? "Agents" : "Changes"} className="min-h-0 flex-1 overflow-y-auto pb-4">
         {shown !== "changes" && all.length > 1 && (

@@ -2,6 +2,7 @@
 // store runs it: the planner here answers each message in turn, and the agents say and change what stands below.
 //   &messages=1…8: how many of them are sent (all by default) · &hold=planning|working|checking: the last one stays there
 //   &alone=1: a conversation one agent has by itself · &many=1: thirty small changes after the first build
+//   &review=1: one agent reviews what two built. One thing is put right, one is for the person to decide
 
 import type { Project } from "../ipc.ts";
 import type { Store } from "../store.ts";
@@ -9,7 +10,7 @@ import type { Store } from "../store.ts";
 type Step = [number, string, Record<string, unknown>];
 type Play = (thread: string, steps: Step[]) => void;
 type Task = (status: string, more?: Record<string, unknown>) => Record<string, unknown>;
-interface Part { name: string; brief: string; does: string[]; says: string; files: number; added: number; removed?: number; after?: string[] }
+interface Part { name: string; brief: string; does: string[]; says: string; files: number; added: number; removed?: number; after?: string[]; reviews?: true }
 interface Message { ask: string; plan: string; reads?: boolean; parts: Part[] }
 
 const BUILD = `Build a customer support application called Resolve.
@@ -55,9 +56,25 @@ const MESSAGES: Message[] = [
 ];
 const SMALL = (n: number): Message => ({ ask: ["Make the header sticky.", "Round the avatars.", "Show the date in the inbox.", "Rename Reports to Insights."][n % 4]!, plan: "On it.", parts: [part("", "", ["The header stays at the top while the page scrolls.", "Avatars are round everywhere now.", "The inbox shows when a ticket was last changed.", "Reports is called Insights in the navigation and on its page."][n % 4]!, 1, 4 + n, { removed: 2 })] });
 
+const FOUND = `I sent the same reply twice, and read how the filters work.
+
+- [blocker] A reply that is sent twice is saved twice
+  Where: src/store/tickets.ts:88
+  Why: addReply never looks whether that reply is there already.
+  Whose: App frame
+- [blocker] Archived tickets disappear from search
+  Where: src/inbox/search.ts:14
+  Whose: Ticket inbox
+- [nit] The heading of the inbox is in two sizes`;
+const REVIEWED: Message = { ...MESSAGES[0]!, parts: [MESSAGES[0]!.parts[0]!, MESSAGES[0]!.parts[1]!, part("Data review", "Check how tickets and replies are kept.", FOUND, 0, 0, { after: ["App frame", "Ticket inbox"], reviews: true })] };
+/** What came of the findings an agent was sent. */
+const CAME = { F1: "Fixed F1: a reply with the same id is refused, and sending it twice saves it once", F2: "Ask F2: Should search find archived tickets, or only when someone asks for them?" };
+
 const search = () => new URLSearchParams(location.search);
 const script = (): Message[] => {
-  const query = search(), all = query.has("alone") ? MESSAGES.filter(({ parts }) => parts.length === 1) : [...MESSAGES, ...(query.has("many") ? Array.from({ length: 30 }, (_, n) => SMALL(n)) : [])];
+  const query = search();
+  if (query.has("review")) return [REVIEWED];
+  const all = query.has("alone") ? MESSAGES.filter(({ parts }) => parts.length === 1) : [...MESSAGES, ...(query.has("many") ? Array.from({ length: 30 }, (_, n) => SMALL(n)) : [])];
   return all.slice(0, Number(query.get("messages")) || all.length);
 };
 /** The message the store is at: each is planned once. */
@@ -65,7 +82,13 @@ let at = -1;
 const holds = (what: string) => at === script().length - 1 && search().get("hold") === what;
 
 /** The planner's answer to the next message (`here_plan_make`), with its words. */
-export async function talkPlan(plan: string, say: (params: Record<string, unknown>) => void): Promise<object> {
+export async function talkPlan(plan: string, atWork: boolean, say: (params: Record<string, unknown>) => void): Promise<object> {
+  // A question while an agent works (&hold=working): it is answered beside the work, and no message of its own.
+  if (atWork) {
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    say({ kind: "message", text: "I’m reading how the pages get their colours. No file has changed so far." });
+    return { plan, succeeded: true, answered: true, costUSD: 0.01 };
+  }
   at += 1;
   const message = script()[at] ?? SMALL(at);
   if (holds("planning")) return new Promise(() => undefined);
@@ -74,7 +97,7 @@ export async function talkPlan(plan: string, say: (params: Record<string, unknow
   const several = message.parts.length > 1;
   return { plan, succeeded: true, costUSD: 0.01, proposal: several ? {
     status: "planned", title: "Resolve", summary: message.plan, plan_first: false,
-    agents: message.parts.map(({ name, brief, after }) => ({ name, responsibility: "implement", brief, depends_on: after ?? [], areas: [] })),
+    agents: message.parts.map(({ name, brief, after, reviews }) => ({ name, responsibility: reviews ? "review" : "implement", brief, depends_on: after ?? [], areas: [] })),
   } : { status: "one_agent", title: message.ask.split(/[.\n]/)[0]!.slice(0, 80), summary: message.plan, question: "", choices: [], read_only: !!message.reads, agents: [], plan_first: false } };
 }
 
@@ -83,6 +106,8 @@ const totals = new Map<string, { files: number; added: number; removed: number }
 export function talkTurn(thread: string, instruction: string, play: Play, task: Task) {
   const message = script()[at] ?? SMALL(at);
   const mine = message.parts.length > 1 ? message.parts.find(({ name }) => instruction.includes(`Your part: ${name}.`)) ?? message.parts[0]! : message.parts[0]!;
+  const sent = Object.entries(CAME).filter(([id]) => instruction.includes(`${id} [`));
+  if (sent.length) return play(thread, [[0, "thread.task", task("applying", totals.get(thread))], [30, "thread.activity", { kind: "narration", text: sent.map(([, words]) => words).join("\n") }], [40, "thread.task", task("needsReview", { state: "readyForReview", ...totals.get(thread) })]]);
   const working = holds("working"), before = totals.get(thread) ?? { files: 0, added: 0, removed: 0 };
   const now = { files: before.files + mine.files, added: before.added + mine.added, removed: before.removed + (mine.removed ?? 0) };
   if (!working) totals.set(thread, now);

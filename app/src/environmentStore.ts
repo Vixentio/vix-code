@@ -33,6 +33,8 @@ export function createEnvironments(
   /** Lanes whose server ran without the project's file naming one: the engine found the copy's own dev script. */
   const found = new Set<string>();
   const lastActive = new Map<string, number>();
+  /** How many servers came up since the window opened. */
+  let runs = 0;
   const get = () => read().environments;
 
   function update(thread: string, change: Partial<Environment>) {
@@ -52,7 +54,10 @@ export function createEnvironments(
       configured.set(thread, true);
       next.configured = true;
     }
-    if (next.state === "running" && lanes[thread]?.state !== "running") lastActive.set(thread, ports.now());
+    if (next.state === "running" && lanes[thread]?.state !== "running") {
+      lastActive.set(thread, ports.now());
+      next.run = runs += 1;
+    }
     set({ lanes: { ...lanes, [thread]: next } });
   }
 

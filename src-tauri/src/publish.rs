@@ -185,17 +185,19 @@ pub async fn thread_publish(
 /// Merges the pull request's newest base into its lanes' copies (`updateBranchV1`). The engine fetches it with the person's
 /// own git into a ref of its own; nothing is committed or pushed until Publish. `base` is the branch the page shows.
 #[tauri::command]
-pub async fn thread_merge_base(state: State<'_, AppState>, threads: Vec<Uuid>, base: String) -> Result<Value, Failure> {
-    let base = base_branch(&base).ok_or_else(|| Failure::invalid("That isn't a branch name."))?;
+pub async fn thread_merge_base(state: State<'_, AppState>, threads: Vec<Uuid>, base: Option<String>) -> Result<Value, Failure> {
+    // Left out, the engine takes the one the pull request goes into, or went.
+    let base = match &base {
+        Some(name) => json!({"base": base_branch(name).ok_or_else(|| Failure::invalid("That isn't a branch name."))?}),
+        None => json!({}),
+    };
     let _git = crate::git_panel::WRITER.lock().await;
     let _publishing = state.engine.busy(crate::engine::Busy::Publishing);
     let session = state.engine.session().await?;
     if session.features.update_branch != Availability::Available {
         return Err(Failure::new("protocolMismatch", "Update the engine to update this branch here."));
     }
-    session
-        .review("thread.updateBranch", &threads, json!({"base":base}), &state.projects)
-        .await
+    session.review("thread.updateBranch", &threads, base, &state.projects).await
 }
 
 // If GitHub setup has changed since review, return the new state without opening Terminal.

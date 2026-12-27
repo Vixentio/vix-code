@@ -70,6 +70,7 @@ import { SessionPage } from "./SessionPage.tsx";
 import { SessionSearch } from "./SessionSearch.tsx";
 import { ShareSession } from "./ShareSession.tsx";
 import { TeamPages, TeamPageView } from "./TeamPages.tsx";
+import { RemoveProject } from "./RemoveProject.tsx";
 import { RemoveRequest } from "./RemoveRequest.tsx";
 import { RenameRequest } from "./RenameRequest.tsx";
 import { RequestNotes } from "./RequestNotes.tsx";
@@ -307,6 +308,8 @@ export function Workbench() {
     const [, kind, id] = /^(terminal|browser):(.*)$/.exec(value) ?? [];
     store.show(id ? { kind: kind as "terminal" | "browser", id } : page);
   };
+  // Review, Compare and a panel alone in the window draw its top row themselves, with these tabs after their own.
+  const beside = { tabs: otherTabs, choose: chooseTab };
   const newTab = own ? undefined : (
     <Menu label="New tab" className="mx-1 flex shrink-0 items-center" width="w-64" trigger={<Plus size={15} aria-hidden />} triggerClassName={ICON_TRIGGER}>
       <MenuItem onClick={openNewRequest}><SquarePen size={14} aria-hidden />New request<kbd className="ml-auto">{shortcutText("newRequest")}</kbd></MenuItem>
@@ -364,15 +367,15 @@ export function Workbench() {
     const one = oneAgent(item) ? item.lanes.find((each) => each.threadId === item.followed)?.thread : undefined;
     return {
       label: requestTitle(item), title: requestTitle(item),
-      busy: view.kind === "terminal" && (one ? laneWorking(laneFacts(one), state.laneControls[one.id]?.pause === "held") : item.phase === "planning"),
+      busy: (view.kind === "terminal" || view.kind === "browser") && (one ? laneWorking(laneFacts(one), state.laneControls[one.id]?.pause === "held") : item.phase === "planning"),
       menu: own ? undefined : openWindow({ kind: "thread", id: item.id }),
     };
   };
   // One agent's request has one menu: the request's actions follow its agent's in the conversation's strip.
   const requestItems = request && single && thread && lane ? <RequestItems request={request} /> : undefined;
   const conversationHeader = request && <>
-    <PaneTabs label={terminalTabs.length ? "Tabs" : "Conversation"} value="conversation" onChange={chooseTab} drag leading={leading} addMenu={newTab}
-      tabs={[{ value: "conversation", ...requestTab(request) }, ...terminalTabs]}
+    <PaneTabs label={otherTabs.length ? "Tabs" : "Conversation"} value="conversation" onChange={chooseTab} drag leading={leading} addMenu={newTab}
+      tabs={[{ value: "conversation", ...requestTab(request) }, ...otherTabs]}
       trailing={<>
         {single && thread && lane && <LaneActions laneId={thread.id} gone={!!lane.gone} more={requestItems} />}
         {actions(true, !requestItems)}
@@ -384,11 +387,11 @@ export function Workbench() {
   // Without a sidebar's room, one agent's page takes the conversation's place, and Close goes back.
   const agentPanel = request && lane && (
     <AgentPanel key={lane.threadId} request={request} lane={lane} review={review} big={big}
-      leading={big || compact ? leading : undefined} onReview={openReview ? { label: reviewWord, run: openReview } : undefined}
+      leading={big || compact ? leading : undefined} beside={big || compact ? beside : undefined} onReview={openReview ? { label: reviewWord, run: openReview } : undefined}
       onClose={big ? () => laneView.leaveBig() : closePanel} />
   );
   const requestPanel = listed && (
-    <RequestPanel key={request.id} request={request} onHide={() => showList(false)} leading={compact ? leading : undefined}
+    <RequestPanel key={request.id} request={request} onHide={() => showList(false)} leading={compact ? leading : undefined} beside={compact ? beside : undefined}
       onReview={openReview ? { label: reviewWord, run: openReview } : undefined} />
   );
   const viewTitle = request ? requestTitle(request) : pageRequest ? requestTitle(pageRequest) : hostTitle ?? shared?.title ?? (work ? "Team work" : "New request");
@@ -413,7 +416,7 @@ export function Workbench() {
           {/* Settings draws its own column and strip ("Settings › page", close). */}
           {(!request || (review && !publication && !cloudReview && !comparing)) && !(view.kind === "bot" && shown) && !settings && (
             <ViewStrip leading={leading} title={viewTitle} context={request?.projectName ?? shared?.projectName}
-              tabs={request || shared ? undefined : { others: otherTabs, value: view.kind === "terminal" || view.kind === "browser" ? `${view.kind}:${view.id}` : "page", onChange: chooseTab,
+              tabs={request ? undefined : { others: otherTabs, value: view.kind === "terminal" || view.kind === "browser" ? `${view.kind}:${view.id}` : "page", onChange: chooseTab,
                 own: pageRequest ? requestTab(pageRequest) : { label: viewTitle, title: viewTitle } }}
               add={!own && !request && !shared && (view.kind === "terminal" || view.kind === "browser" || (!hostTitle && !work)) ? newTab : undefined}>
               {request ? windowActions : <>
@@ -478,9 +481,9 @@ export function Workbench() {
               <TeamRequest key={shared.id} item={shared} />
             </div>
           ) : !request ? <NewRequest key={state.requestPrefill?.suggestion ?? "new"} /> :
-            review && comparing ? <RaceCompare key={request.id} request={request} leading={leading} actions={windowActions} /> :
-            review && publication ? <Review key={request.id} request={request} publication={publication} leading={leading} actions={windowActions} /> :
-            review && cloudReview ? <CloudReview key={request.id} request={request} leading={leading} actions={windowActions} /> :
+            review && comparing ? <RaceCompare key={request.id} request={request} leading={leading} beside={beside} actions={windowActions} /> :
+            review && publication ? <Review key={request.id} request={request} publication={publication} leading={leading} beside={beside} actions={windowActions} /> :
+            review && cloudReview ? <CloudReview key={request.id} request={request} leading={leading} beside={beside} actions={windowActions} /> :
             agentPanel && (big || (panel && compact)) ? agentPanel : requestPanel && compact ? requestPanel : (
               <Split key={request.id} direction="horizontal" label="Resize the conversation and the agent" name={several ? "tasks" : "agent"} initialSize={several ? 62 : 54} minSizes={[34, 26]}>
                 <ThreadView request={request} followed={lane} header={conversationHeader} review={openReview} />
@@ -493,6 +496,7 @@ export function Workbench() {
       </div>
       {!own && <StatusBar sidebar={shown} />}
       {over("removing") && <RemoveRequest />}
+      {over("removingProject") && <RemoveProject />}
       {over("renaming") && <RenameRequest />}
       {over("noting") && <RequestNotes />}
       {over("messaging") && <MessageAll />}

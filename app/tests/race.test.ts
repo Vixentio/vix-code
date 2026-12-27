@@ -109,6 +109,24 @@ function ports(calls: unknown[][], free: (thread: string) => Promise<{ patch: bo
   };
 }
 
+test("the tabs of the others' own apps go with them; the winner's stays", async () => {
+  const page = (thread: string, url: string) => ({ thread, keep: false, stopped: false, active: 1, agent: { using: false, action: null, at: null },
+    tabs: [{ id: 1, url, title: "", loading: false, canBack: false, canForward: false, width: null, started: false, failed: false, window: false }] });
+  const store = createStore({ ...ports([], async () => ({ patch: true, bytes: 10 })), browser: {
+    support: async () => ({ available: true, pick: true, profiles: true }), state: async (thread: string) => ({ ...page(thread, ""), tabs: [] }),
+    pageOpen: async (thread: string, url: string) => page(thread, url), pageClose: async () => undefined,
+  } as unknown as Ports["browser"] });
+  const id = (await store.startRace(project, "Fix the header", "auto", [{ agent: "claudeCode", model: null }, { agent: "codex", model: null }]))!;
+  const { lanes } = store.get().requests[id]!;
+  for (const [at, { threadId }] of lanes.entries()) {
+    store.notification("thread.task", { thread: threadId, status: "needsReview", state: "readyForReview", files: 1 });
+    await store.browser.openAgentApp(threadId, 41_000 + at * 10);
+  }
+  const [first] = store.get().browser.pages;
+  await store.pickRaceWinner(id, "race-1");
+  assert.deepEqual(store.get().browser.pages, [first]);
+});
+
 test("the store starts every lane of a race with the same words, then keeps the winner and frees the others", async () => {
   const calls: unknown[][] = [];
   const store = createStore(ports(calls, async (thread) => ({ patch: !thread.startsWith("00000004"), bytes: 10 })));

@@ -103,14 +103,22 @@ export function createBrowsers(
     if (!get().pages.includes(page)) await closePage(page);
   };
 
-  /** The strip's tab of one agent's app, by the agent. */
-  const agentApps = new Map<string, string>();
+  /** Whose app each of the strip's tabs shows: a request's, or one agent's own. */
+  const appOwners = new Map<string, string>();
+  /** The strip's tab of one agent's app, by the agent, and what its page was last loaded from. */
+  const agentApps = new Map<string, { app: string; loaded: string }>();
+  /** The start of its server and its changes: a page loaded from others shows older work. */
+  const workOf = (agent: string) => {
+    const { environments, threads } = read(), { wroteAt, task } = threads[agent] ?? {};
+    return [environments.lanes[agent]?.run, wroteAt, task?.files, task?.added, task?.removed].join(":");
+  };
   /** Try it: the finished app's page as a tab of the strip, in front. The one it has is used again, also when the person
    *  gave it a window of its own. `app`: the tab's id, which is the app's (never an agent's: its own browser goes by that).
    *  `fresh`: the server just started, so a page that is open shows an older one. Without `front`, only that page is
-   *  brought up to date, where it is. */
-  async function openApp(app: string, port: number, fresh: boolean, front = true) {
+   *  brought up to date, where it is. `owner`: the request or the agent it goes with (`closeApps`). */
+  async function openApp(app: string, port: number, fresh: boolean, front = true, owner?: string) {
     if (!api) return;
+    if (owner) appOwners.set(app, owner);
     const inside = () => get().pages.includes(app);
     if (!inside()) {
       try {
@@ -167,11 +175,21 @@ export function createBrowsers(
     },
 
     openApp,
-    /** Try it for one agent's work: a tab of the strip as well, under an id of its own, with the work as it is now. */
+    /** Try it for one agent's work: a tab of the strip as well, under an id of its own. An open page is loaded again only
+     *  when it shows older work, so what was typed into it stays. */
     openAgentApp(thread: string, port: number) {
-      const app = agentApps.get(thread) ?? ports.newID();
-      agentApps.set(thread, app);
-      return openApp(app, port, true);
+      const before = agentApps.get(thread), loaded = workOf(thread), app = before?.app ?? ports.newID();
+      agentApps.set(thread, { app, loaded });
+      return openApp(app, port, before?.loaded !== loaded, true, thread);
+    },
+    /** These requests or agents went: the tabs of their apps go too. One the person gave a window of its own is theirs. */
+    closeApps(owners: readonly string[]) {
+      for (const [app, owner] of appOwners) {
+        if (!owners.includes(owner)) continue;
+        appOwners.delete(app);
+        agentApps.delete(owner);
+        if (get().pages.includes(app)) void closePage(app);
+      }
     },
 
     /** Moves the pages in the order asked, each once the one before is done. `tab`: a page of the lane `page`. */

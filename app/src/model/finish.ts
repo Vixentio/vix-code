@@ -8,9 +8,10 @@ import { coordinatorActive } from "./coordinator.ts";
 import { aloneAt, askedAt, exchangeNow, lanesNow } from "./exchange.ts";
 import { failKind, type Environment, type FailKind } from "./environment.ts";
 import { lastWords } from "./oneChange.ts";
+import { heldBy, reviewWords } from "./findings.ts";
 import { neverBegan, reviewable, writers } from "./publication.ts";
 import { delivered } from "./pushOnly.ts";
-import { contenders, racing } from "./race.ts";
+import { contenders, raced, racing } from "./race.ts";
 import { cutShort, isFailedOrStopped, isFinalPass, laneStage, setAside, summariseRequest, upstreamThreads, type Lane, type Request } from "./request.ts";
 import { requestTasks } from "./requestTasks.ts";
 import type { ChatItem } from "./thread.ts";
@@ -107,7 +108,7 @@ export const passing = (finish: Finish | undefined): finish is Finish & { phase:
 /** How long the name of a version gets with `LANES` agents in it, with room to spare. */
 export const VERSION_ROOM = 12_000;
 /** The request's own agents. */
-export const builders = (request: Pick<Request, "lanes">): Lane[] => request.lanes.filter((lane) => !isFinalPass(lane));
+export const builders = (request: Pick<Request, "lanes">): Lane[] => request.lanes.filter((lane) => !isFinalPass(lane) && !lane.rechecks);
 
 const about = ({ threadId, thread }: Lane) =>
   [threadId, thread?.items.findLast((item) => item.kind === "you")?.id, thread?.task?.files, thread?.task?.added, thread?.task?.removed].join(":");
@@ -201,6 +202,8 @@ export const isCheck = ({ id }: Verdict): boolean => id.startsWith("check:");
 /** It didn't fail over the code, so no agent can put it right: the person does, or tries again. One that got no answer or took
  *  too long may be the code's: a port written into it, tests that wait for a key. */
 export const outside = ({ kind }: Verdict): boolean => kind === "refused" || kind === "notStarted" || kind === "portTaken";
+/** It ran, and was stopped before it said how it went, so nobody knows. One the others left no time for never began. */
+export const cutOff = ({ state, kind, seconds }: Verdict): boolean => state === "notRun" && kind === "timedOut" && seconds !== undefined;
 /** Why, in a sentence. */
 function reason(verdict: Verdict): string {
   const what = cap(the(verdict)), its = verdict.label === "Tests" ? "their" : "its";
@@ -301,6 +304,11 @@ export function broken(request: Request): string | null {
   return list.length ? `${list.length === 1 ? "This doesn’t" : "These don’t"} work yet: ${listed(list)}.` : null;
 }
 
+/** As much of the reason as is kept (`savedFinish`). */
+const WHY = 1_000;
+/** Only what a review found keeps it from being ready: every check passed, and another go at them would change nothing. */
+export const heldByReview = (view: Request): boolean => view.finish?.phase === "needsYou" && !!view.finish.why && view.finish.why.slice(0, WHY) === heldBy(view)?.slice(0, WHY);
+
 export interface Report {
   tone: "ready" | "needsYou" | "failed" | "done";
   /** The few words it starts with, and what is true of the work. */
@@ -316,8 +324,10 @@ export function passSays(request: Request): string {
   return words ?? lastWords(request, request.finish?.by);
 }
 
-/** That an agent reviewed the work and where its words are. Whether they hold it up isn't read from them. */
+/** What a review of the work found and what came of it; of one whose findings were never read, where its words are. */
 function reviewed(request: Request): string[] {
+  const words = reviewWords(request);
+  if (words) return [words];
   const all = builders(request).filter((lane) => lane.responsibility === "review" && !lane.writes && !lane.leftOut && lastWords(request, lane.threadId)).map(({ name }) => name);
   return all.length ? [`Its review has notes: ${and.format(all)}, under “What each agent did”.`] : [];
 }
@@ -334,19 +344,25 @@ export function report(request: Request, ended = false): Report {
       : isOver(request) || (ended && !cut) ? "It wasn’t checked together."
       : cut ? `The last change ${cut.thread?.task?.status === "failed" ? "broke off" : "was stopped"} halfway, so ${ended ? "it wasn’t checked." : "it isn’t checked yet. Try it brings the app up to date and checks it."}`
       : request.mode === "alwaysAsk" ? "Nothing was checked together: this request asks before every command. Try it puts the work together and starts the app." : "It wasn’t checked together yet.";
+    const held = heldBy(request);
+    if (held) return { tone: "needsYou", lead: "It needs you.", words: [held, ...notes].join(" ") };
     return { tone: "done", lead: `${all} done.`, words: [...left, why, ...notes].join(" ") };
   }
   const list = verdicts(finish);
-  if (finish.phase === "needsYou") return { tone: "needsYou", lead: "It needs you.", words: finish.why ?? "", ...(finish.by && (finish.rounds || broken(request)) ? { passWords: true as const } : {}) };
+  if (finish.phase === "needsYou") return { tone: "needsYou", lead: "It needs you.", words: [finish.why ?? "", ...notes].join(" ").trim(), ...(finish.by && (finish.rounds || broken(request)) ? { passWords: true as const } : {}) };
   if (finish.phase === "failed") return { tone: "failed", lead: "It couldn’t be checked.", words: finish.why ?? "" };
   if (finish.phase === "stopped") return { tone: "done", lead: "Stopped.", words: [`${all} done, but not checked together.`, ...left, finish.why ?? "", ...notes].filter(Boolean).join(" ") };
   const checks = list.filter(isCheck);
   const passed = checks.filter(({ state }) => state === "passed");
   const unrun = checks.filter(({ state }) => state === "notRun");
-  const skipped = unrun.filter((each) => !outside(each));
+  const late = unrun.filter(cutOff), skipped = unrun.filter((each) => !outside(each) && !cutOff(each));
   const sentences = [`${all} in one ${finish.server ? "app" : "place"}.`, ...left];
   if (passed.length) sentences.push(`${cap(and.format(passed.map(the)))} passed.`);
   if (skipped.length) sentences.push(`${cap(and.format(skipped.map(the)))} ${skipped.length === 1 && skipped[0]!.label !== "Tests" ? "wasn’t" : "weren’t"} run.`);
+  if (late.length) {
+    const many = late.length > 1 || late[0]!.label === "Tests";
+    sentences.push(`${cap(and.format(late.map(the)))} took too long and ${many ? "were" : "was"} stopped, so I can’t tell whether ${many ? "they pass" : "it passes"}.`);
+  }
   sentences.push(...unrun.filter(outside).map(reason));
   if (finish.checks === null) sentences.push("The project’s checks weren’t run.");
   else if (!finish.checks.length) sentences.push("I found no checks to run here, so nothing was tested.");
@@ -427,7 +443,7 @@ export const isOver = (request: Pick<Request, "publication" | "archived">): bool
 /** Whether the person can go on without an agent (`leftOut`): it failed or was stopped, somebody else's work is left, and
  *  nobody's was built on this one's (that would be missing its base). */
 export const canGoOnWithout = (request: Request, lane: Lane): boolean =>
-  !request.cloud && !request.race && !coordinatorActive(request) && !isOver(request) && !isFinalPass(lane) && !lane.leftOut && !lane.thread?.again && ["failed", "stopped"].includes(laneStage(lane, request.lanes)) &&
+  !request.cloud && !raced(request, lane) && !coordinatorActive(request) && !isOver(request) && !isFinalPass(lane) && !lane.leftOut && !lane.thread?.again && ["failed", "stopped"].includes(laneStage(lane, request.lanes)) &&
   !(lane.writes && request.lanes.some((other) => other.started && !other.leftOut && other.dependsOnLaneIds.includes(lane.id))) &&
   builders(request).some((other) => other !== lane && !other.leftOut);
 
@@ -505,7 +521,7 @@ export const rested = (finish: Finish): Finish => (making(finish) || passing(fin
 export function savedFinish(value: unknown): Finish | undefined {
   const raw = row(value);
   if (!raw || typeof raw.app !== "string" || !raw.app || typeof raw.of !== "string" || !PHASES.has(String(raw.phase))) return undefined;
-  const why = words(raw.why, 1_000), by = words(raw.by, 64), lines = strings(raw.lines, LINES, 400), overlaps = strings(raw.overlaps, 50, 1_000), kept = strings(raw.kept, 50, 1_000);
+  const why = words(raw.why, WHY), by = words(raw.by, 64), lines = strings(raw.lines, LINES, 400), overlaps = strings(raw.overlaps, 50, 1_000), kept = strings(raw.kept, 50, 1_000);
   const count = (each: unknown) => (typeof each === "number" && Number.isInteger(each) && each >= 0 ? each : 0);
   return rested({
     app: raw.app.slice(0, 64), phase: raw.phase as FinishPhase, of: raw.of.slice(0, VERSION_ROOM), base: words(raw.base, VERSION_ROOM), told: count(raw.told), rounds: count(raw.rounds),

@@ -8,7 +8,9 @@
 //! its characters are.
 //!
 //! The next message of a conversation comes with the agents whose work counts and what was asked before (`FollowUp`,
-//! `planFollowUpsV1`): the engine then reads a copy that has all of that work, which isn't in the project's folder yet.
+//! `planFollowUpsV1`): the engine then reads a copy that has all of that work, which isn't in the project's folder yet. One
+//! that only asks about that work is answered instead (`collab1`): what the planner said is the answer, and there is no
+//! plan. While the agents still work (`at_work`) the project's own folder is read, and a message is answered or left to them.
 
 use std::time::Duration;
 
@@ -25,21 +27,28 @@ use crate::projects::Projects;
 
 const INSTRUCTION_CHARS: usize = 20_000;
 const CONTEXT_CHARS: usize = 24_000;
-const SO_FAR_CHARS: usize = 12_000;
+const SO_FAR_CHARS: usize = 20_000;
 const PROPOSAL_CHARS: usize = 16_000;
-/// The engine ends the run itself after 75 seconds.
+/// The engine ends the run itself after 75 seconds, and after 40 while agents work.
 const DEADLINE: Option<Duration> = Some(Duration::from_secs(100));
 
-/// What a conversation's next message stands on: its finished agents in the order their work is put together, and what was
-/// asked, built and left unfinished before.
+/// What a conversation's next message stands on: its finished agents in the order their work is put together (none while
+/// they work), and what was asked, built, found and left unfinished before.
 struct FollowUp {
-    after: Vec<Uuid>,
+    after: Option<Vec<Uuid>>,
     so_far: String,
 }
 
 impl FollowUp {
-    /// Both or neither.
-    fn read(after: Option<Vec<Uuid>>, so_far: Option<String>) -> Result<Option<Self>, Failure> {
+    /// Both or neither; only what was said while the agents work.
+    fn read(after: Option<Vec<Uuid>>, so_far: Option<String>, at_work: bool) -> Result<Option<Self>, Failure> {
+        if at_work {
+            let (None, Some(so_far)) = (after, so_far) else {
+                return Err(Failure::invalid("Say what was asked and done before, and no earlier threads."));
+            };
+            let so_far = bounded(&so_far, SO_FAR_CHARS, "What was asked before")?;
+            return Ok(Some(Self { after: None, so_far }));
+        }
         let (after, so_far) = match (after, so_far) {
             (None, None) => return Ok(None),
             (Some(after), Some(so_far)) => (after, bounded(&so_far, SO_FAR_CHARS, "What was asked before")?),
@@ -51,7 +60,10 @@ impl FollowUp {
                 REQUEST_LANES - 1
             )));
         }
-        Ok(Some(Self { after, so_far }))
+        Ok(Some(Self {
+            after: Some(after),
+            so_far,
+        }))
     }
 }
 
@@ -68,8 +80,12 @@ async fn make(
     if let Some(refusal) = features::refusal(Feature::PlanHere, session.features.plan_here) {
         return Err(refusal);
     }
-    if follow_up.is_some() {
-        if let Some(refusal) = features::refusal(Feature::PlanFollowUps, session.features.plan_follow_ups) {
+    if let Some(follow_up) = &follow_up {
+        let able = match follow_up.after {
+            Some(_) => session.features.plan_follow_ups,
+            None => session.features.collab1,
+        };
+        if let Some(refusal) = features::refusal(Feature::PlanFollowUps, able) {
             return Err(refusal);
         }
     }
@@ -80,15 +96,24 @@ async fn make(
     if let Some(context) = context.map(str::trim).filter(|text| !text.is_empty()) {
         params["context"] = json!(bounded(context, CONTEXT_CHARS, "The project's context")?);
     }
+    let (mut asked, mut at_work) = (false, false);
     if let Some(follow_up) = follow_up {
-        params["after"] = json!(follow_up.after);
+        asked = true;
         params["soFar"] = json!(follow_up.so_far);
+        match follow_up.after {
+            Some(after) => params["after"] = json!(after),
+            None => {
+                at_work = true;
+                params["atWork"] = json!(true);
+            }
+        }
     }
-    Ok(heard(&session.request("plan.here", params, DEADLINE).await?))
+    Ok(heard(&session.request("plan.here", params, DEADLINE).await?, asked, at_work))
 }
 
-/// The engine's answer with the fields the window knows.
-fn heard(answer: &Value) -> Value {
+/// The engine's answer with the fields the window knows. Only a message that came with what was said before (`asked`) can
+/// be answered, and one that came while the agents work is that or left to them: it never makes a plan.
+fn heard(answer: &Value, asked: bool, at_work: bool) -> Value {
     let mut heard = json!({ "succeeded": false });
     if let Some(cost) = answer["usage"]["costUSD"].as_f64().filter(|cost| cost.is_finite() && *cost >= 0.0) {
         heard["costUSD"] = json!(cost);
@@ -97,6 +122,9 @@ fn heard(answer: &Value) -> Value {
     if answer["succeeded"] != true {
         let reason = answer["reason"].as_str().filter(|word| REASONS.contains(word));
         heard["reason"] = json!(reason.unwrap_or("failed"));
+    } else if at_work || asked && answer["answered"] == true {
+        heard["succeeded"] = json!(true);
+        heard["answered"] = json!(answer["answered"] == true);
     } else if proposal.is_object() && proposal.to_string().chars().count() <= PROPOSAL_CHARS && all_readable(proposal) {
         heard["succeeded"] = json!(true);
         heard["proposal"] = proposal.clone();
@@ -117,6 +145,7 @@ fn all_readable(value: &Value) -> bool {
 
 /// Plans one request of one project here, and answers once the run has ended.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn here_plan_make(
     state: State<'_, AppState>,
     plan: Uuid,
@@ -125,8 +154,9 @@ pub async fn here_plan_make(
     context: Option<String>,
     after: Option<Vec<Uuid>>,
     so_far: Option<String>,
+    at_work: Option<bool>,
 ) -> Result<Value, Failure> {
-    let follow_up = FollowUp::read(after, so_far)?;
+    let follow_up = FollowUp::read(after, so_far, at_work == Some(true))?;
     let session = state.engine.session().await?;
     state.engine.check_new_agents()?;
     // The request starts from its answer: the engine isn't replaced under it.
@@ -222,7 +252,7 @@ mod tests {
     async fn a_next_message_names_the_agents_it_stands_on_and_what_was_asked() {
         let (base, registry, ids) = registered(&["api"]).await;
         let after: Vec<_> = (0..REQUEST_LANES).map(|_| Uuid::new_v4()).collect();
-        let read = |after: &[Uuid], so_far: &str| FollowUp::read(Some(after.to_vec()), Some(so_far.into()));
+        let read = |after: &[Uuid], so_far: &str| FollowUp::read(Some(after.to_vec()), Some(so_far.into()), false);
         let mut said = proposal();
         said["continues"] = json!(true);
         let with = json!(["threadsV1", "planHereV1", "planFollowUpsV1"]);
@@ -247,7 +277,7 @@ mod tests {
         assert_eq!(refused.reason, "protocolMismatch");
         assert!(asked.lock().unwrap().is_empty());
 
-        assert!(FollowUp::read(None, None).unwrap().is_none());
+        assert!(FollowUp::read(None, None, false).unwrap().is_none());
         let long = "w".repeat(SO_FAR_CHARS + 1);
         for wrong in [
             read(&[], "Before"),
@@ -255,11 +285,56 @@ mod tests {
             read(&[after[0], after[0]], "Before"),
             read(&after[..1], "  "),
             read(&after[..1], &long),
-            FollowUp::read(Some(after[..1].to_vec()), None),
-            FollowUp::read(None, Some("Before".into())),
+            FollowUp::read(Some(after[..1].to_vec()), None, false),
+            FollowUp::read(None, Some("Before".into()), false),
+            // While they work: what was said, and none of them.
+            FollowUp::read(Some(after[..1].to_vec()), Some("Before".into()), true),
+            FollowUp::read(None, None, true),
+            FollowUp::read(None, Some(" ".into()), true),
+            FollowUp::read(None, Some(long.clone()), true),
         ] {
             assert_eq!(wrong.err().unwrap().reason, "invalidInput");
         }
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_question_about_the_work_is_answered_or_while_it_goes_on_left_to_it() {
+        let (base, registry, ids) = registered(&["api"]).await;
+        let with = json!(["threadsV1", "planHereV1", "planFollowUpsV1", "collab1"]);
+        let answered = json!({ "succeeded": true, "answered": true, "usage": { "costUSD": 0.01 } });
+        let next = |after: Option<Vec<Uuid>>, at_work| FollowUp::read(after, Some("The total was fixed.".into()), at_work).unwrap();
+        let ask = async |session: &Session, next| make(session, &registry, Uuid::new_v4(), ids[0], "Is it fixed?", None, next).await;
+
+        let (session, requests) = engine_answering(with.clone(), answered.clone());
+        let after = vec![Uuid::new_v4()];
+        assert_eq!(
+            ask(&session, next(Some(after.clone()), false)).await.unwrap(),
+            json!({ "succeeded": true, "answered": true, "costUSD": 0.01 })
+        );
+        assert_eq!(
+            ask(&session, next(None, true)).await.unwrap(),
+            json!({ "succeeded": true, "answered": true, "costUSD": 0.01 })
+        );
+        // A first request can't be: nothing was said that could answer it.
+        assert_eq!(ask(&session, None).await.unwrap()["reason"], "refusedPlan");
+        let sent = requests.lock().unwrap().clone();
+        assert_eq!(
+            (&sent[0]["params"]["after"], sent[0]["params"].get("atWork")),
+            (&json!(after), None)
+        );
+        assert_eq!((&sent[1]["params"]["atWork"], sent[1]["params"].get("after")), (&json!(true), None));
+        assert_eq!(sent[1]["params"]["soFar"], "The total was fixed.");
+
+        let (session, _) = engine_answering(with, json!({ "succeeded": true, "answered": false, "proposal": proposal() }));
+        assert_eq!(
+            ask(&session, next(None, true)).await.unwrap(),
+            json!({ "succeeded": true, "answered": false })
+        );
+        // An engine that can't answer isn't asked: it would take the message for one to plan.
+        let (older, asked) = engine_answering(json!(["threadsV1", "planHereV1", "planFollowUpsV1"]), json!({}));
+        assert_eq!(ask(&older, next(None, true)).await.unwrap_err().reason, "protocolMismatch");
+        assert!(asked.lock().unwrap().is_empty());
         std::fs::remove_dir_all(base).unwrap();
     }
 
@@ -274,12 +349,17 @@ mod tests {
             long,
         ] {
             assert_eq!(
-                heard(&json!({ "succeeded": true, "proposal": proposal })),
+                heard(&json!({ "succeeded": true, "proposal": proposal }), true, false),
                 json!({ "succeeded": false, "reason": "refusedPlan" })
             );
         }
-        let failed =
-            |reason: &str| heard(&json!({ "succeeded": false, "reason": reason, "proposal": proposal(), "usage": { "costUSD": 0.5 } }));
+        let failed = |reason: &str| {
+            heard(
+                &json!({ "succeeded": false, "reason": reason, "proposal": proposal(), "usage": { "costUSD": 0.5 } }),
+                true,
+                true,
+            )
+        };
         assert_eq!(
             failed("timedOut"),
             json!({ "succeeded": false, "reason": "timedOut", "costUSD": 0.5 })

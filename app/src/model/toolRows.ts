@@ -102,11 +102,14 @@ export function lookWords(tools: readonly Pick<ToolItem, "summary" | "result">[]
 const RUNNERS = /^(?:npm|npx|pnpm|yarn|bunx?|deno|node|cargo|go|make|just|python3?|uv|pytest|jest|vitest|tsc|eslint|biome|ruff|mypy|swift|xcodebuild|mvn|dotnet|bundle|rspec|phpunit|(?:\.\/)?gradlew?)\b/;
 const CHECKS = /\b(?:tests?|vitest|jest|pytest|mocha|rspec|phpunit|typecheck|type-check|tsc|lint|eslint|biome|ruff|mypy|clippy|vet|check|build)\b/;
 
+/** Getting or looking up a tool isn't running it. */
+const GETS = /^\S+\s+(?:(?:-m\s+)?pip\s+)?(?:i|install|add|view|info|remove|rm|uninstall|why|ls|list|get|init|create)\b/;
+
 /** Whether a command that ended well is a check that passed: a test, type, lint or build run by its own tool. A pipe,
  *  `||` or `;` hides how the check itself ended, so nothing is claimed for those. */
 export function isCheck(command: string): boolean {
   const last = command.split("&&").at(-1)!.trim();
-  return !/[|;&\n]/.test(command.replaceAll("&&", "")) && RUNNERS.test(last) && CHECKS.test(last);
+  return !/[|;&\n]/.test(command.replaceAll("&&", "")) && RUNNERS.test(last) && CHECKS.test(last) && !GETS.test(last);
 }
 
 /** The file a row of edits changed, as its ended turn recorded it. The turn's counts are for the whole turn, so only

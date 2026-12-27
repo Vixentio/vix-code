@@ -4,7 +4,7 @@
 
 import type { EngineStatus } from "../ipc.ts";
 import { enqueue } from "./queue.ts";
-import { contenders } from "./race.ts";
+import { contenders, racing } from "./race.ts";
 import type { Lane, Request } from "./request.ts";
 import { failedStart, notice, said, type Sender } from "./thread.ts";
 
@@ -20,7 +20,7 @@ export const talkingLanes = (request: Request): Lane[] =>
 /** Not in a race: its agents answer the same words apart, to be compared. */
 export const offersLaneMessages = (request: Request): boolean => {
   const count = talkingLanes(request).length;
-  return !request.race && !request.archived && count > 1 && count <= MOST_LANES;
+  return !racing(request) && !request.archived && count > 1 && count <= MOST_LANES;
 };
 
 export const messagesOn = (limit: number): string =>

@@ -15,6 +15,7 @@ import { nightFacts, type Figures } from "./model/nightFacts.ts";
 import { parseUsage } from "./model/usage.ts";
 import { MODES, type ModeID } from "./model/words.ts";
 import { contextProblem, type GoalStart } from "./goalStore.ts";
+import { withRemoved } from "./removeProject.ts";
 import type { State } from "./store.ts";
 import { contextTasks, goalPulls, goalRows } from "./ui/goalRows.ts";
 
@@ -129,7 +130,7 @@ export function createNight(ports: { night?: NightPort; now(): number; newID(): 
     // A teammate can change a shared goal's words, and nobody reads them here before the agent does.
     if (goal.share) return "shared";
     // The goal's own limit holds here as it does in New request.
-    if (limitReached(goal.limit, goalUse(goal, state.requests, goalCosts))) return "goal";
+    if (limitReached(goal.limit, goalUse(goal, withRemoved(state), goalCosts))) return "goal";
     // The block New request would show for this task.
     const context = goalContext(goal, contextTasks(goalRows(goal, state, goalPulls(goal, state, state.goals.pulls)), [task.id]), CONTEXT_LIMIT);
     return contextProblem(context) ? "secret" : { text: task.text, goal: { goal: goal.id, tasks: [task.id], context } };
@@ -176,7 +177,7 @@ export function createNight(ports: { night?: NightPort; now(): number; newID(): 
       }
     };
     const known = facts(night);
-    const { goals, requests } = read();
+    const { goals } = read(), requests = withRemoved(read());
     const waiting = new Set(night.items.filter((item) => !item.request && !item.stop).map((item) => item.goal));
     const spent = goals.list.filter((goal) => waiting.has(goal.id) && goal.limit && goal.limit.dollars !== null)
       .flatMap(goalRequests).flatMap((id) => requests[id]?.lanes ?? []).filter((lane) => lane.thread && !lane.cloud);

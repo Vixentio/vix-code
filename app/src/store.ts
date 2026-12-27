@@ -3,7 +3,7 @@
 
 import { DEFAULT_CHOICE, optionsParam, parseAgentProfiles, parseChoice, parseProfiles, resumeDelay, usageLimitReset, type CloudNames, type GatewayNames, type LaneChoice } from "./model/laneOptions.ts";
 import {
-  allPublished, branchUpdate, changedOutcome, checkedPublication, cloudReviewLanes, followUpReady, generateDraft, joinOpen, listedFiles, mergeOpen, reopened, reviewable, roundNote, takesFollowUp, textOf, writers, type BranchUpdate, type Draft,
+  allPublished, branchUpdate, changedOutcome, checkedPublication, cloudReviewLanes, draftSince, followUpReady, generateDraft, joinOpen, listedFiles, mergeOpen, reopened, reviewable, roundNote, takesFollowUp, textOf, writers, type BranchUpdate, type Draft,
   type Publication,
 } from "./model/publication.ts";
 import { delivered, publishedAs } from "./model/pushOnly.ts";
@@ -56,10 +56,13 @@ import { afterClosing, besideView, stripTabs, type TerminalPage } from "./model/
 import { EMPTY_HISTORY, placeKey, recordVisit, stepBack, stepForward, type ViewHistory } from "./model/history.ts";
 import { createBases } from "./baseStore.ts";
 import { createFinishedApps } from "./finishedAppStore.ts";
+import { createReviews } from "./reviewStore.ts";
 import {
-  askedBefore, askedFor, basisThreads, checkUnfinished, exchangeNow, goOnUnfinished, goOnWith, inHand, leaveUnfinished, lostBase, nextExchange, putToWork, rests, saidMore, soFar, takesReply, waitsForAnswer, withAgents, withoutExchange,
+  askedBefore, askedFor, basisThreads, checkUnfinished, exchangeNow, goOnUnfinished, goOnWith, inHand, lanesNow, leaveUnfinished, lostBase, nextExchange, putToWork, rests, saidMore, soFar, soFarNow, takesReply, waitsForAnswer, withAgents, withoutExchange,
 } from "./model/exchange.ts";
 import { canGoOnWithout, isOver, LANES, making, parsePage, passFits, settleFirst } from "./model/finish.ts";
+import { allFindings, atRest, decided, holdsUp, moveTo, questions, settling, unmended } from "./model/findings.ts";
+import { type Aside, ANSWER, mayAsk, withAside, withoutAside } from "./model/asides.ts";
 import { createTries } from "./folderTryStore.ts";
 import type { Tries } from "./model/folderTry.ts";
 import { createIssueReplies, type IssueReplies } from "./issueReplyStore.ts";
@@ -118,7 +121,7 @@ import {
 } from "./model/request.ts";
 import type { ChangeCounts, StartPoint } from "./model/startPoint.ts";
 import type { IssueRef } from "./model/issues.ts";
-import { hearsLater } from "./model/messageAll.ts";
+import { hearsLater, messageAll } from "./model/messageAll.ts";
 import { canWin, contenders, raceComparable, raceCount, raceLanes, racing } from "./model/race.ts";
 import {
   coordinatorActive, coordinatorRefused, coordinatorStarted, foldActivity, newCoordinator, parseActivity, stopAnswered, stopFailed,
@@ -127,7 +130,7 @@ import {
 import type { ArchivedLane } from "./model/workspaces.ts";
 import { agentWords } from "./model/agentWords.ts";
 import { replies } from "./model/replies.ts";
-import { answeredTask, apply, copyBranch, idOf, isRunning, newThread, notice, said, stopSettled, withEarlier, type Sender, type Thread } from "./model/thread.ts";
+import { answeredTask, apply, copyBranch, idOf, isRunning, newThread, notice, said, stopSettled, unheard, withEarlier, type Sender, type Thread } from "./model/thread.ts";
 import { ATTACHMENT_LIMITS, refsOf, WORDS as ATTACHMENT_WORDS, type Attachment, type AttachmentRef } from "./model/attachments.ts";
 import { orphanRequest, parseEarlier, parseListed, parseSaved, parseStatuses, reconcileRequest, removalSummary, snapshotOf, stoppedWithEngine, holdIfStopped, type LaneStatus, type Snapshot } from "./model/restore.ts";
 import { currentWork, workItems, type WorkItem } from "./model/work.ts";
@@ -154,6 +157,7 @@ import { followUpsHere, publishBaseHere, reviewsHere, updatesBranchHere, withhel
 import { baseToSend, keptBase } from "./model/publishBase.ts";
 import { attentionOf } from "./attentionLink.ts";
 import { requestTitle } from "./ui/selectors.ts";
+import { agentsAtWork, nextOpen, ofProject, stillWorks, stoppedWords, toStopFirst, withRemoved } from "./removeProject.ts";
 import { createWorkspaces, EMPTY_WORKSPACES, type Workspaces } from "./workspaceStore.ts";
 import { createDisk, EMPTY_DISK, type DiskState } from "./diskStore.ts";
 import { createGoals, EMPTY_GOALS, goalRequest, teamRequest, type GoalsPort, type GoalsState, type GoalStart } from "./goalStore.ts";
@@ -163,7 +167,7 @@ import { goalState } from "./model/goals.ts";
 import { forFile } from "./model/goalShare.ts";
 import { requestColumn } from "./ui/board.ts";
 import { createRunning, EMPTY_RUNNING, type RunningState } from "./runningStore.ts";
-import { canTryAgain, laneUnread, moveBefore, moveRequest, startFailed, startStepOf, triesAgain, withoutCreating } from "./model/workspaces.ts";
+import { canTryAgain, laneUnread, moveBefore, moveRequest, startFailed, startStepOf, takesWordsAgain, triesAgain, withoutCreating } from "./model/workspaces.ts";
 import { createNewProject, type NewProjectPort, type NewProjectSheet } from "./newProjectStore.ts";
 import { forgetFiles } from "./fileStore.ts";
 import { createProfile, EMPTY_PROFILE, type ProfilePort, type ProfileState } from "./profileStore.ts";
@@ -337,6 +341,11 @@ export interface State {
   runWithoutAsking: RunWithoutAsking;
   /** Remove request's confirmation, while it's open. */
   removing: { id: string; busy: boolean; error: string | null } | null;
+  /** The project Remove Project asks about (removeProject.ts), while its dialog is open. */
+  removingProject: { id: string; busy: boolean; error: string | null } | null;
+  /** The conversations of projects taken out of Vix Code: in no list and saved with the others, until their folder is
+   *  added again. */
+  removedRequests: readonly Request[];
   /** The request whose Rename is open. */
   renaming: string | null;
   /** The request whose notes are open. */
@@ -514,7 +523,7 @@ export interface Ports {
   planRequest(project: string, instruction: string, context?: PlanContext): Promise<PlanGatewayResponse>;
   openCopy?: typeof import("./ipc.ts").threads.openCopy;
   start(thread: string, project: string, instruction: string, mode: string, after?: string[], agentName?: string, trustedSha256?: string, team?: TeamStart, choice?: LaneAgentChoice,
-    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean): Promise<unknown>;
+    attachments?: AttachmentRef[], startPoint?: StartPoint, restore?: boolean, changes?: readonly string[], settle?: boolean, planFirst?: boolean, planApproved?: boolean, maxTurns?: number): Promise<unknown>;
   /** Which agents this computer has (engine 1.9, `agents.list`). */
   listAgents?(): Promise<unknown>;
   /** The models an agent's own CLI offers a lane's sign-in, or a new lane's (`agentModelsV1`, `agents.models`). */
@@ -546,7 +555,7 @@ export interface Ports {
   answer(question: string, answer: "allowOnce" | "alwaysAllow" | "deny"): Promise<unknown>;
   approvePlan(thread: string, read?: import("./ipc.ts").PlanRead): Promise<unknown>;
   /** A message to a lane, with what the person attached (references to Rust's copies; model/attachments.ts). */
-  steer(thread: string, text: string, attachments?: AttachmentRef[]): Promise<unknown>;
+  steer(thread: string, text: string, attachments?: AttachmentRef[], message?: string): Promise<unknown>;
   stop(thread: string): Promise<unknown>;
   /** Rust's request store and the engine's lanes (restore.rs, engine protocol 1.8). */
   restoreRequests?(): Promise<unknown>;
@@ -663,6 +672,8 @@ export function createStore(ports: Ports) {
     notifications: { on: ports.preferences?.getItem("notifications") !== "off", available: false },
     runWithoutAsking: RUN_WITHOUT_ASKING_OFF,
     removing: null,
+    removingProject: null,
+    removedRequests: [],
     renaming: null,
     noting: null,
     messaging: null,
@@ -772,10 +783,10 @@ export function createStore(ports: Ports) {
   };
   /** For Export diagnostics and the log on this computer: ids, numbers and fixed words (model/runNotes.ts). An app without it notes nothing. */
   const noteRun = (note: RunNote) => void ports.diagnostics?.note?.(note).catch(() => undefined);
-  function save(request: Request) {
+  function save(request: Request, again = false) {
     const before = state.requests[request.id];
-    // What a restart reads back in was noted when it happened.
-    if (before || restored || !ports.restoreRequests) for (const note of laneNotes(before, request)) noteRun(note);
+    // What a restart reads back in was noted when it happened, and so was what comes back with its project.
+    if (!again && (before || restored || !ports.restoreRequests)) for (const note of laneNotes(before, request)) noteRun(note);
     const threads = { ...state.threads };
     for (const lane of request.lanes) {
       if (!lane.thread) {
@@ -955,7 +966,7 @@ export function createStore(ports: Ports) {
   // Requests go to Rust's store a moment after they change (Rust writes the file after its own quiet period), and only
   // once the saved ones were read back: an empty window must never overwrite them.
   let restored = false;
-  let persisted: Pick<State, "ships" | "requests" | "order" | "view"> | null = null;
+  let persisted: Pick<State, "ships" | "requests" | "removedRequests" | "order" | "view"> | null = null;
   let persistTimer: ReturnType<typeof setTimeout> | null = null;
   /** Scheduled resumes at a usage limit's reset, by thread (`resumeAtReset`). */
   const resumeTimers = new Map<string, ReturnType<typeof setTimeout>>();
@@ -965,14 +976,16 @@ export function createStore(ports: Ports) {
   const resuming = new Map<string, "wanted" | "stopped">();
   /** Failed lanes the person's Try again is on its way for. */
   const trying = new Set<string>();
+  /** What is saved: every request, those of a removed project after the others. */
+  const everyRequest = () => withShips(snapshotOf({ ...state, requests: withRemoved(state), order: [...state.order, ...state.removedRequests.map(({ id }) => id)] }), state.ships);
   function persist() {
     if (!restored || !ports.saveRequests || persistTimer) return;
-    const { requests, order, view } = state;
-    if (persisted && persisted.ships === state.ships && persisted.requests === requests && persisted.order === order && persisted.view === view) return;
+    const { requests, removedRequests, order, view } = state;
+    if (persisted && persisted.ships === state.ships && persisted.requests === requests && persisted.removedRequests === removedRequests && persisted.order === order && persisted.view === view) return;
     persistTimer = setTimeout(() => {
       persistTimer = null;
-      persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
-      ports.saveRequests?.(withShips(snapshotOf(state), state.ships)).catch(() => {
+      persisted = { ships: state.ships, requests: state.requests, removedRequests: state.removedRequests, order: state.order, view: state.view };
+      ports.saveRequests?.(everyRequest()).catch(() => {
         set({ banner: "Vix Code couldn’t save its requests. They’ll stay open until you quit." });
       });
     }, 250);
@@ -984,9 +997,9 @@ export function createStore(ports: Ports) {
     if (!restored || !ports.saveRequests) return;
     if (persistTimer) clearTimeout(persistTimer);
     persistTimer = null;
-    persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
+    persisted = { ships: state.ships, requests: state.requests, removedRequests: state.removedRequests, order: state.order, view: state.view };
     try {
-      await ports.saveRequests(withShips(snapshotOf(state), state.ships));
+      await ports.saveRequests(everyRequest());
     } catch {
       persisted = null;
       throw { reason: "not_saved" };
@@ -1304,6 +1317,63 @@ export function createStore(ports: Ports) {
     },
   });
 
+  /** A folder added to Vix Code. One that was here before has its old id (projects.rs), so its conversations are back in
+   *  the lists, their agents as the engine has them now. */
+  function listed(project: Project) {
+    const back = state.removedRequests.filter((request) => request.projectId === project.id);
+    asOne(() => {
+      for (const request of back) save(request, true);
+      set({ projects: state.projects.some(({ id }) => id === project.id) ? state.projects : [...state.projects, project], banner: null,
+        ...(back.length ? { removedRequests: state.removedRequests.filter((request) => !back.includes(request)), order: [...state.order, ...back.map(({ id }) => id)] } : {}) });
+    });
+    if (!back.length) return;
+    void store.restore().then(() => {
+      for (const { id } of back) for (const lane of state.requests[id]?.lanes ?? []) {
+        if (lane.thread && !lane.thread.cloud && !lane.gone) void checkpointing.load(lane.threadId);
+      }
+    });
+  }
+
+  /** The conversations of a project that left go with it, as they are: their apps' tabs close and nothing here shows
+   *  them. Whoever looked at one of them, or at a terminal in its folder, goes to one of a project that stays. */
+  function putAside(project: string) {
+    const { view } = state;
+    const mine = ofProject(state.order.flatMap((id) => state.requests[id] ?? []), project).map(({ id }) => id);
+    const shown = view.kind === "thread" ? view.id : view.kind === "pull" ? view.request : null;
+    const open = shown ? mine.includes(shown) : view.kind === "terminal" && state.terminalPages.some((page) => page.id === view.id && page.project === project);
+    for (const id of mine) {
+      closeApps(id);
+      environment.cancel(id);
+      const { finish, candidate, lanes } = state.requests[id]!;
+      for (const thread of [finish?.app, candidate?.app, ...lanes.map(({ threadId }) => threadId)]) if (thread) environment.forget(thread);
+      for (const { threadId } of lanes) if (state.resumeAt[threadId] !== undefined) store.resumeAtReset(threadId, null);
+      lookups.get(id)?.end();
+      // Its servers stopped with the project. Try it makes the app again once the request is back.
+      void apps.archive(id).catch(() => undefined);
+    }
+    setTabs({ terminalPages: state.terminalPages.filter((page) => page.project !== project) });
+    // One of its tabs was in front, or it was open itself.
+    const next = nextOpen(state);
+    if (open || state.view !== view) display(next ? { kind: "thread", id: next.id } : { kind: "new" });
+    // New request is about a project that's still here, now or the next time it opens.
+    if (state.composerProject?.id === project || state.composing === project) {
+      const pick = next?.projectId ?? state.projects[0]?.id;
+      if (pick) store.pickProject(pick);
+      else set({ composerProject: null });
+    }
+    const requests = { ...state.requests }, threads = { ...state.threads };
+    // A question nobody looks up any more doesn't come back with its project.
+    const removed = mine.map((id) => (requests[id]!.asides ?? []).reduce((request, aside) => aside.answer && aside.id !== lookups.get(id)?.aside ? request : withoutAside(request, aside.id), requests[id]!));
+    for (const { id, lanes } of removed) {
+      delete requests[id];
+      for (const { threadId } of lanes) {
+        owners.delete(threadId);
+        delete threads[threadId];
+      }
+    }
+    set({ requests, threads, removedRequests: [...state.removedRequests, ...removed], order: state.order.filter((id) => !mine.includes(id)) });
+  }
+
   /** Restored lanes whose environment Rust routes again (`environmentPort`, `coordinatorEnvironmentsV1`): their Dev
    *  server and Preview window rows come back stopped, configured from the project file as it is now. Nothing starts:
    *  Start asks for trust as it does for any lane. */
@@ -1347,6 +1417,10 @@ export function createStore(ports: Ports) {
     await environment.prepare(request.id);
   }
 
+  const PASS_TURNS = 100;
+  /** An agent's turn is over, as the engine says it. */
+  const ENDED = new Set(["needsReview", "complete", "failed", "stopped"]);
+
   /** How often a lane's start was asked for again while the engine still had an earlier agent open. */
   const early = new Map<string, number>();
 
@@ -1381,16 +1455,19 @@ export function createStore(ports: Ports) {
         const started = await ports.start(lane.threadId, batch.projectId, laneInstruction(batch, lane), batch.mode,
           after.length ? after : undefined, lane.name, inspection.trusted ? inspection.file?.sha256 : undefined, teamStart(batch, lane),
           { agent: laneAgent(lane), model: lane.model ?? null, ...(lane.options ? { options: lane.options } : {}) }, files?.length ? refsOf(files) : undefined, point, undefined, changes,
-          // An agent that changes files settles what those before it overlap in, then builds on that.
-          lane.writes && after.length > 1 && laneFeature(state.engine, "settles") ? true : undefined,
-          plan === "first" || undefined, plan === "approved" || undefined);
+          // An agent that changes files settles what those before it overlap in, also with a commit that came in since,
+          // then builds on that.
+          lane.writes && after.length && laneFeature(state.engine, "settles") ? true : undefined,
+          plan === "first" || undefined, plan === "approved" || undefined,
+          // Trying everything the plan lists in the app takes many small steps.
+          isFinalPass(lane) && laneFeature(state.engine, "collab1") ? PASS_TURNS : undefined);
         early.delete(lane.threadId);
         if (lane.exchange && (started as { startedFrom?: unknown } | null)?.startedFrom === "earlierCommit") {
           updateThread(lane.threadId, (t) => notice(t, "info", "Your project’s folder is on another branch now. This goes on from the commit the earlier work began at.", ports.now()));
         }
         const overlaps = (started as { conflicts?: unknown } | null)?.conflicts;
         if (!isFinalPass(lane) && Array.isArray(overlaps) && overlaps.length) {
-          updateThread(lane.threadId, (t) => notice(t, "info", `Starts by settling ${overlaps.length === 1 ? String(overlaps[0]) : `${overlaps.length} files`}, which earlier agents changed at the same place.`, ports.now()));
+          updateThread(lane.threadId, (t) => notice(t, "info", `Starts by settling ${overlaps.length === 1 ? String(overlaps[0]) : `${overlaps.length} files`}, which ${after.length > 1 ? "earlier agents changed at the same place" : "changed at the same place in your project meanwhile"}.`, ports.now()));
         }
         // The lane's choices as it started with them, for its composer's model and options control.
         updateThread(lane.threadId, thread => ({ ...thread, choice: { model: lane.model ?? null, effort: lane.options?.effort ?? null,
@@ -1584,13 +1661,13 @@ export function createStore(ports: Ports) {
 
   /** The planner on this computer: Claude Code reads the project and says how to split the request (engine `planHereV1`).
    *  Only for a request that is Claude Code's: another agent's words never go to it. Null when it has no answer. */
-  async function planHere(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | null> {
+  async function planHere(request: Request, context: PlanContext | undefined): Promise<PlanAnswer | { answered: string } | null> {
     if (!ports.herePlan || state.engine.features?.planHere !== "available" || requestAgentChoice(request).agent !== DEFAULT_AGENT) return null;
     const later = exchangeNow(request) > 0;
     if (later && !laneFeature(state.engine, "planFollowUps")) return null;
     // Whoever didn't finish has nothing to read yet: the planner is told of them. Before anything changed there is only the
     // project to read, and what was said.
-    const before = later ? soFar(request) : "", after = later ? basisThreads(leaveUnfinished(request)) : [];
+    const after = later ? basisThreads(leaveUnfinished(request)) : [], before = later ? soFar(request, after.length && laneFeature(state.engine, "collab1") ? 20_000 : 12_000) : "";
     const known = [context?.text, later && !after.length ? `Earlier in this conversation:\n${before}` : null].filter(Boolean).join("\n\n") || null;
     const id = ports.newID();
     const started = ports.now();
@@ -1602,6 +1679,12 @@ export function createStore(ports: Ports) {
       // Whatever became of the request meanwhile, the run cost what it cost.
       const current = state.requests[request.id];
       if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
+      if (answer.succeeded && answer.answered && later) {
+        // What it said is the answer: nobody has to work for it.
+        herePlanSaid(id, { text: replies.end(id) });
+        const now = planningNow(request.id), answered = now?.herePlan?.id === id ? now.herePlan.words : undefined;
+        if (answered) { note({ outcome: "answered" }); return { answered }; }
+      }
       const proposal = answer.succeeded ? parsePlanProposal(plainProposal(answer.proposal)) : null;
       note(proposal ? planOutcome(proposal) : planFailure(answer));
       if (proposal) {
@@ -1623,10 +1706,109 @@ export function createStore(ports: Ports) {
 
   /** What the planner on this computer says while it thinks (`plan.hereActivity`): kept with its request, message by message. */
   function herePlanSaid(id: string, { text, reads }: { text?: string; reads?: true }) {
+    const asked = text && Object.values(state.requests).find(({ asides }) => asides?.some((aside) => aside.id === id));
+    if (asked) {
+      const aside = asked.asides!.find((each) => each.id === id)!;
+      return save(withAside(asked, { ...aside, answer: [aside.answer, text].filter(Boolean).join("\n\n").slice(0, ANSWER) }));
+    }
     const request = Object.values(state.requests).find((each) => each.phase === "planning" && each.herePlan?.id === id);
     if (!request?.herePlan || (!text && (!reads || request.herePlan.reads))) return;
     const words = [request.herePlan.words, text].filter(Boolean).join("\n\n").slice(0, PLAN_WORDS);
     save({ ...request, herePlan: { ...request.herePlan, ...(words ? { words } : {}), ...(reads ? { reads } : {}) } });
+  }
+
+  /** Questions being looked up, by request. The person's next words end that, so everything they say arrives in the order
+   *  they said it. */
+  // (`lookedUp`; `say`, `writesMore` and the queue for words to one agent.)
+  const lookups = new Map<string, { aside: string; at: number; end(): void; over: Promise<void> }>();
+  /** The person asks something while work goes on: it is answered from what is known of it, and nobody at work is stopped or
+   *  written to for it. When that doesn't answer it, it is a message like any other and is passed on to `threads`, who were
+   *  at work or done when it was asked. */
+  function askAside(id: string, words: string, threads: readonly string[]): Promise<void> {
+    let end = () => {};
+    const ended = new Promise<null>((resolve) => { end = () => resolve(null); }), question = ports.newID();
+    const over = (async () => {
+      const aside = await lookUp(id, question, words, ended);
+      if (!aside || await passOn(id, words, threads)) return;
+      // The words stay where the person sees them, and say that nobody has them.
+      const now = state.requests[id];
+      if (now) save(withAside(now, { ...aside, answer: NOT_PASSED }));
+    })().finally(() => { if (lookups.get(id)?.over === over) lookups.delete(id); });
+    lookups.set(id, { aside: question, at: ports.now(), end, over });
+    return over;
+  }
+  const NOT_PASSED = "This needs an agent, and work had stopped by the time that was clear. Nobody got it, so send it again if you still want it.";
+  /** Where a question goes that nothing known of the work answers: to those it was for, unless the person stopped them
+   *  meanwhile; as the next message once they are all done; or to whoever has everyone's work by then. False: to nobody. */
+  async function passOn(id: string, words: string, threads: readonly string[]): Promise<boolean> {
+    const now = state.requests[id];
+    if (!now || now.archived || now.phase === "cancelled" || isOver(now)) return false;
+    const stage = (lane: Lane) => laneStage(lane, now.lanes), busy = (lane: Lane) => ["running", "needs-you"].includes(stage(lane));
+    const mine = now.lanes.filter(({ threadId }) => threads.includes(threadId)), left = mine.filter((lane) => !["stopped", "failed"].includes(stage(lane)));
+    if (!left.length) return false;
+    if (left.length === mine.length && takesReply(now) && await store.reply(id, words, undefined, true)) return true;
+    // A reviewer changes nothing: with only one of those at work, they go to everyone a message reaches now.
+    const others = now.lanes.filter((lane) => lane.thread && !lane.cloud && lane.writes && busy(lane));
+    const to = left.some(busy) ? left : others.length ? others
+      : messageAll(now, followUpsHere(state.engine), laneFeature(state.engine, "plans2")).gets.filter((lane) => !["stopped", "failed"].includes(stage(lane)));
+    if (!to.length) return false;
+    // Somebody who hasn't started may be missed as well: whether anybody has the words is about those they were sent to.
+    const missed = await store.tellAll(id, words, to.map(({ threadId }) => threadId));
+    if (to.every(({ threadId }) => missed.includes(threadId))) return false;
+    // One that hasn't started has no room for more words, and would have none the next time either.
+    const names = (began: boolean) => now.lanes.filter(({ threadId, started }) => missed.includes(threadId) && !!started === began).map(({ name }) => name).join(", ");
+    if (missed.length) set({ banner: [names(true) && `Your message didn’t reach ${names(true)}. Send it again.`, names(false) && `Your message didn’t fit into what ${names(false)} will read.`].filter(Boolean).join(" ") });
+    return true;
+  }
+  /** Null once it is answered, and else the question as it was asked. */
+  async function lookUp(id: string, aside: string, words: string, ended: Promise<null>): Promise<Aside | null> {
+    const request = state.requests[id];
+    if (!request || !ports.herePlan) return null;
+    const note = planNote(id, "here"), asked: Aside = { id: aside, at: ports.now(), question: words, exchange: exchangeNow(request) };
+    save(withAside(request, asked));
+    const now = () => state.requests[id]?.asides?.find((each) => each.id === aside);
+    let answered = false;
+    try {
+      const answer = await Promise.race([ports.herePlan.make(aside, request.projectId, words, null, { soFar: soFarNow(request), atWork: true }), ended]);
+      if (!answer) {
+        void ports.herePlan.stop(aside).catch(() => undefined);
+        throw { reason: "cancelled", message: "The person wrote again." };
+      }
+      const current = state.requests[id];
+      if (current && answer.costUSD !== undefined) save(withPlanCost(current, answer.costUSD, ports.now()));
+      if (answer.succeeded && answer.answered) herePlanSaid(aside, { text: replies.end(aside) });
+      answered = !!answer.succeeded && !!answer.answered && !!now()?.answer;
+      note(answered ? { outcome: "answered" } : answer.succeeded ? { outcome: "one" } : planFailure(answer));
+    } catch (error) {
+      note(planFailure(error));
+    }
+    replies.end(aside);
+    const left = state.requests[id];
+    if (!answered && left) save(withoutAside(left, aside));
+    return answered ? null : asked;
+  }
+  /** The person writes again: what they asked before goes on first. */
+  async function lookedUp(id: string) {
+    lookups.get(id)!.end();
+    await lookups.get(id)?.over;
+  }
+  /** Whether a question may be answered that way: by Claude Code here, for a request that is Claude Code's. */
+  const answersAsides = (request: Request, words: string, attached?: Attachment[]): boolean => mayAsk(words) && !attached?.length && !request.cloud && !request.coordinator && !request.acrossPlan &&
+    !!ports.herePlan && laneFeature(state.engine, "collab1") && laneFeature(state.engine, "planHere") && requestAgentChoice(request).agent === DEFAULT_AGENT;
+
+  /** What a request was before the message that is being planned, for one that turns out to need no work. */
+  const undone = new Map<string, Request>();
+  /** The planner answered the person's newest message itself: it is no message to work for. What was there before it stands,
+   *  its app and its review too. False when that isn't known any more. */
+  function answeredBy(request: Request, answer: string): boolean {
+    const before = undone.get(request.id);
+    undone.delete(request.id);
+    if (!before || exchangeNow(before) + 1 !== exchangeNow(request)) return false;
+    save({
+      ...withAside(withoutExchange(request, before), { id: request.herePlan!.id, at: request.askedAt ?? ports.now(), question: request.instruction, answer, exchange: exchangeNow(before), rest: true }),
+      ...(request.planCosts ? { planCosts: request.planCosts } : {}), updatedAt: ports.now(),
+    });
+    return true;
   }
 
   const FULL = "This conversation has as many agents as it can hold. Publish what is here, or start a new request.";
@@ -1636,10 +1818,12 @@ export function createStore(ports: Ports) {
 
   /** One agent takes the person's newest message: the one that has everyone's work in its hands goes on with it, and else a
    *  new one starts on that work. */
-  async function oneGoesOn(request: Request) {
+  async function oneGoesOn(request: Request): Promise<void> {
     const plan = request.proposal?.status === "one_agent" ? request.proposal : null;
     const ready = plan?.readOnly ? request : leaveUnfinished(request);
     const lane = plan?.planFirst ? undefined : inHand(ready);
+    // It goes to the very agent that waits for the person's answer: that is one, and nobody who waits for that is left out.
+    if (lane && !plan?.readOnly && questions(request).some((question) => question.lane.threadId === lane.threadId)) return unfinishedGoesOn(request);
     if (lane) {
       return tellOne({ ...goOnWith(ready, [lane.threadId], !!plan?.readOnly), planError: null, updatedAt: ports.now() }, lane);
     }
@@ -1658,16 +1842,36 @@ export function createStore(ports: Ports) {
 
   /** The person wants what was left unfinished: whoever broke off goes on where it stopped, and whoever waited for it starts
    *  after it. */
-  async function unfinishedGoesOn(request: Request) {
+  async function unfinishedGoesOn(request: Request): Promise<void> {
+    const [question, ...more] = questions(request);
+    if (question) {
+      // The person answers what an agent asked about something a review found: it goes on, and whoever waited for that
+      // starts once it is settled.
+      const all = [question, ...more], open = goOnUnfinished(request), now = ports.now();
+      let next = goOnWith(open.goesOn?.length ? open : request, all.map(({ lane }) => lane.threadId));
+      for (const { lane, findings } of all) next = moveTo(next, new Set(findings.map(({ id }) => id)), { state: "repairing", at: now, by: lane.threadId, go: true, words: `The person was asked, and said: ${request.instruction.trim().slice(0, 400)}` });
+      for (const { lane } of more) void store.steer(lane.threadId, request.instruction, request.attachments);
+      return tellOne({ ...next, planError: null, updatedAt: now }, question.lane);
+    }
     const asked = waitsForAnswer(request);
-    if (asked) return tellOne({ ...goOnWith(request, [asked.threadId]), planError: null, updatedAt: ports.now() }, asked);
+    if (asked) {
+      // It may answer what is still open of a review too: whoever has everyone's work says what comes of that.
+      const now = ports.now(), open = new Set(allFindings(request).filter(holdsUp).map(({ id }) => id));
+      return tellOne({ ...moveTo(goOnWith(request, [asked.threadId]), open, { state: "repairing", at: now, by: asked.threadId, go: true }), planError: null, updatedAt: now }, asked);
+    }
     const unchecked = checkUnfinished(request);
     if (unchecked) {
       save({ ...unchecked, planError: null, updatedAt: ports.now() });
       return apps.again(request.id);
     }
     const next = { ...goOnUnfinished(request), planError: null, updatedAt: ports.now() };
-    if (!next.goesOn?.length) return oneGoesOn(request);
+    if (!next.goesOn?.length) {
+      const open = unmended(request);
+      if (!open.length) return oneGoesOn(request);
+      // What a review found goes back to whose work it is, as if the person had pressed Fix it.
+      save({ ...open.reduce((each, { lane, findings }) => moveTo(each, new Set(findings.map(({ id }) => id)), { state: "reported", at: next.updatedAt, by: lane.threadId, go: true }), goOnWith(request, open.map(({ lane }) => lane.threadId))), planError: null, updatedAt: next.updatedAt });
+      return apps.settled(request.id);
+    }
     const threads = new Set(next.goesOn.map(({ thread }) => thread));
     save(next);
     // They go on by themselves, and hear files only with a message of their own.
@@ -1701,8 +1905,12 @@ export function createStore(ports: Ports) {
     if (lost) return save(withPlanError(state.requests[id]!, { reason: "local", message: lost }, ports.now()));
     const context = await planContext(state.requests[id]!).catch(() => undefined);
     let request = asking();
-    let answer = request && await planHere(request, context);
+    const here = request && await planHere(request, context);
     request = asking();
+    if (request && here && "answered" in here && answeredBy(request, here.answered)) return;
+    if (request) undone.delete(id);
+    // Nothing is left to go back to: one agent that only reads answers.
+    let answer: PlanAnswer | null = here && "answered" in here ? { proposal: { status: "one_agent", title: "", summary: "", readOnly: true }, interactionId: null } : here;
     if (request && !answer) answer = await planOnServer(request, context);
     request = asking();
     if (!request) return;
@@ -1857,7 +2065,7 @@ export function createStore(ports: Ports) {
     const failure = failureOf(error);
     updatePublication(id, {
       status: failure.reason === "unsupportedHost" ? "unavailable" : "failed", error: failure.message, reason: failure.reason,
-      conflicts: ["integrationConflict", "conflictMarkers"].includes(failure.reason) ? failure.files : undefined,
+      conflicts: ["integrationConflict", "conflictMarkers", "newestBaseConflict"].includes(failure.reason) ? failure.files : undefined,
     });
   }
 
@@ -1931,6 +2139,14 @@ export function createStore(ports: Ports) {
       }
       if (checks.get(id) !== check) return;
       const checked = preflightAnswer(id, answer);
+      if (checked.replaces) {
+        // The pull request was merged or closed, so it takes nothing more: what was made since is published by itself, with
+        // words of its own. Without anything new there is nothing to publish.
+        const now = state.requests[id]!;
+        if (published && !checked.files?.length) return updatePublication(id, { ...published, followUp: undefined, status: "published" });
+        const { publication: _old, ...rest } = now, described = published ? {} : now.described ?? {};
+        return save({ ...rest, described, publication: { ...generateDraft(now, turnsOf(now)), ...draftSince(now), ...described, ...checked, status: checked.status ?? "ready" } });
+      }
       // A follow-up that changed nothing (a new picture, an answer) leaves the pull request as it was: published.
       if (published && checked.status === "ready" && !checked.files?.length && !checked.merge && !joinOpen(checked.joins)) {
         updatePublication(id, { ...published, followUp: undefined, status: "published" });
@@ -1992,13 +2208,18 @@ export function createStore(ports: Ports) {
         put(thread, result.queue);
         if (result.send) void send(thread, result.send);
       },
-      /** ⌥⏎: queued at the end, or why not. */
-      add(thread: string, text: string): QueueRefusal | null {
+      /** ⌥⏎: queued at the end, or why not. `asked`: when the person said it, for a question that was looked up first: it
+       *  goes before what they queued since. */
+      add(thread: string, text: string, from?: QueuedMessage["from"], asked?: number): QueueRefusal | null {
+        // These wait for the turn's end; a question that is looked up goes to the agent before that.
+        if (!from) lookups.get(owners.get(thread) ?? "")?.end();
         const found = laneOf(thread);
         if (!found || !canQueue(found.lane)) return "full";
-        const result = enqueue(found.lane.queued, { id: ports.newID(), text, at: ports.now() });
+        const result = enqueue(found.lane.queued, { id: ports.newID(), text, at: ports.now(), ...(from ? { from } : {}) });
         if ("refused" in result) return result.refused;
-        put(thread, result.queue);
+        const items = [...result.queue.items], since = asked === undefined ? -1 : items.slice(0, -1).findIndex(({ at, from: other }) => !other && at >= asked);
+        if (since >= 0) items.splice(since, 0, items.pop()!);
+        put(thread, { ...result.queue, items });
         return null;
       },
       edit(thread: string, id: string, text: string) {
@@ -2063,6 +2284,19 @@ export function createStore(ports: Ports) {
     return notice(thread, reason === "turnStopped" ? "info" : "failed", message, ports.now());
   }
 
+  /** Words to an agent, once. The engine answers when the agent has them, which can take longer than anybody waits here: it
+   *  is asked again under the same id, and says that they are there. */
+  async function deliver(thread: string, text: string, attachments?: AttachmentRef[]): Promise<unknown> {
+    if (!laneFeature(state.engine, "collab1")) return ports.steer(thread, text, attachments);
+    const message = ports.newID();
+    try {
+      return await ports.steer(thread, text, attachments, message);
+    } catch (error) {
+      if (failureOf(error).reason !== "engineTimeout") throw error;
+      return ports.steer(thread, text, attachments, message);
+    }
+  }
+
   /** Asks the engine to stop a lane, which says where it stands then. */
   async function endRun(thread: string) {
     updateThread(thread, ({ again: _again, ...t }) => ({ ...t, stopping: true }));
@@ -2089,12 +2323,13 @@ export function createStore(ports: Ports) {
     }
   }
 
-  /** An agent is put to work: by the person's own words once everything before them is done, that begins an exchange. */
-  function worksOn(thread: string, words?: string, attachments?: Attachment[]) {
+  /** An agent is put to work: by the person's own words once everything before them is done, that begins an exchange. `anew`:
+   *  what Review read is old from here on, but only after the exchange before was kept as it ended, published. */
+  function worksOn(thread: string, words?: string, attachments?: Attachment[], anew = false) {
     const request = state.requests[owners.get(thread) ?? ""];
     if (!request) return;
     const next = putToWork(request, thread, words?.trim() ? { words, attachments, now: ports.now() } : undefined);
-    if (next !== request) save(next);
+    if (anew) readAnew(next); else if (next !== request) save(next);
   }
 
   /** An agent the person went on without works again because they asked it to: what it makes counts like the others'. */
@@ -2141,16 +2376,24 @@ export function createStore(ports: Ports) {
     },
     publishCloud: (thread) => store.publishCloud(thread),
   });
+  const startWaiting = (id: string) => { const request = state.requests[id]; if (request) void launch(request); };
+  const tellFromApp = (thread: string, words: string) => store.steer(thread, words, undefined, "app");
+  const reviews = createReviews(ports, () => state, { save, start: startWaiting, tell: tellFromApp, again: (id) => void apps.settled(id),
+    async mention(thread, words) {
+      try {
+        await deliver(thread, words);
+        updateThread(thread, (t) => said(t, agentText(words, "app"), ports.now(), undefined, "app"));
+      } catch { /* What it does is checked with everyone's work once that is put together. */ }
+    } });
   const apps = createFinishedApps(ports, () => state, {
     save,
-    start(id) {
-      const request = state.requests[id];
-      if (request) void launch(request);
-    },
+    start: startWaiting,
+    reviewed: (id) => reviews.settled(id),
+    now: () => ports.now(),
     // As a message to an agent does: what Review checked is of the older work.
     note: (step) => void ports.diagnostics?.finish(step).catch(() => undefined),
     reopened,
-    tell: (thread, words) => store.steer(thread, words, undefined, "app"),
+    tell: tellFromApp,
     stopAgent: (thread) => void store.stop(thread),
     adopt: (app) => environment.adopt(app),
     // Not the server row's Stop: while the app is made there is no server yet.
@@ -2158,7 +2401,8 @@ export function createStore(ports: Ports) {
     archive: (app) => environment.archive(app),
     openPage: async (app, port, fresh, front) => {
       if (state.browser.support?.available !== true) return environment.open(app);
-      await browsers.openApp(app, port, fresh, front);
+      const owner = Object.values(state.requests).find((request) => request.finish?.app === app || request.candidate?.app === app);
+      await browsers.openApp(app, port, fresh, front, owner?.id);
     },
     closePage: (thread, tab) => browsers.close(thread, tab),
     look: async (app, port) => (state.browser.support?.available === true && ports.browser ? parsePage(await ports.browser.checkPage(app, port)) : null),
@@ -2184,10 +2428,12 @@ export function createStore(ports: Ports) {
     },
     steer: (thread, text) => store.steer(thread, text, undefined, "app"),
   });
+  /** A request is put away or removed: its app's tab goes, and its agents' own. Publishing leaves them open. */
+  const closeApps = (id: string) => browsers.closeApps([id, ...(state.requests[id]?.lanes ?? []).map((lane) => lane.threadId)]);
   const workspaces = createWorkspaces(ports, () => state, (change) => set({ workspaces: { ...state.workspaces, ...change } }), failureOf, {
     save,
     stopServer: (thread) => environment.stop(thread),
-    closeApp: (id) => apps.archive(id),
+    closeApp: (id) => { closeApps(id); return apps.archive(id); },
     leave: (id) => { if (state.view.kind === "thread" && state.view.id === id) display({ kind: "new" }); },
     bringBack: (id, threads) => bringBack(id, threads),
     keepUsage,
@@ -2220,7 +2466,7 @@ export function createStore(ports: Ports) {
   });
   const newProject = createNewProject(ports, () => state.newProject, (sheet) => set({ newProject: sheet }), failureOf, {
     added(project) {
-      set((current) => ({ projects: current.projects.some((p) => p.id === project.id) ? current.projects : [...current.projects, project], banner: null }));
+      listed(project);
       void store.loadTeams();
     },
     land(project) {
@@ -2504,24 +2750,30 @@ export function createStore(ports: Ports) {
       const saved = answer.saved && typeof answer.saved === "object" ? (answer.saved as Record<string, unknown>) : {};
       const requests = (Array.isArray(saved.requests) ? saved.requests : []).flatMap((raw) => {
         const request = parseSaved(raw, now);
-        return request && !state.requests[request.id] ? [reconcileRequest(request, statuses, quit)] : [];
+        // Nobody is at what a review found any more: how it stands says so.
+        return request && !state.requests[request.id] ? [atRest(reconcileRequest(request, statuses, quit), now)] : [];
       });
       const orphans = (Array.isArray(answer.orphans) ? answer.orphans : []).flatMap((raw) => {
         const listed = parseListed(raw);
         return listed && !state.requests[listed.thread] && !requests.some((r) => r.id === listed.thread) ? [orphanRequest(listed, now, quit)] : [];
       });
-      const restoredRequests = [...orphans, ...requests];
+      // A folder the person took out of Vix Code took its conversations with it (Rust remembers which).
+      const removed = new Set(Array.isArray(answer.removed) ? answer.removed : []);
+      const away = (request: Request) => !request.cloud && removed.has(request.projectId) && !state.projects.some(({ id }) => id === request.projectId);
+      const all = [...orphans, ...requests];
+      const restoredRequests = all.filter((request) => !away(request));
       for (const request of restoredRequests) save(request);
       const selected = typeof saved.selected === "string" && restoredRequests.some((r) => r.id === saved.selected) ? saved.selected : null;
       set({
-        ships: { ...pausedShips(restoredRequests), ...state.ships },
+        ships: { ...pausedShips(all), ...state.ships },
+        removedRequests: all.filter(away),
         order: [...state.order, ...restoredRequests.map((r) => r.id)],
         // Opening where the window was is not a step the person took: nothing to go back to.
         ...(selected && state.view.kind === "new" ? { view: { kind: "thread" as const, id: selected }, history: state.history } : {}),
         ...(answer.setAside === true ? { banner: "Vix Code couldn’t read its saved requests, so it set that file aside and started fresh." } : {}),
       });
       restored = true;
-      persisted = { ships: state.ships, requests: state.requests, order: state.order, view: state.view };
+      persisted = { ships: state.ships, requests: state.requests, removedRequests: state.removedRequests, order: state.order, view: state.view };
       void restoreEnvironments(statuses);
       // Cloud lanes go back to being watched; local lanes' checkpoints are read again.
       const call = state.account?.signedIn && !state.localOnly ? ports.sharing : undefined;
@@ -2572,6 +2824,13 @@ export function createStore(ports: Ports) {
       trying.delete(lane.threadId);
     },
 
+    /** The person decides about something a review found: it stays as it is, or it is to be put right. */
+    async decideFinding(id: string, finding: string, how: "leave" | "fix") {
+      await apps.decided(id, (request) => decided(request, finding, how, ports.now()));
+      const now = state.requests[id];
+      if (now) await launch(now);
+    },
+
     /** The person goes on without an agent that failed or was stopped (`leftOut`): who waited for it starts, and the others'
      *  work is put together. */
     goOnWithout(id: string, laneID: string) {
@@ -2620,6 +2879,7 @@ export function createStore(ports: Ports) {
       const words = text.trim();
       if (!words || state.messaging?.id !== id || state.messaging.busy) return;
       set({ messaging: { id, busy: true, failed: null } });
+      await store.writesMore(id);
       const failed = await store.tellAll(id, words, threads);
       set({ messaging: failed.length ? { id, busy: false, failed } : null });
     },
@@ -2658,7 +2918,8 @@ export function createStore(ports: Ports) {
     /** What the person writes in the conversation itself, to nobody in particular. Once everything before it is done it's a
      *  message of its own (model/exchange.ts): it is planned like the first one, from the work as it is now. While that plan
      *  is made it adds to it. False when it has to go to an agent. */
-    async reply(id: string, text: string, attachments?: Attachment[]): Promise<boolean> {
+    async reply(id: string, text: string, attachments?: Attachment[], asked = false): Promise<boolean> {
+      if (!asked && lookups.has(id)) await lookedUp(id);
       const request = state.requests[id], words = text.trim();
       if (!request || !words || !takesReply(request)) return false;
       const files = [...(request.attachments ?? []), ...(attachments ?? [])];
@@ -2673,15 +2934,31 @@ export function createStore(ports: Ports) {
       }
       // What is being checked is of the work before this message.
       const cut = making(request.finish);
+      if (cut && !asked && answersAsides(request, words, attachments)) {
+        // A question about work that is being checked: that goes on, unless there is more to it.
+        void askAside(id, words, lanesNow(request).filter(({ thread, cloud, leftOut, rechecks }) => thread && !cloud && !leftOut && !rechecks).map(({ threadId }) => threadId));
+        return true;
+      }
       if (cut) void apps.stop(id);
       const before = state.requests[id]!, [only, ...others] = before.lanes;
       const plans = laneFeature(state.engine, "planFollowUps") && laneFeature(state.engine, "planHere") && requestAgentChoice(before).agent === DEFAULT_AGENT;
       // One agent's own conversation goes on with it when nobody here can tell whether the message takes more.
       if (!plans && only && !others.length) return store.steer(only.threadId, words, attachments);
       const next = nextExchange(before, { words, attachments, now: ports.now(), cut });
+      if (cut) undone.delete(id); else undone.set(id, before);
       save(next);
       void askPlanner(next);
       return true;
+    },
+
+    /** What the person writes to everyone at work. A question that what is known of the work answers is answered at once, and
+     *  nobody is interrupted; everything else goes to the agents (`tellAll`). The ones it didn't reach. */
+    async askOrTell(id: string, text: string, threads: string[], attached?: Attachment[]): Promise<string[]> {
+      if (lookups.has(id)) await lookedUp(id);
+      const request = state.requests[id], words = text.trim();
+      if (!request || !threads.length || !answersAsides(request, words, attached)) return store.tellAll(id, text, threads, attached);
+      void askAside(id, words, threads);
+      return [];
     },
 
     /** Pin a lane to the top of its request's lanes, or unpin it. */
@@ -2744,6 +3021,7 @@ export function createStore(ports: Ports) {
       }
       planWatches.get(request.id)?.dispose();
       planWatches.delete(request.id);
+      closeApps(request.id);
       void apps.forget(request.id);
       environment.cancel(request.id);
       // Its goal keeps the task's words; a team request stays in the goal, read from the team's list.
@@ -2777,23 +3055,26 @@ export function createStore(ports: Ports) {
       const words = text?.trim(), owner = owners.get(thread), request = owner && state.requests[owner];
       // A published request's publication as it was, for a turn the engine refused.
       const before = request && delivered(request.publication) && !request.publication!.followUp ? request.publication : undefined;
+      let anew = false;
       if (request) {
         if (request.publication?.status === "publishing") return false;
         // As for a message (`steer`): what is being checked, and what Review read, is of the work before this turn.
         if (making(request.finish)) void apps.stop(request.id);
         const lane = request.lanes.find((each) => each.threadId === thread);
-        if (request.publication && (!before || (lane && takesFollowUp(request, lane, followUpsHere(state.engine))))) readAnew(state.requests[request.id]!);
+        anew = !!request.publication && (!before || (!!lane && takesFollowUp(request, lane, followUpsHere(state.engine))));
       }
-      worksOn(thread, from ? undefined : words);
+      worksOn(thread, from ? undefined : words, undefined, anew);
       if (words) updateThread(thread, (t) => said(t, words, ports.now(), undefined, from));
+      const row = words ? state.threads[thread]?.items.at(-1)?.id : undefined;
       if (state.threads[thread]?.task?.status === "failed") updateThread(thread, (t) => ({ ...t, again: true }));
       try {
         await takeUp(thread, words || undefined);
         countAgain(thread);
         return true;
       } catch (error) {
-        updateThread(thread, ({ again: _again, ...t }) => refusedTurn(t, error));
+        updateThread(thread, ({ again: _again, ...t }) => refusedTurn(unheard(t, row), error));
         unfollow(owner, before);
+        if (owner && !from) void apps.settled(owner);
         return false;
       }
     },
@@ -2998,6 +3279,12 @@ export function createStore(ports: Ports) {
     },
 
     async publish(id: string, round?: { url: string; head: string }) {
+      // A pull request that was merged or closed meanwhile takes nothing more: the person reads what goes out instead of it first.
+      const { publication: last } = state.requests[id] ?? {};
+      if (!round && last?.status === "ready" && last.pullRequest && laneFeature(state.engine, "collab1")) {
+        await checkPublish(id);
+        if (state.requests[id]?.publication?.replaces) return;
+      }
       const request = state.requests[id];
       const publication = request?.publication;
       // Nor while the person's next message is planned: what comes of it belongs to the same work.
@@ -3020,8 +3307,10 @@ export function createStore(ports: Ports) {
         const note = delivered(publication) && !publication.truncated && Array.from(roundNote(request, turnsOf(request), (publication.files ?? []).map((file) => file.path))).slice(0, 20_000).join("");
         const text = { title: title.trim(), body, draft, ...(note && { note }) };
         // Without a base the call is the one an older engine always had.
-        const made = publishedAs(await (round ? ports.publishing.publish(threads, text, base, round) : base === undefined
-          ? ports.publishing.publish(threads, text) : ports.publishing.publish(threads, text, base)));
+        const { replaced, ...answer } = await (round ? ports.publishing.publish(threads, text, base, round) : base === undefined
+          ? ports.publishing.publish(threads, text) : ports.publishing.publish(threads, text, base));
+        const made = publishedAs(answer);
+        if (replaced && !publication.replaces) set({ banner: `#${replaced.number} was ${replaced.state} in the meantime, so this went out as a new pull request.` });
         updatePublication(id, { ...made, status: "published", at: ports.now(), followUp: undefined, merge: undefined, joins: undefined });
         // Keep it moving reads the pull request again now: its new commit ends the wait for the round.
         if (publication.followUp && made.pullRequest) ships.published(id, made.pullRequest.url, made.pullRequest.head);
@@ -3037,10 +3326,10 @@ export function createStore(ports: Ports) {
      * markers for the agent, and the next Publish commits the merge with two parents. Nothing is pushed here. Throws the
      * engine's own reason; then nothing changed.
      */
-    async updateBranch(id: string, base: string): Promise<BranchUpdate> {
+    async updateBranch(id: string, base?: string): Promise<BranchUpdate> {
       const request = state.requests[id];
       const publication = request?.publication;
-      if (!request || !ports.publishing?.updateBranch || !publication?.pullRequest || publication.status === "publishing" ||
+      if (!request || !ports.publishing?.updateBranch || !(publication?.pullRequest || publication?.replaces?.state === "merged") || publication.status === "publishing" ||
           !reviewable(request) || !updatesBranchHere(state.engine)) {
         throw { reason: "updateUnavailable", message: "This branch can’t be updated here now. Wait for its agents to finish, then try again." };
       }
@@ -3049,7 +3338,7 @@ export function createStore(ports: Ports) {
       if (answer.state === "merged") {
         // Ready to publish like any follow-up; its preflight says what the merge adds and which files are left.
         checks.delete(id);
-        updatePublication(id, { followUp: true, status: "published", error: undefined, reason: undefined, conflicts: undefined,
+        updatePublication(id, { ...(publication.pullRequest ? { followUp: true as const, status: "published" as const } : {}), error: undefined, reason: undefined, conflicts: undefined,
           files: undefined, truncated: undefined, preflight: undefined, merge: undefined });
         await checkPublish(id);
       }
@@ -3206,8 +3495,10 @@ export function createStore(ports: Ports) {
       if ((engine.state === "restarting" || engine.state === "stopped") && state.engine.state !== engine.state) {
         for (const id of Object.keys(state.threads)) updateThread(id, stoppedWithEngine);
         for (const request of Object.values(state.requests)) {
-          const lanes = request.lanes.map(holdIfStopped);
-          if (lanes.some((lane, index) => lane !== request.lanes[index])) save({ ...request, lanes });
+          const lanes = request.lanes.map(holdIfStopped), held = lanes.some((lane, index) => lane !== request.lanes[index]) ? { ...request, lanes } : request;
+          // Nobody is at what a review found any more.
+          const next = settling(held) ? atRest(held, ports.now()) : held;
+          if (next !== request) save(next);
         }
         laneControls.engineStopped();
         replies.clear();
@@ -3237,7 +3528,7 @@ export function createStore(ports: Ports) {
       if (!ports.scratchProject) return;
       try {
         const project = await ports.scratchProject();
-        set((current) => ({ projects: current.projects.some((p) => p.id === project.id) ? current.projects : [...current.projects, project], banner: null }));
+        listed(project);
         store.pickProject(project.id);
       } catch (error) {
         set({ banner: failureOf(error).message });
@@ -3255,23 +3546,65 @@ export function createStore(ports: Ports) {
       }
     },
 
-    /** Forgets a project folder (the folder itself is untouched), then reads the list again. */
-    async removeProject(id: string) {
-      if (!ports.removeProject) return;
+    /** Remove Project: its confirmation first (removeProject.ts: what has to stop, what stays and what's forgotten). */
+    askRemoveProject(id: string) {
+      if (ports.removeProject && state.projects.some((project) => project.id === id)) set({ removingProject: { id, busy: false, error: null } });
+    },
+
+    cancelRemoveProject() {
+      if (!state.removingProject?.busy) set({ removingProject: null });
+    },
+
+    /** Takes the folder out of Vix Code: only the list and what's kept for it change, never the folder. Refused while
+     *  something of it works, read again here. True once it's out. */
+    async confirmRemoveProject(): Promise<boolean> {
+      const removing = state.removingProject;
+      if (!removing || removing.busy || !ports.removeProject) return false;
+      const { id } = removing, name = state.projects.find((project) => project.id === id)?.name ?? "The project";
+      const [first] = toStopFirst(id, state);
+      if (first) {
+        set({ removingProject: { ...removing, error: first } });
+        return false;
+      }
+      set({ removingProject: { id, busy: true, error: null } });
+      let problem: string | null = null;
       try {
         await ports.removeProject(id);
-        set({ projects: await ports.listProjects(), banner: null });
-        // Rust forgot the project's own setting with it, and took it from its group.
-        void store.loadRunWithoutAsking();
-        void store.loadProjectGroups();
+      } catch (error) {
+        problem = failureOf(error).message;
+      }
+      // The core can have taken it out and failed at something of it after that (a server that wouldn't stop): its list
+      // says which, and what's kept here for it goes either way.
+      const projects = await ports.listProjects().catch(() => problem ? state.projects : state.projects.filter((project) => project.id !== id));
+      if (projects.some((project) => project.id === id)) {
+        set({ removingProject: { id, busy: false, error: problem ?? `${name} couldn’t be removed. Try again.` } });
+        return false;
+      }
+      // What began while the core took it out: from here on nobody would see it.
+      const began = ofProject(Object.values(state.requests), id).filter(stillWorks);
+      for (const request of began) {
+        if (coordinatorActive(request)) void ports.coordinator?.stop(request.coordinator!.id, "stop").catch(() => undefined);
+        if (request.phase === "planning") store.cancelRequest(request.id);
+        for (const { threadId, thread } of agentsAtWork(request)) {
+          if (thread?.creating) void ports.workspaces?.cancelStart(threadId).catch(() => undefined);
+          void ports.stop(threadId).catch(() => undefined);
+        }
+      }
+      asOne(() => {
+        set({ projects, removingProject: null, banner: null });
+        putAside(id);
         prompts.forget(id);
         setTodos(forgetTodos(state.todos, id));
         setDiffNotes(forgetNotes(state.diffComments, id));
-        // A bot never keeps running in a folder the person took out of Vix Code.
-        await localBots.forgetProject(id);
-      } catch (error) {
-        set({ banner: failureOf(error).message });
-      }
+        const said = [problem ? `${name} was removed, but something of it may still run: ${problem}` : `${name} was removed.`, ...(began.length ? [stoppedWords(began)] : [])];
+        if (problem || began.length) set({ banner: said.join(" ") });
+      });
+      // Rust forgot the project's own setting with it, and took it from its group.
+      void store.loadRunWithoutAsking();
+      void store.loadProjectGroups();
+      // A bot never keeps reading a folder the person took out of Vix Code. One that's busy is waited for on its own.
+      void localBots.forgetProject(id);
+      return true;
     },
 
     async loadProjectGroups() {
@@ -4260,6 +4593,7 @@ export function createStore(ports: Ports) {
       const others = request.lanes.filter((lane) => lane.id !== laneId && lane.started && lane.thread && !lane.gone && !lane.cloud);
       const working = others.filter((lane) => lane.thread && (isRunning(lane.thread) || lane.thread.creating)).map((lane) => lane.name);
       if (working.length) return `Stop ${working.join(", ")} first: an agent is still working.`;
+      browsers.closeApps(others.map((lane) => lane.threadId));
       const archived: Record<string, ArchivedLane> = {};
       let problem: string | null = null;
       const kept = await keepUsage(others.map((lane) => lane.threadId));
@@ -4535,6 +4869,12 @@ export function createStore(ports: Ports) {
       }
       const id = idOf(params.thread);
       if (state.threads[id]?.cloud) return;
+      // A teammate's words can put an agent of a removed project to work again (one shared with a team), where nobody here
+      // would see it or answer what it asks.
+      if ((method === "thread.question" || (method === "thread.task" && !ENDED.has(String(params.status)))) && !owners.has(id) && state.removedRequests.some(({ lanes }) => lanes.some(({ threadId }) => threadId === id))) {
+        void ports.stop(id).catch(() => undefined);
+        return;
+      }
       if (method === "thread.team") {
         const owner = owners.get(id);
         const request = owner ? state.requests[owner] : undefined;
@@ -4609,7 +4949,7 @@ export function createStore(ports: Ports) {
       }
       if (method === "thread.task" && owners.has(id)) laneControls.taskChanged(id);
       // A turn that ended in the middle of a message keeps what was already read of it.
-      if (method === "thread.failed" || (method === "thread.task" && ["needsReview", "complete", "failed", "stopped"].includes(String(params.status)))) {
+      if (method === "thread.failed" || (method === "thread.task" && ENDED.has(String(params.status)))) {
         const left = replies.end(id);
         if (left) updateThread(id, (thread) => apply(thread, "thread.activity", { kind: "narration", text: left, at: params.at }, now));
       }
@@ -4623,7 +4963,7 @@ export function createStore(ports: Ports) {
         if (before?.again && resuming.get(id) === "wanted" && method === "thread.task" && params.status === "failed") updateThread(id, (thread) => ({ ...thread, again: true }));
         const broke = method === "thread.task" && previousStatus !== "failed" && !before?.stopping && owner && ports.resume && laneFeature(state.engine, "retryFailed") && state.requests[owner]!.lanes.find((lane) => lane.threadId === id);
         if (broke && !broke.leftOut && !state.requests[owner]!.archived && !coordinatorActive(state.requests[owner]!) && triesAgain(broke)) {
-          updateThread(id, (thread) => ({ ...notice(thread, "info", `The agent broke off, so Vix Code is trying it once more. ${thread.task!.failure!.message}`.trim(), now), again: true }));
+          updateThread(id, (thread) => ({ ...notice(thread, "info", (thread.task!.failure!.code === "maxTurns" ? "It wasn’t done when its turns ran out, so it goes on from there once more." : `The agent broke off, so Vix Code is trying it once more. ${thread.task!.failure!.message}`.trim()), now), again: true }));
           save({ ...state.requests[owner]!, lanes: state.requests[owner]!.lanes.map((lane) => (lane.threadId === id ? { ...lane, retried: true } : lane)) });
           void tryOnceMore(id);
         }
@@ -4640,7 +4980,7 @@ export function createStore(ports: Ports) {
         // One that was just sent the person's next message isn't done: nothing is made of its work, and nobody starts on it.
         if (owner && !sent && (method === "thread.failed" || (method === "thread.task" && previousStatus !== params.status))) void apps.settled(owner);
         // What a turn changed is counted after it ended (model/exchange.ts `changedFor`).
-        if (owner && method === "thread.checkpoints" && state.requests[owner]!.exchanges) void apps.settled(owner);
+        if (owner && method === "thread.checkpoints" && (state.requests[owner]!.exchanges || settling(state.requests[owner]!))) void apps.settled(owner);
       });
       const request = owner && state.requests[owner];
       if (request && request.localTeam?.status === "shared" && (method === "thread.failed" ||
@@ -4773,6 +5113,17 @@ export function createStore(ports: Ports) {
       return request.id;
     },
 
+    /** The person writes more, whoever it is for: a question that is still looked up goes on first. */
+    async writesMore(id: string): Promise<void> {
+      if (lookups.has(id)) await lookedUp(id);
+    },
+    /** The person's own words to one agent. */
+    async say(thread: string, text: string, attachments?: Attachment[]): Promise<boolean> {
+      const owner = owners.get(thread);
+      if (owner) await store.writesMore(owner);
+      return store.steer(thread, text, attachments);
+    },
+
     /** `from`: a coordinator's queued words, sent by the lane's queue (model/coordinator.ts), shown as from it. `queued`: it
      *  waited for the agent's turn to end, so it belongs to what the agent was at. */
     async steer(thread: string, text: string, attachments?: Attachment[], from?: Sender, queued = false): Promise<boolean> {
@@ -4804,7 +5155,8 @@ export function createStore(ports: Ports) {
         if (refused) updateThread(thread, (t) => notice(t, "info", refused === WAITS_FOR_SUMMARY ? refused : QUEUE_REFUSAL_WORDS[refused as QueueRefusal], ports.now()));
         return !refused;
       }
-      if (lane && resumable(lane, laneFeature(state.engine, "plans2"))) {
+      // One that failed goes on with the person's words; Vix Code's own don't start it again.
+      if (lane && (resumable(lane, laneFeature(state.engine, "plans2")) || (from !== "app" && takesWordsAgain(lane, laneFeature(state.engine, "collab1"))))) {
         if (attached) {
           updateThread(thread, (t) => notice(t, "info", ATTACHMENT_WORDS.resume, ports.now()));
           return false;
@@ -4820,17 +5172,28 @@ export function createStore(ports: Ports) {
           // A published lane takes a follow-up only from an engine that adds it to the same pull request.
           if (!lane || !takesFollowUp(request, lane, followUpsHere(state.engine))) return false;
         }
-        readAnew(request);
       }
-      worksOn(thread, from || queued ? undefined : text, attached);
+      worksOn(thread, from || queued ? undefined : text, attached, !!published);
       updateThread(thread, (t) => said(t, agentText(text.trim(), from), ports.now(), attached, from));
+      const row = state.threads[thread]?.items.at(-1)?.id, at = ports.now();
       try {
-        await ports.steer(thread, text, attached && refsOf(attached));
+        await deliver(thread, text, attached && refsOf(attached));
         countAgain(thread);
         return true;
       } catch (error) {
-        updateThread(thread, (t) => refusedTurn(t, error));
+        // It takes no words until its turn ends: they wait for that, where the person sees them and can take them back.
+        if (failureOf(error).reason === "tooLate" && !attached && (from === "app" || !queueing.add(thread, text, from, from ? undefined : lookups.get(owner ?? "")?.at))) {
+          updateThread(thread, (t) => ({ ...t, items: t.items.filter(({ id }) => id !== row) }));
+          // Whoever sent one of Vix Code's own sends it again.
+          if (from === "app") return false;
+          // The turn ended while the engine said so: nothing else would send them now.
+          if ((state.threads[thread]?.turnEndedAt ?? 0) >= at) queueing.settled(thread);
+          return true;
+        }
+        updateThread(thread, (t) => refusedTurn(unheard(t, row), error));
         unfollow(owner, before);
+        // What waited behind the person's words (a finding for this agent) goes on without them.
+        if (owner && !from) void apps.settled(owner);
         return false;
       }
     },

@@ -3,7 +3,7 @@ import { test } from "node:test";
 
 import { laneRows } from "../src/model/findInLane.ts";
 import type { ChatItem } from "../src/model/thread.ts";
-import { turnModel, workGroups, workLine } from "../src/model/turnWork.ts";
+import { answerAt, foldedRows, stepUnderWay, turnModel, workGroups, workLine } from "../src/model/turnWork.ts";
 
 const you = (id: string): ChatItem => ({ kind: "you", id, text: "do it" });
 const agent = (id: string, at?: number): ChatItem => ({ kind: "agent", id, text: "ok", ...(at === undefined ? {} : { at }) });
@@ -92,4 +92,58 @@ test("a finished turn names the model that answered in it, never another turn's"
   assert.equal(turnModel(groups[1]!, runs.slice(0, 2)), null, "not read yet: nothing is said rather than the turn before's");
   assert.equal(turnModel(groups[0]!, undefined), null);
   assert.equal(turnModel(workGroups(rows.slice(0, 1), true)[0]!, runs), null, "still working");
+});
+
+// MARK: - What a closed turn leaves
+
+const notice = (id: string, tone: "failed" | "info"): ChatItem => ({ kind: "notice", id, tone, text: tone });
+const answered = (id: string): ChatItem => ({ kind: "question", id, summary: "Run npm install", resolved: true }) as ChatItem;
+/** The rows that stand while every turn is closed. */
+function left(items: ChatItem[], active: boolean, how: { earlier?: boolean; writing?: boolean } = {}): string[] {
+  const rows = laneRows([you("0"), ...items], true);
+  const folded = new Set([...foldedRows(rows, workGroups(rows, active), how).values()].flat());
+  return rows.filter((_, index) => !folded.has(index)).map((row) => row.kind + row.id);
+}
+
+test("a closed turn leaves the agent's newest words, whether it runs, ended or is of an earlier message", () => {
+  const items = [agent("a1", 1), tool("r1", "Read a.ts", 2, 1), agent("a2", 3), tool("t1", "Run npm test", 4)];
+  assert.deepEqual(left(items, true), ["agenta2"]);
+  const ended = [...items.slice(0, 3), tool("t1", "Run npm test", 4, 5), agent("a3", 10), turn(1, 11)];
+  assert.deepEqual(left(ended, false), ["agenta3", "turnt:turn:1"], "they are its answer in the end");
+  assert.deepEqual(left(ended, false, { earlier: true }), ["agenta3", "turnt:turn:1"]);
+  assert.deepEqual(left([tool("r1", "Read a.ts", 2, 1), tool("t1", "Run npm test", 4)], true), [], "nothing said yet: the line says the step");
+});
+
+test("each turn of a message closes on its own, and the person's words between them stay", () => {
+  const items = [agent("a1", 1), tool("r1", "Read a.ts", 2, 1), agent("a2", 3), turn(1, 4), you("y1"), agent("a3", 5), tool("r2", "Read b.ts", 6, 1), agent("a4", 7), turn(2, 8)];
+  assert.deepEqual(left(items, false), ["agenta2", "turnt:turn:1", "youy1", "agenta4", "turnt:turn:2"]);
+});
+
+test("what went wrong always stays; passing news stays while its message is the newest, and an answered question goes", () => {
+  const items = [agent("a1", 1), notice("n1", "info"), tool("r1", "Read a.ts", 2, 1), answered("q1"), notice("n2", "failed"), agent("a2", 3), turn(1, 4)];
+  assert.deepEqual(left(items, false), ["noticen1", "noticen2", "agenta2", "turnt:turn:1"]);
+  assert.deepEqual(left(items, false, { earlier: true }), ["noticen2", "agenta2", "turnt:turn:1"]);
+});
+
+test("while its next words are written, the ones before them go too; a turn that ended keeps its answer", () => {
+  const items = [agent("a1", 1), turn(1, 2), you("y1"), agent("a2", 3), tool("r1", "Read a.ts", 4, 1)];
+  assert.deepEqual(left(items, true, { writing: true }), ["agenta1", "turnt:turn:1", "youy1"]);
+});
+
+test("beside a closed turn stands the step under way, or the last one taken, never a denied one", () => {
+  const at = (...items: ChatItem[]) => stepUnderWay(laneRows([you("0"), ...items], true).at(-1));
+  const back = (id: string, summary: string, more: object = {}): ChatItem => ({ ...tool(id, summary, 1, 1), succeeded: true, ...more }) as ChatItem;
+  assert.equal(at(back("r1", "Read a.ts"), tool("t1", "Run npm test", 2)), "Running the tests");
+  assert.equal(at(back("r1", "Read a.ts"), back("t1", "Run npm test")), "Ran the tests", "not all it did, only the last of it");
+  assert.equal(at(tool("t1", "Run npm test", 2), agent("a1", 3)), null, "its words stand under the line");
+  assert.equal(at(back("t1", "Run npm test", { succeeded: undefined, allowed: false })), null);
+  assert.equal(at(), null);
+});
+
+test("an answer is looked for in its own turn only, and a turn counts what was refused in it", () => {
+  const long = (id: string): ChatItem => ({ kind: "agent", id, text: "x".repeat(200) });
+  const rows = laneRows([you("0"), long("a1"), turn(1), agent("a2"), turn(2), you("y"), { ...tool("d", "Run a"), allowed: false } as ChatItem, tool("r", "Read a", 1, 1)], true);
+  assert.equal(answerAt(rows, 4), 2, "not the long words of the turn before");
+  assert.equal(answerAt(rows), -1, "nothing was said since the person wrote");
+  assert.deepEqual(workGroups(rows, false).map(({ denied }) => denied), [0, 0, 1]);
 });

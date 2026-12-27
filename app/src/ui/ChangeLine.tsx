@@ -5,12 +5,14 @@ import { useEffect, useState } from "react";
 import { proof as engineProof } from "../ipc.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { serverControls, whyItFailed } from "../model/environment.ts";
-import { finishOf, isOver, making, passSays, report, together } from "../model/finish.ts";
+import { exchangeAt } from "../model/exchange.ts";
+import { finishOf, heldByReview, isOver, making, passSays, report, together } from "../model/finish.ts";
 import { checksWord, oneChange } from "../model/oneChange.ts";
 import { parseProof, type Proof } from "../model/proof.ts";
 import { writers } from "../model/publication.ts";
 import { summariseRequest, type Request } from "../model/request.ts";
 import { wrapUp } from "../model/wrapUp.ts";
+import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { tryAgentsApp } from "./Environment.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useAppeared } from "./motion.ts";
@@ -65,11 +67,12 @@ export function ChangeLine({ request, view, past, said: before, onReview, waits 
   const pass = !past && whole?.passWords ? passSays(view) : undefined;
   return (
     <li className={`message ${entering ? "animate-vx-enter" : ""}`} data-key={row}>
-      {said && <>
+      {said && <div className={COPYABLE}>
         <Voice at={view.updatedAt} />
-        <p className="talk-words whitespace-pre-line"><strong className="font-semibold">{said.lead}</strong> {said.words}</p>
+        <p className="selectable talk-words whitespace-pre-line"><strong className="font-semibold">{said.lead}</strong> {said.words}</p>
         {pass && <Markdown className="selectable md-talk mt-2 text-fg-secondary" text={pass} />}
-      </>}
+        <CopyMessage text={[`${said.lead} ${said.words}`, pass].filter(Boolean).join("\n\n")} always={!past} />
+      </div>}
       {(waits || onReview) && <div aria-live="off" data-find-skip="" className={said ? "mt-3" : undefined}>{waits ? (
         <div className="flex gap-2" title="Vix Code is working on your newest message">
           {(!!request.candidate || !!request.app) && <Button disabled><ExternalLink size={14} aria-hidden />Try it</Button>}
@@ -82,9 +85,10 @@ export function ChangeLine({ request, view, past, said: before, onReview, waits 
         </button>
         {open && <ul className="mt-2 mb-1 flex flex-col gap-4 pl-5 animate-vx-fade">
           {parts.filter(({ lane }) => !pass || lane !== view.finish?.by).map((part) => (
-            <li key={part.lane} className="min-w-0">
+            <li key={part.lane} className={`min-w-0 ${COPYABLE}`}>
               <button type="button" title="Open this agent’s work" className="font-semibold hover:underline" onClick={() => rightPanel.openAgent(store, request.id, part.lane)}>{part.name}</button>
               <Markdown className="selectable md-talk mt-0.5 text-fg-secondary" text={part.text} />
+              <CopyMessage text={part.whole} />
             </li>
           ))}
         </ul>}
@@ -106,7 +110,8 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
   const own = writers(request).at(-1)?.threadId;
   const id = several ? finish?.app : own;
   const env = id ? environments.lanes[id] : undefined;
-  const stuck = finish?.phase === "needsYou" || finish?.phase === "failed";
+  // What a review found is decided where it is listed: the checks have nothing to try again.
+  const stuck = (finish?.phase === "needsYou" && !heldByReview(exchangeAt(request))) || finish?.phase === "failed";
   // One that couldn't be put together, or has nothing to start, isn't offered; nor is one made for work that is out or put away.
   const over = several && isOver(request);
   const has = several ? !over && (stuck ? !!finish.started : finish?.server !== false) : request.app || !!env?.configured || proofs.some((proof) => proof?.app);

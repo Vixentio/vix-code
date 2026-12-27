@@ -49,6 +49,7 @@ function three(options: { run?: (() => Answer | Promise<Answer>)[]; features?: R
       start: (id) => { calls.push(`start ${state.requests[id]!.lanes.at(-1)!.name}`); },
       tell: async (thread, words) => { calls.push(`tell ${thread}`); told.push(words); return true; },
       stopAgent: (thread) => { calls.push(`stop agent ${thread}`); },
+      reviewed: () => false, now: () => 3,
       note: (step) => { steps.push(step); }, reopened: (request) => ({ ...request, publication: undefined }), adopt: () => undefined, stop: async (app) => { calls.push(`stop ${app}`); }, archive: async (app) => { calls.push(`archive ${app}`); },
       openPage: async (app, port, fresh, front) => { calls.push(`${front ? "open" : "refresh"} ${app} ${port}${fresh ? " fresh" : ""}`); }, closePage: async (thread, tab) => { calls.push(`close ${thread} ${tab}`); },
       look: async () => { const pages = options.page ?? [GOOD]; return pages[Math.min(looks++, pages.length - 1)]!; },

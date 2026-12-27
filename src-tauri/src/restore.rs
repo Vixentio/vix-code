@@ -702,6 +702,8 @@ pub(crate) async fn requests_restore(
     answer["setAside"] = json!(loaded.set_aside);
     answer["quit"] = json!(loaded.quit);
     answer["engine"] = json!(listed.is_some());
+    // Whose conversations the window leaves out of its lists until their folder is added again.
+    answer["removed"] = json!(state.projects.removed());
     Ok(answer)
 }
 

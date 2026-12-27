@@ -101,7 +101,7 @@ test("the verb says only what happened", () => {
 
 test("only a check's own ending says it passed", () => {
   for (const command of ["pnpm typecheck", "npm test -w app", "cd app && npx vitest run", "cargo clippy", "go vet ./...", "tsc --noEmit"]) assert.ok(isCheck(command), command);
-  for (const command of ["npm test | tail -5", "npm test || true", "npm test; echo done", "npm test &", "mkdir build", "cat tests/a.ts", "npm install", "npm test && git status"]) assert.ok(!isCheck(command), command);
+  for (const command of ["npm test | tail -5", "npm test || true", "npm test; echo done", "npm test &", "mkdir build", "cat tests/a.ts", "npm install", "npm install --save-dev vitest", "npm view vitest version", "yarn add jest", "python3 -m pip install pytest", "uv add ruff", "npm test && git status"]) assert.ok(!isCheck(command), command);
 });
 
 test("a turn's counts stand on the file's last row, and only for files the turn recorded", () => {

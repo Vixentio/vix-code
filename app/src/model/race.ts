@@ -67,17 +67,16 @@ export function racing(request: Pick<Request, "race">): boolean {
   return !!request.race && !request.race.winner;
 }
 
-/** The lanes that count for Review and Publish: a decided race's winner alone, else every lane but a final pass that
- *  didn't get done or was replaced. */
-export function contenders(request: Pick<Request, "race" | "lanes">): Lane[] {
-  const winner = request.race?.winner;
-  return winner ? request.lanes.filter((lane) => lane.id === winner) : request.lanes.filter((lane) => !setAside(lane));
-}
+/** One of those that did the same work. The person's later messages have agents of their own, which build on the winner's. */
+export const raced = (request: Pick<Request, "race">, lane: Pick<Lane, "exchange">): boolean => !!request.race && !lane.exchange;
 
 /** A race lane the person didn't pick. */
-export function raceLoser(request: Pick<Request, "race">, lane: Pick<Lane, "id">): boolean {
-  return !!request.race?.winner && request.race.winner !== lane.id;
-}
+export const raceLoser = (request: Pick<Request, "race">, lane: Pick<Lane, "id" | "exchange">): boolean => raced(request, lane) && !!request.race!.winner && request.race!.winner !== lane.id;
+
+/** The lanes that count for Review and Publish: of a decided race its winner alone, and every other lane but a final pass
+ *  that didn't get done or was replaced. */
+export const contenders = (request: Pick<Request, "race" | "lanes">): Lane[] =>
+  request.lanes.filter((lane) => (raced(request, lane) && request.race!.winner ? lane.id === request.race!.winner : !setAside(lane)));
 
 const settled = (thread: Thread | null) => !!thread && !thread.creating && !isRunning(thread);
 

@@ -5,6 +5,7 @@
 
 import type { Lane, Request } from "./request.ts";
 import { isRunning } from "./thread.ts";
+import { raced, raceLoser } from "./race.ts";
 
 type Row = Record<string, unknown>;
 const uuid = (value: unknown) => (typeof value === "string" && /^[a-f\d]{8}(-[a-f\d]{4}){3}-[a-f\d]{12}$/i.test(value) ? value.toLowerCase() : null);
@@ -72,7 +73,7 @@ export interface OverlapLine {
 function holdsChange(request: Request, lane: Lane): boolean {
   const { thread } = lane;
   if (!thread || thread.cloud || lane.gone || request.archived || request.publication?.pullRequest || !thread.written.length) return false;
-  if (request.race?.winner && request.race.winner !== lane.id) return false;
+  if (raceLoser(request, lane)) return false;
   if (isRunning(thread)) return true;
   const { task } = thread;
   // Accepted elsewhere, or it ended with nothing changed: there is nothing left to collide with.
@@ -81,7 +82,7 @@ function holdsChange(request: Request, lane: Lane): boolean {
 
 /** Lanes of one request that share files by design: racing the same words, or one starting from the other's result. */
 function related(request: Request, lane: Lane, other: Lane): boolean {
-  if (request.race) return true;
+  if (raced(request, lane) && raced(request, other)) return true;
   const upstream = (from: Lane, to: Lane, seen = new Set<string>()): boolean => from.dependsOnLaneIds.some((id) => {
     if (id === to.id) return true;
     if (seen.has(id)) return false;

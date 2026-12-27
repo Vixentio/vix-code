@@ -218,6 +218,11 @@ export function createTerminalSessions(port: TerminalPort) {
     setLane(item.lane, { tabs, active, split: show === "split" && active !== item.id ? item.id : current.split === active ? null : current.split });
     flushEarly(item.id);
   }
+  function drop(gone: (page: TerminalPage) => boolean) {
+    for (const page of pages.filter(gone)) for (const item of lane(page.id).tabs) forget(item.id);
+    pages = pages.filter((page) => !gone(page));
+    notify();
+  }
   /** Takes a tab out of the window (the one beside it or a neighbour is shown); false when there was none. */
   function forget(id: string): boolean {
     const owner = laneOf.get(id);
@@ -625,12 +630,9 @@ export function createTerminalSessions(port: TerminalPort) {
       lanes.delete(page);
     },
     /** A machine was taken off the list: the core closed its terminals, so they leave the window too. */
-    dropMachine(machine: string) {
-      const gone = pages.filter((page) => page.machine === machine);
-      for (const page of gone) for (const item of lane(page.id).tabs) forget(item.id);
-      pages = pages.filter((page) => page.machine !== machine);
-      notify();
-    },
+    dropMachine(machine: string) { drop((page) => page.machine === machine); },
+    /** Its terminals ended with a project that was taken out of Vix Code: their tabs go. */
+    dropProject(project: string) { drop((page) => page.project === project); },
     /** The person closes a project terminal: every shell in it, asking first while something runs. */
     async closePage(page: string) {
       await load(page);

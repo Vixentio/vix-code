@@ -379,7 +379,7 @@ fn allowlisted_restart(raw: Option<&str>) -> &'static str {
 }
 
 fn available_capabilities(features: &Features) -> Vec<&'static str> {
-    let items: [(&'static str, Availability); 49] = [
+    let items: [(&'static str, Availability); 50] = [
         ("hosting", features.hosting),
         ("publish", features.publish),
         ("move", features.moving),
@@ -429,6 +429,7 @@ fn available_capabilities(features: &Features) -> Vec<&'static str> {
         ("planHere", features.plan_here),
         ("planFollowUps", features.plan_follow_ups),
         ("sessionSearch", features.session_search),
+        ("collab1", features.collab1),
     ];
     items
         .into_iter()

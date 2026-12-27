@@ -25,6 +25,7 @@ import { usage } from "./usageRead.ts";
 import type { Store } from "../store.ts";
 import { terminalSessions } from "../terminal/live.ts";
 import { signsInHere } from "../terminal/presets.ts";
+import { withRemoved } from "../removeProject.ts";
 import { useStore } from "./useStore.ts";
 
 const SignInTerminal = lazy(() => import("./SignInTerminal.tsx"));
@@ -42,8 +43,8 @@ export function AiAccounts() {
     void usage.load();
   }, [word, ready]);
   const now = read.loadedAt ?? 0;
-  const windows = useMemo(() => read.loadedAt === null ? [] : agentsInWindow(localUsage(Object.values(state.requests), read.lanes, "month", now)),
-    [state.requests, read.lanes, read.loadedAt, now]);
+  const windows = useMemo(() => read.loadedAt === null ? [] : agentsInWindow(localUsage(Object.values(withRemoved(state)), read.lanes, "month", now)),
+    [state.requests, state.removedRequests, read.lanes, read.loadedAt, now]);
   const rows = accountRows(agents, { loaded: read.loadedAt !== null, engine: read.engine ?? "unknown", windows });
   return (
     <SettingsPage title="AI accounts" description="The sign-in each agent uses, and what it reported this month."

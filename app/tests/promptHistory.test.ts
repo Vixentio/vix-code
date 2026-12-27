@@ -95,13 +95,13 @@ const project: Project = { id: "p1", name: "Shop", root: "/shop" };
 
 function ports(change: Partial<Ports> = {}): Ports & { kept: Map<string, string> } {
   const kept = new Map<string, string>();
-  let id = 0;
+  let id = 0, projects = [project];
   return {
     kept,
     preferences: { getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => { kept.set(key, value); } },
     accountState: async () => ({ signedIn: true, userId: "u1", email: null }), signOut: async () => {},
-    engineStatus: async () => ({ state: "ready", message: null }), listProjects: async () => [project],
-    removeProject: async () => {}, workList: async () => ({ work: [] }),
+    engineStatus: async () => ({ state: "ready", message: null }), listProjects: async () => projects,
+    removeProject: async (gone: string) => { projects = projects.filter((each) => each.id !== gone); }, workList: async () => ({ work: [] }),
     planRequest: async () => ({ interactionId: "i", model: null, promptVersion: null, redactedSecrets: 0, proposal: { status: "one_agent", summary: "One.", agents: [] } }),
     start: async () => ({}), answer: async () => ({}), approvePlan: async () => ({}), steer: async () => ({}), stop: async () => ({}),
     newID: () => `00000000-0000-4000-8000-${String(++id).padStart(12, "0")}`, now: () => ++id, ...change,
@@ -136,8 +136,10 @@ test("a request the secret check stopped, here or at the planner, is forgotten",
 });
 
 test("a removed project takes its history with it", async () => {
-  const store = createStore(ports({ listProjects: async () => [] }));
+  const store = createStore(ports());
+  await store.load();
   store.prompts.remember("p1", "Fix it");
-  await store.removeProject("p1");
+  store.askRemoveProject("p1");
+  assert.equal(await store.confirmRemoveProject(), true);
   assert.deepEqual(store.get().prompts, {});
 });

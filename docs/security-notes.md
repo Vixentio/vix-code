@@ -2133,11 +2133,18 @@ with them.
 - A file the agent made itself in this task goes without a question (0.2.1): one that wasn't there when the task began, that the
   person never changed, and that no file of the project was moved into. A command that also moves something asks, and so does
   everything after Vix Code was restarted, as it can't tell anymore. Whole folders and wildcards are refused as before.
+- A file that isn't there goes without a question too (after 0.2.3), when that's certain: nothing has the name, a broken link
+  included, the agent said which folder it's in and didn't leave it, and nothing before it in the command could have made the file.
+  `cd "$PWD"` counts as staying in the same folder. Anything less sure asks as before.
 - This rests on the sandbox, not on reading the command: the agent and everything it starts can't read keys, sign-ins or `.env`
   files, and can't write outside its copy. Where the sandbox isn't on, Auto asks as before. Requests from teammates on a hosted
   Mac ask as before.
 - A project whose file names no dev command starts the `dev` script of the lane's own `package.json`, for the agent and the person.
   It runs in the same sandbox, on the lane's own port, and gets none of the team's or the person's variables. A file that names a
   command still needs the person's approval of exactly that file.
+- The combined app's own tests may listen on any port (0.3.0). Tests often start a small server on a free one, and one that was
+  refused waited until its time was up and then read as failed. While they run, such a server may be reachable from the local
+  network. Only the test command has this: the dev server, the type check, the build and the setup keep the lane's ports, and so do
+  the tests where an agent works without asking.
 - Run on a shell block of an agent's message types it into the lane's terminal, outside the sandbox, as if the person had pasted it.
   The click is the approval. A block with a hidden character has no Run.

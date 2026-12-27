@@ -195,6 +195,7 @@ impl Inside {
     }
 
     /// A strip tab's page, or a lane's one tab.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn shows(&self, thread: Uuid, tab: u64) -> bool {
         let pages = self.pages.lock().unwrap();
         [None, Some(tab)]
@@ -286,6 +287,7 @@ pub(crate) fn is_inside(app: &AppHandle, thread: Uuid) -> bool {
 }
 
 /// The main window draws the tab's page now.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn is_shown(app: &AppHandle, thread: Uuid, tab: u64) -> bool {
     app.try_state::<Arc<Inside>>().is_some_and(|inside| inside.shows(thread, tab))
 }

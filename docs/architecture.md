@@ -78,15 +78,32 @@ Some parts of the webview are shared by every screen:
   never checked. A final pass that ended with a question gets the answer, and goes on with it when it was stopped. Checks
   that a question cut short go on after it.
 
+  Whoever starts later is told who did what in the agents' own words, and every review finding as it stands, bounded and
+  marked as reports, never as instructions. A question that this answers is answered at once by the planner and is no
+  message of the request: it is an **aside** (`model/asides.ts`), so the work before it, its app and its review stay as
+  they were. While agents work, one or several, a question is tried the same way first (`askOrTell`), from each one's newest
+  step and the files it changed so far as well (`soFarNow`); it stands where it was asked and doesn't end the agent's turn
+  (`placeAsides`). Without a question mark only words in the order of a question are tried so (`mayAsk`): what tells an
+  agent to do something waits for nothing. Only one the record can't answer goes on (`passOn`): to those at work, to
+  everyone when only a reviewer is, never to one the person stopped meanwhile, and before anything the person wrote since,
+  in whichever box (`say`, `writesMore`). If nobody is there to take it, it stays where it stands and says so.
+
+  A message the engine refused stays in the conversation, marked (`refused`): it is no turn, so a finding that was sent
+  with it is the person's to decide, and the work goes on.
+
   While a message is planned nothing is made or published of the work before it. After Publish the same goes on, into the
-  same pull request. Requests in the cloud, a coordinator's, undecided races and requests over several projects go on as
+  same pull request; once that one was merged or closed, into a new one that has only what was made since (`replaces` in
+  the preflight's answer, `draftSince`). That is asked for once more right before publishing. What was made since and no
+  longer fits the newest base (`newestBaseConflict`) goes nowhere until the branch is updated. Review says what each message changed (`model/attribution.ts`), from the turns the
+  engine kept. Requests in the cloud, a coordinator's, undecided races and requests over several projects go on as
   before, with the agents they have.
 - **From agents that are done to finished work** (`model/finish.ts`, moved along by `finishedAppStore.ts`). Agents that
   stopped aren't a finished request. Once all of them are done, the engine puts their work together in one more copy,
   starts its server and runs the project's checks there; its page is opened out of sight. `Request.finish` holds where
   that is and what was found, and is saved with the request. What several agents changed at the same place, a failed check
   and what the plan says to try go to one more agent, the **final pass** (a lane with the responsibility `integrate`): at
-  most twice for one version of what the person asked, then the person is asked. It ends what it tried with a line for
+  most twice for one version of what the person asked, then the person is asked. It has 100 turns, and like any agent whose turns
+  ran out it goes on once from where it was. It ends what it tried with a line for
   each thing (`tried()` reads them), and one that doesn't work keeps the request from being ready. Packages that don't
   exist or don't go together are its to fix; ones that can't be installed for another reason never go to an agent. An app
   with no page at `/` isn't an error. How the app's pages fit a phone is measured, not asked of an agent
@@ -96,6 +113,20 @@ Some parts of the webview are shared by every screen:
   it began. The final pass belongs to the message it was started for: a later one is planned anew (above), and ends the
   checks under way; so do Publish and archiving, which also closes the finished app's copy (what was found stays said, and Try it makes the
   app again). Always Ask starts none of this by itself. The person's folder and branch aren't touched.
+- **What a review found** (`model/findings.ts`, moved along by `reviewStore.ts`). An agent that only reads among others that
+  write is a reviewer of theirs. Its report is read into findings, one by one, kept on its lane with every step they take.
+  A finding goes to whom the review names, else whose file it is, else whose part it is, in that agent's own conversation:
+  with its first words when it hasn't started, or once its turn ends. The agent looks first, and says of each that it is
+  fixed, doesn't hold, stays, or is the person's to decide. What would spoil the work, once it is said to be settled, gets
+  a second look by another agent; nothing smaller does. Without a second look that says it holds, the work isn't ready.
+  Each is tried at most twice, with four second looks a message, and an agent that ends without a line for what it had is
+  asked for that line once.
+  Only who waits for a review is held by what it found, and only by what would spoil the work. What nobody could settle
+  goes to the final pass, and after that it is the person's: the work isn't called ready before. They leave it, accept it
+  or have it fixed, with a button or in words (`decideFinding`, `questions`), and in Always Ask nothing is given out before that. Nothing is sent to an
+  agent the person stopped, nor for work that was published or put away.
+- **Words to an agent, once** (`deliver` in `store.ts`). Each has an id of its own (`collab1`): asked again after a silence,
+  the engine says that they are there. Ones that come too late for a turn wait in the agent's queue.
 - **The panel on the right** (`RequestPanel.tsx`). Several agents' tasks in a few plain groups, the agents with their
   program and place, and the files each changed (`model/requestTasks.ts`; `agentRow.ts` says what each is doing, from what
   the engine reported). An agent opens in the panel's own place (`AgentPane.tsx`), and Back or Escape returns to the

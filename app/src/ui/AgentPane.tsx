@@ -41,6 +41,7 @@ import { shortcutText } from "./shortcuts.ts";
 import { SideChatSheet } from "./SideChat.tsx";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { PAUSE_LIMIT, PAUSED, PAUSING, pauseWatched } from "../model/laneControls.ts";
+import type { Frame } from "./Review.tsx";
 import { rightPanel } from "./rightPanel.ts";
 import { agentRow } from "./agentRow.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -227,7 +228,7 @@ function chooseOutput(store: ReturnType<typeof useStore>[1], thread: Thread, nam
  * steps and a composer that steers it; Back returns to the request's tasks, which it opened over), then its changes, files, git, activity, terminal, browser and raw output. A
  * request with one agent has that conversation on the left already, so its panel is the work alone. An open side chat
  * takes the lower part. */
-export function AgentPanel({ request, lane: laneRef, review = false, big = false, onReview, onClose, leading }: {
+export function AgentPanel({ request, lane: laneRef, review = false, big = false, onReview, onClose, leading, beside }: {
   request: Request; lane: Lane; review?: boolean;
   /** Big terminal: the panel fills the work area on its terminal. */
   big?: boolean;
@@ -236,6 +237,8 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
   onClose: () => void;
   /** The window's own controls, when this panel is the first of the top row. */
   leading?: ReactNode;
+  /** The window's terminals and browser tabs, then too. */
+  beside?: Frame["beside"];
 }) {
   const [state, store] = useStore();
   useSyncExternalStore(laneView.subscribe, laneView.version);
@@ -273,22 +276,31 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
   const tabs: PaneTab<OutputTab | "Talk">[] = [
     ...(single || big ? [] : [{ value: "Talk" as const, label: "Conversation", icon: <MessageSquareText size={15} aria-hidden /> }]), ...views,
   ];
+  const back = !single && !big && <Tooltip content="Back to tasks" shortcut="Esc"><button type="button" data-agent-close className={`${ICON_BUTTON} -ml-2.5`} aria-label="Back to tasks" onClick={onClose}><ChevronLeft size={16} aria-hidden /></button></Tooltip>;
+  const glyph = <StateGlyph kind={paused ? "paused" : status.tone} />;
+  const actions = <>
+    {/* A one-agent request's actions are in its conversation's strip. */}
+    {lane && !single && <LaneActions laneId={laneId} gone={gone} />}
+    {(single || big) && <Button data-agent-close className="ml-1 shrink-0" onClick={onClose}>{big ? "Leave big terminal" : <>Close <span className="hidden font-normal text-fg-tertiary @sm:inline">Esc</span></>}</Button>}
+  </>;
   return (
     <section className="@container flex h-full min-h-0 flex-col" aria-label={single ? "The agent’s work" : `${laneRef.name}, ${small}`}>
-      <div className="flex h-12 shrink-0 items-stretch border-b border-hairline">
+      {beside?.tabs.length ? (
+        // The only strip in the window: its terminals and browser tabs stand after the agent's own, as in Review.
+        <PaneTabs label="Tabs" value="agent" onChange={beside.choose} drag leading={<>{leading}{back && <div className="flex shrink-0 items-center pl-5">{back}</div>}</>}
+          tabs={[{ value: "agent", label: title, icon: glyph, title: `${name}, ${small}` }, ...beside.tabs]} trailing={actions} />
+      ) : <div className="flex h-12 shrink-0 items-stretch border-b border-hairline">
         {leading}
         <header data-tauri-drag-region="deep" className="flex min-w-0 flex-1 items-center gap-2 pr-3 pl-5">
-          {!single && !big && <Tooltip content="Back to tasks" shortcut="Esc"><button type="button" data-agent-close className={`${ICON_BUTTON} -ml-2.5`} aria-label="Back to tasks" onClick={onClose}><ChevronLeft size={16} aria-hidden /></button></Tooltip>}
-          <StateGlyph kind={paused ? "paused" : status.tone} />
+          {back}
+          {glyph}
           <h2 className="max-w-[60%] min-w-12 truncate font-semibold @lg:shrink-0">{title}</h2>
           <span className="min-w-0 flex-1 basis-0 truncate text-fg-tertiary" title={small}>{small}
             {lane?.clock && <>, <Elapsed facts={lane.clock} /></>}{lane?.facts.cost && <>, <span className="tabular-nums">{lane.facts.cost}</span></>}
           </span>
-          {/* A one-agent request's actions are in its conversation's strip. */}
-          {lane && !single && <LaneActions laneId={laneId} gone={gone} />}
-          {(single || big) && <Button data-agent-close className="ml-1 shrink-0" onClick={onClose}>{big ? "Leave big terminal" : <>Close <span className="hidden font-normal text-fg-tertiary @sm:inline">Esc</span></>}</Button>}
+          {actions}
         </header>
-      </div>
+      </div>}
       {lane && (
         <PaneTabs label={single ? "The agent’s views" : `${laneRef.name}’s views`} tabs={tabs} value={chat ? "Talk" : shown} icons named className="border-b-0! px-2"
           onChange={(next) => {

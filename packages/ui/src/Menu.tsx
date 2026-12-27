@@ -91,6 +91,7 @@ export function ContextMenu({ at, label, onClose, children }: { at: { x: number;
   const box = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;
+  const opener = useRef<HTMLElement | null>(null);
   useLayoutEffect(() => {
     const menu = box.current;
     if (!menu) return;
@@ -98,7 +99,7 @@ export function ContextMenu({ at, label, onClose, children }: { at: { x: number;
     menu.style.top = `${Math.max(4, Math.min(at.y, win.innerHeight - menu.offsetHeight - 4))}px`;
   }, [at.x, at.y, win]);
   useEffect(() => {
-    const back = win.document.activeElement as HTMLElement | null;
+    const back = opener.current = win.document.activeElement as HTMLElement | null;
     box.current?.querySelector<HTMLElement>("button:not(:disabled)")?.focus({ preventScroll: true });
     const away = (event: Event) => { if (!box.current?.contains(event.target as Node | null)) close.current(); };
     const leave = () => close.current();
@@ -126,7 +127,10 @@ export function ContextMenu({ at, label, onClose, children }: { at: { x: number;
     items[next % items.length]?.focus();
   }
   return createPortal(
-    <div ref={box} role="menu" aria-label={label} onKeyDown={onKeyDown} onClick={(event) => { event.stopPropagation(); onClose(); }}
+    <div ref={box} role="menu" aria-label={label} onKeyDown={onKeyDown}
+      // Given back before the item acts: a sheet it opens gives the focus back to the row, not to an item that's gone.
+      onClickCapture={(event) => { if ((event.target as Element).closest("button")) opener.current?.focus({ preventScroll: true }); }}
+      onClick={(event) => { event.stopPropagation(); onClose(); }}
       onContextMenu={(event) => event.preventDefault()}
       className={`fixed z-50 w-60 p-1 ${FLOAT} text-[13px] text-fg ${SHORTCUT}`}>
       {children}

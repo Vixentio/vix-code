@@ -104,3 +104,18 @@ test("one failure is one line: what the engine says of a task that already says 
   assert.deepEqual(lines(apply(apply(newThread("t1", "p1", "acme", "Fix it", 1000), "thread.task", { status: "failed", state: "failed" }, 1001), "thread.failed", { message: "It broke." }, 1002)), ["It broke."]);
   assert.deepEqual(lines(apply({ ...begun, again: true }, "thread.failed", { message: "It can’t go on." }, 1002)), ["It can’t go on."]);
 });
+
+test("a turn's divider stands before words that were sent as soon as it ended, and after ones it answered", () => {
+  const at = (method: string, params: object, now: number) => { thread = apply(thread, method, { thread: "t1", ...params }, now); };
+  let thread = newThread("t1", "p1", "support", "Add refunds", 1);
+  const turns = (...numbers: number[]) => ({ turns: numbers.map((number) => ({ number, atMs: 90, filesChanged: 1 })) });
+  at("thread.task", { status: "applying" }, 2);
+  at("thread.activity", { kind: "narration", text: "Refunds are in." }, 3);
+  at("thread.task", { status: "needsReview" }, 4);
+  thread = { ...thread, items: [...thread.items, { kind: "you", id: "m1", text: "Check this.", from: "app", at: 5 }] };
+  at("thread.task", { status: "applying" }, 6);
+  at("thread.checkpoints", turns(1), 7);
+  at("thread.task", { status: "needsReview" }, 8);
+  at("thread.checkpoints", turns(1, 2), 9);
+  assert.deepEqual(thread.items.map((item) => (item.kind === "turn" ? `turn ${item.number}` : item.kind)), ["you", "agent", "turn 1", "you", "turn 2"]);
+});
