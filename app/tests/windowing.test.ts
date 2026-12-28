@@ -132,6 +132,10 @@ test("a stream stops following on any move up and follows again at the end", asy
   assert.equal(followsAfterScroll({ fromEnd: 200, top: 4800, lastTop: 4700, held: false }), false);
   // Content that shrank under the reader left them at the end: still following.
   assert.equal(followsAfterScroll({ fromEnd: 0, top: 4000, lastTop: 5000, held: false }), true);
+  // Unless they were above it: a turn that folded took them there, they didn't go. Going down to it still follows.
+  assert.equal(followsAfterScroll({ fromEnd: 0, top: 668, lastTop: 1700, held: false, following: false }), false);
+  assert.equal(followsAfterScroll({ fromEnd: 0, top: 668, lastTop: 668, held: false, following: false }), false);
+  assert.equal(followsAfterScroll({ fromEnd: 0, top: 668, lastTop: 640, held: false, following: false }), true);
   // An event that moved nothing keeps what was: a reader 10 px above the end whose row was put back isn't taken to it.
   assert.equal(followsAfterScroll({ fromEnd: 10, top: 4990, lastTop: 4990, held: false, following: false }), false);
   assert.equal(followsAfterScroll({ fromEnd: 10, top: 4990, lastTop: 4990, held: false, following: true }), true);
@@ -158,4 +162,22 @@ test("rows that share a key are measured apart", () => {
   const ids = distinctKeys(["notice:400", "tool:1", "notice:400"]);
   const measured = new Map([[ids[0]!, 38], [ids[1]!, 20], [ids[2]!, 48]]);
   assert.deepEqual(estimatedHeights(ids, measured, 56), [38, 20, 48]);
+});
+
+test("a reader's place is the first of their rows that is still there, or the line all of it went under", async () => {
+  const { placeOf, rowsRead } = await import("../src/ui/windowing.ts");
+  const boxes: Record<string, { top: number; bottom: number }> = {
+    asked: { top: -900, bottom: -700 }, line: { top: -690, bottom: -660 }, empty: { top: 0, bottom: 0 }, words: { top: -650, bottom: 300 }, next: { top: 310, bottom: 500 }, below: { top: 700, bottom: 800 },
+  };
+  const read = rowsRead(Object.keys(boxes), (row) => boxes[row]!, { top: 50, bottom: 650 });
+  assert.deepEqual(read, { above: "line", rows: [{ row: "words", offset: -700 }, { row: "next", offset: 260 }] });
+  const without = (...gone: string[]) => placeOf(read, (row) => !gone.includes(row), 24);
+  assert.deepEqual(without(), { row: "words", offset: -700 });
+  assert.deepEqual(without("words"), { row: "next", offset: 260 });
+  assert.deepEqual(without("words", "next"), { row: "line", offset: 24 });
+  assert.equal(without("words", "next", "line"), null);
+  // The same words drawn anew (a message that is whole now), with nothing gone: they stand where they stood.
+  assert.equal(placeOf(read, (row) => row === "line", null), null);
+  // Nothing in view: nothing to go back to.
+  assert.equal(placeOf({ above: "line", rows: [] }, () => true, 24), null);
 });

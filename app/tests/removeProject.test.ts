@@ -1,5 +1,6 @@
 // Remove Project (the sidebar's menu and Settings): refused while something of it works, its conversations out of every
-// list and back with the folder, and nothing done to the folder itself (projects.rs asserts that one).
+// list, and everything kept for it back with the folder. Permanently Remove Project Data: all of that deleted, and nothing
+// else. Nothing is done to the folder itself (projects.rs and erase_project.rs assert that one).
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
@@ -17,9 +18,12 @@ const settled = () => new Promise((resolve) => setTimeout(resolve, 5));
 const saved = () => new Promise((resolve) => setTimeout(resolve, 300));
 const ID = (n: number) => `${String(n).repeat(8)}-0000-4000-8000-000000000000`;
 
-/** A window over a core that keeps its projects, those it took out and the saved requests, as Rust does. */
+/** A window over a core that keeps its projects, those it took out, the saved requests and the window's own storage, as
+ *  Rust and the page do. */
 function core(over: Partial<Ports> = {}) {
-  const kept = { projects: [acme, shop], removed: [] as string[], saved: null as Snapshot | null, asked: [] as string[], lanes: {} as Record<string, unknown> };
+  const kept = { projects: [acme, shop], removed: [] as string[], saved: null as Snapshot | null, asked: [] as string[], lanes: {} as Record<string, unknown>,
+    storage: new Map<string, string>(), scheduled: [] as unknown[] };
+  const folder = (id: string) => [acme, shop].find((project) => project.id === id)!;
   let ids = 0, now = 1000;
   const open = () => createStore({
     accountState: async () => ({ signedIn: false, userId: null, email: null }), signOut: async () => undefined,
@@ -29,9 +33,17 @@ function core(over: Partial<Ports> = {}) {
       kept.projects = kept.projects.filter((project) => project.id !== id);
       kept.removed.push(id);
     },
+    eraseProject: async (id: string) => {
+      kept.asked.push(`erase ${id}`);
+      kept.projects = kept.projects.filter((project) => project.id !== id);
+      kept.removed = kept.removed.filter((each) => each !== id);
+    },
+    removedProjects: async () => kept.removed.map(folder),
+    preferences: { getItem: (key: string) => kept.storage.get(key) ?? null, setItem: (key: string, value: string) => void kept.storage.set(key, value), removeItem: (key: string) => void kept.storage.delete(key) },
+    scheduled: { load: async () => ({ tasks: kept.scheduled, locked: false }), save: async (tasks: unknown[]) => { kept.scheduled = tasks; } },
     newProject: {
       open: async () => {
-        kept.projects = [...kept.projects, acme];
+        kept.projects = [...kept.projects.filter(({ id }) => id !== acme.id), acme];
         kept.removed = kept.removed.filter((id) => id !== acme.id);
         return { kind: "added", project: acme };
       },
@@ -56,10 +68,29 @@ async function rested(store: Store, project: typeof acme, words: string, files =
   return id;
 }
 const listedIn = (store: Store) => requestTree(store.get()).folders.flatMap((folder) => folder.requests.map(({ id }) => id));
-async function remove(store: Store, id: string) {
-  store.askRemoveProject(id);
+async function remove(store: Store, id: string, forever = false) {
+  store.askRemoveProject(id, forever);
   return store.confirmRemoveProject();
 }
+async function addAcmeAgain(store: Store) {
+  store.newProject.open({ way: "open" });
+  await store.newProject.openFolder();
+  await settled();
+}
+const DAILY = { id: ID(8), title: "Nightly", text: "Update the packages", project: "p1", agent: "claudeCode", mode: "auto", repeat: { kind: "daily", at: "09:00" }, enabled: false, nextAt: 9e15, runs: [] };
+/** Something of everything the window keeps for a project, in `project`: the request and its lane. */
+async function fill(store: Store, project: typeof acme) {
+  const id = await rested(store, project, `A tracker for ${project.name}`);
+  store.editDraft(id, id, "Half a sentence");
+  store.todo.add(project.id, `Later in ${project.name}`);
+  store.prompts.remember(project.id, "Fix the header");
+  store.commented(id, [{ anchor: { path: "a.ts", side: "new", line: 1, text: "let a" } as never, words: "Why?" }]);
+  return id;
+}
+const keptFor = (store: Store, project: string, id: string) => {
+  const { todos, prompts, diffComments, drafts } = store.get();
+  return [todos.some((each) => each.project === project), !!prompts[project]?.length, !!diffComments[id]?.length, drafts[id]?.[id] === "Half a sentence"];
+};
 
 test("a project at rest is removed: its conversations leave every list, and what's open is one of a project that stays", async () => {
   const { kept, open } = core();
@@ -264,8 +295,7 @@ test("a removal the core refused keeps the project; one that failed half way sti
   store.prompts.remember("p1", "Fix it");
   assert.equal(await remove(store, "p1"), true);
   assert.deepEqual(listedIn(store), []);
-  assert.deepEqual(store.get().todos, []);
-  assert.deepEqual(store.get().prompts, {});
+  assert.deepEqual([store.get().todos.length, Object.keys(store.get().prompts)], [1, ["p1"]]);
   assert.equal(store.get().banner, "acme was removed, but something of it may still run: Its dev server didn’t stop.");
 });
 
@@ -405,4 +435,166 @@ test("a question that is being looked up ends with its project and doesn't come 
   await store.newProject.openFolder();
   await settled();
   assert.equal(store.get().requests[id]!.asides, undefined);
+});
+
+test("removing keeps the project's drafts, notes, prompts and automations, and adding the folder again has them once, after a restart too", async () => {
+  const { kept, open } = core();
+  kept.scheduled = [DAILY];
+  const store = open();
+  await store.load();
+  await settled();
+  const id = await fill(store, acme);
+  const all = [true, true, true, true];
+  assert.deepEqual(keptFor(store, "p1", id), all);
+  await remove(store, "p1");
+  await settled();
+  assert.deepEqual(kept.asked, ["remove p1"], "nothing was erased or archived");
+  assert.deepEqual(store.get().removedProjects, [acme]);
+  assert.deepEqual(keptFor(store, "p1", id), all);
+  await addAcmeAgain(store);
+  assert.deepEqual([listedIn(store), keptFor(store, "p1", id), store.get().removedProjects], [[id], all, []]);
+
+  await remove(store, "p1");
+  await saved();
+  const again = open();
+  await again.load();
+  await settled();
+  assert.deepEqual([listedIn(again), again.get().removedProjects], [[], [acme]]);
+  await addAcmeAgain(again);
+  await addAcmeAgain(again);
+  // What was typed and not sent was never kept over a restart.
+  assert.deepEqual([listedIn(again), keptFor(again, "p1", id)], [[id], [true, true, true, false]]);
+  assert.deepEqual([again.get().projects.filter((project) => project.id === "p1").length, again.get().order], [1, [id]]);
+  assert.equal(again.get().scheduled.tasks.length, 1);
+});
+
+test("a bot that read a removed folder reads it again when it's back, unless it was given another", async () => {
+  const bots: Record<string, unknown>[] = [1, 2].map((n) => ({ id: ID(n + 4), name: `Bot ${n}`, purpose: "", instructions: "Look at it.", project: { ...acme }, sources: [{ kind: "git" }], schedule: { cadence: "manual" },
+    quiet: { from: "22:00", to: "08:00" }, dailyCap: 2, enabled: true, face: { seed: ID(n + 4) }, state: "idle", unread: 0, runsToday: 0 }));
+  const { open } = core({
+    engineStatus: async () => ({ state: "ready", message: null, features: { bots: "available" } }) as never,
+    bots: { list: async () => ({ bots: structuredClone(bots) }), sources: async () => ({ sources: [] }), save: async (draft: { id: string; project?: string | null }) => {
+      const bot = bots.find((each) => each.id === draft.id)!;
+      bot.project = draft.project ? [acme, shop].find((project) => project.id === draft.project) : null;
+      return { bot: structuredClone(bot) };
+    } } as never,
+  });
+  const reads = () => bots.map((bot) => (bot.project as { id: string } | null)?.id ?? null);
+  const store = open();
+  await store.load();
+  await store.localBots.load();
+  await remove(store, "p1");
+  await settled();
+  assert.deepEqual(reads(), [null, null], "neither reads a folder that's out");
+  bots[1]!.project = shop;
+
+  const again = open();
+  await again.load();
+  await again.localBots.load();
+  await addAcmeAgain(again);
+  assert.deepEqual(reads(), ["p1", "p2"]);
+  await remove(again, "p1", true);
+  await settled();
+  await addAcmeAgain(again);
+  assert.deepEqual(reads(), [null, "p2"], "its data deleted, the link is gone with it");
+});
+
+test("permanently removing deletes all of that project and nothing of the others, and it doesn't come back", async () => {
+  const { kept, open } = core();
+  kept.scheduled = [DAILY, { ...DAILY, id: ID(9), project: "p2" }];
+  const store = open();
+  await store.load();
+  await settled();
+  const id = await fill(store, acme), other = await fill(store, shop);
+  kept.storage.set("vix.reviewPreferences.p1", "Look at the names").set("vix.reviewPreferences.p2", "Look at the tests").set(`vix.reverts.${id}`, "[]");
+  store.askRemoveProject("p1", true);
+  assert.deepEqual(store.get().removingProject, { id: "p1", busy: false, error: null, forever: true });
+  assert.equal(await store.confirmRemoveProject(), true);
+  await saved();
+  assert.deepEqual(kept.asked, ["erase p1"]);
+  assert.deepEqual([store.get().projects, store.get().removedProjects, store.get().removedRequests, listedIn(store)], [[shop], [], [], [other]]);
+  assert.deepEqual([keptFor(store, "p1", id), keptFor(store, "p2", other)], [[false, false, false, false], [true, true, true, true]]);
+  assert.deepEqual(store.get().scheduled.tasks.map(({ project }) => project), ["p2"]);
+  // Nothing of it is left on disk either, in the requests, the automations or the window's storage.
+  const disk = JSON.stringify([kept.saved, kept.scheduled, [...kept.storage]]);
+  assert.ok(!disk.includes(id) && !disk.includes('"p1"') && !disk.includes("reviewPreferences.p1"), disk);
+  assert.ok(disk.includes(other) && disk.includes("reviewPreferences.p2"));
+
+  const again = open();
+  await again.load();
+  assert.deepEqual([listedIn(again), again.get().removedRequests], [[other], []]);
+});
+
+test("the data of a project that was removed before can be removed for good later, after a restart", async () => {
+  const { kept, open } = core();
+  const store = open();
+  await store.load();
+  const id = await fill(store, acme);
+  await remove(store, "p1");
+  await saved();
+  const again = open();
+  await again.load();
+  await settled();
+  again.askRemoveProject("p1");
+  assert.equal(again.get().removingProject, null, "it's out already");
+  assert.equal(leaving("p1", again.get()).conversations, 1);
+  assert.equal(await remove(again, "p1", true), true);
+  await saved();
+  assert.deepEqual([again.get().removedProjects, again.get().removedRequests, keptFor(again, "p1", id)], [[], [], [false, false, false, false]]);
+  assert.ok(!JSON.stringify(kept.saved).includes(id));
+});
+
+test("data that couldn't all be deleted says so where it was asked, stays with the removed projects and can be tried again", async () => {
+  let fails = true;
+  const half: ReturnType<typeof core> = core({ eraseProject: async (id: string) => {
+    half.kept.projects = half.kept.projects.filter((project) => project.id !== id);
+    half.kept.removed = fails ? [id] : [];
+    if (fails) throw { reason: "credentialStore", message: "Unlock it and try again." };
+  } });
+  const store = half.open();
+  await store.load();
+  const id = await fill(store, acme);
+  assert.equal(await remove(store, "p1", true), false);
+  await settled();
+  assert.deepEqual(store.get().removingProject, { id: "p1", busy: false, error: "Unlock it and try again.", forever: true });
+  assert.deepEqual([store.get().projects, store.get().removedProjects, listedIn(store)], [[shop], [acme], []]);
+  assert.deepEqual(keptFor(store, "p1", id), [true, true, true, true], "nothing of it was let go before the core had");
+  fails = false;
+  assert.equal(await store.confirmRemoveProject(), true);
+  assert.deepEqual([store.get().removingProject, store.get().removedProjects, store.get().todos], [null, [], []]);
+
+  // Without the engine nothing is deleted at all: it's still in the list.
+  const off = core({ eraseProject: async () => { throw { reason: "engineStopped", message: "The engine isn’t running." }; } }).open();
+  await off.load();
+  const mine = await fill(off, acme);
+  assert.equal(await remove(off, "p1", true), false);
+  assert.deepEqual([off.get().projects.length, listedIn(off), off.get().removingProject?.error], [2, [mine], "The engine isn’t running."]);
+});
+
+test("permanent removal is refused while an agent of it works, a teammate's run is on here, or a change is tried in its folder", async () => {
+  const { kept, open } = core();
+  const store = open();
+  await store.load();
+  const id = await store.startThread(acme, "A tracker", "auto");
+  store.notification("thread.task", { thread: id, task: "k", state: "executing", status: "applying", title: "A tracker", files: 0, added: 0, removed: 0 });
+  assert.equal(await remove(store, "p1", true), false);
+  assert.match(store.get().removingProject!.error!, /Stop “A tracker”/);
+  assert.deepEqual(kept.asked, []);
+
+  const state = { ...store.get(), requests: {}, host: { live: { tasks: [{ projectId: "p1", title: "Their fix", team: "Acme", status: { tone: "running" } }] } } } as never;
+  assert.deepEqual(toStopFirst("p1", state, true), ["Stop “Their fix”, which runs here for Acme."]);
+  const quiet = { ...store.get(), requests: {}, tries: { p1: { on: { project: "p1", threads: [id], files: 2, left: [] } } } } as never;
+  assert.deepEqual(toStopFirst("p1", quiet), [], "a plain removal keeps the way to take it out");
+  assert.deepEqual(toStopFirst("p1", quiet, true), ["Take the change being tried out of your folder."]);
+});
+
+test("a team's requests and another project's stay when a project's data is removed for good", async () => {
+  const { open } = core();
+  const store = open();
+  await store.load();
+  const mine = await rested(store, acme, "A tracker"), theirs = await rested(store, acme, "The team's"), other = await rested(store, shop, "The till");
+  store.get().requests[theirs]!.cloud = { share: "s1", teamTitle: "Acme", plan: false } as never;
+  assert.equal(await remove(store, "p1", true), true);
+  assert.deepEqual(Object.keys(store.get().requests).sort(), [theirs, other].sort());
+  assert.ok(!store.get().order.includes(mine));
 });

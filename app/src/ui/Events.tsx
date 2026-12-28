@@ -4,10 +4,13 @@ import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { KeepInNotes } from "./GoalLinks.tsx";
 import { SentAttachments } from "./Attachments.tsx";
 import { ChevronRight, CircleCheck } from "lucide-react";
-import { memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
+
+import { Answer, LiveAnswer } from "./Answer.tsx";
 
 import { rewindSpot, type RewindColumn } from "../checkpointStore.ts";
 import { DEFAULT_AGENT, type AgentKind } from "../model/agents.ts";
+import { foldsFor, type Folds } from "../model/answer.ts";
 import { writtenBy } from "../model/botAgents.ts";
 import { laneRows, rowKey } from "../model/findInLane.ts";
 import { agentLabel } from "../model/laneMessages.ts";
@@ -16,113 +19,25 @@ import { replies } from "../model/replies.ts";
 import type { ChatItem } from "../model/thread.ts";
 import { plainLine } from "../model/markdown.ts";
 import { stepsTools, type Steps } from "../model/steps.ts";
-import { askedAbout, rowChanges, troubles, turnFilesWords, type Outcome, type RowChange } from "../model/toolRows.ts";
+import { askedAbout, rowChanges, toolWork, troubles, turnFilesWords, type Outcome, type RowChange } from "../model/toolRows.ts";
 import { findTurn, type TurnFile } from "../model/turns.ts";
-import { LiveReply, useReply, useSpeaks } from "./LiveReply.tsx";
+import { LiveReply, useReply } from "./LiveReply.tsx";
 import { LongMessage } from "./LongMessage.tsx";
 import { Markdown, OwnWords } from "./Markdown.tsx";
+import { Words } from "./stream/Words.tsx";
 import { runAction } from "./RunInTerminal.tsx";
 import { AsideAnswer, AsideQuestion } from "./Asides.tsx";
 import { Voice } from "./Voice.tsx";
-import { answerAt, foldedRows, stepUnderWay, turnModel, workGroups, workLine, type WorkGroup } from "../model/turnWork.ts";
+import { answerAt, foldedRows, isMessage, remark, stepUnderWay, turnModel, workGroups, workLine, type WorkGroup } from "../model/turnWork.ts";
 import { clockTime, elapsed, type Tool } from "./selectors.ts";
 import { useArrivals } from "./motion.ts";
 import { LineCounts } from "./FilePath.tsx";
 import { StepsRow, TurnFiles } from "./ToolRows.tsx";
 import { RewindPanel, TurnTag } from "./Turns.tsx";
-import { EventWindow, FIND_RELEASE, FIND_REVEAL, STREAM_TURNED, StreamArea } from "./EventWindow.tsx";
-import { followsAfterScroll } from "./windowing.ts";
+import { EventWindow, FIND_REVEAL, STREAM_TURNED, StreamArea } from "./EventWindow.tsx";
 import { usage } from "./usageRead.ts";
 import { toMessageBox } from "./messageBox.ts";
 import { useStoreValue } from "./useStore.ts";
-
-/** Keep following new messages only while the reader is at the end. `end`: when it changes, the person wrote what begins
- *  something new, and the end comes into view wherever they were reading. */
-export function Stream({ children, follow = true, end }: { children: ReactNode; follow?: boolean; end?: number }) {
-  const area = useRef<HTMLDivElement>(null);
-  const following = useRef(true);
-  // While find shows a match, the reader stays at it: new events don't pull them to the end (FindBar.tsx).
-  const held = useRef(false);
-  const followProp = useRef(follow);
-  followProp.current = follow;
-  const win = useWindow();
-  const content = useRef<HTMLDivElement>(null);
-  // Where the stream was at its last scroll: a move up from there leaves the end (`followsAfterScroll`).
-  const lastTop = useRef(0);
-  // How tall its area was then.
-  const room = useRef(0);
-  // Keep the end in view, only while following (never while find holds the stream or the reader scrolled back).
-  const scroll = useMemo(() => ({ area, following, pin: () => {
-    const node = area.current;
-    if (!node || !followProp.current || !following.current || held.current) return;
-    node.scrollTop = node.scrollHeight;
-    // Its scroll event comes a frame later, when the content may have grown again (the window is being resized): it isn't
-    // the reader moving either.
-    lastTop.current = node.scrollTop;
-    room.current = node.clientHeight;
-  }, settled: () => {
-    // The list moved the scroll itself (a reader's row put back): that isn't the reader moving.
-    if (area.current) lastTop.current = area.current.scrollTop;
-  } }), []);
-  const begun = useRef(end);
-  useLayoutEffect(() => {
-    if (begun.current !== end) following.current = true;
-    begun.current = end;
-    scroll.pin();
-  });
-  // Rows that grow after they're drawn (code highlighted late, a tool card opened, a window measured) don't render
-  // the stream: its content's size changing re-pins it. A newer WebKit's own scroll anchoring is off here: a reader's row is
-  // kept by the list itself (EventWindow.tsx), and both at once throw them elsewhere.
-  useEffect(() => {
-    const node = content.current;
-    if (!node || typeof win.ResizeObserver === "undefined") return;
-    const watch = new win.ResizeObserver(() => scroll.pin());
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, [scroll, win]);
-  // The find bar's room (find.css) changes the area's top padding when the bar opens or closes. In the same frame, a
-  // stream read back from its end moves by that much, so the row the reader is on stays put; a following one keeps
-  // its end in view.
-  useEffect(() => {
-    const node = area.current;
-    if (!node || typeof win.ResizeObserver === "undefined") return;
-    const padding = () => parseFloat(win.getComputedStyle(node).paddingTop) || 0;
-    let last = padding();
-    const watch = new win.ResizeObserver(() => {
-      const now = padding();
-      const moved = now - last;
-      last = now;
-      // The area itself changed size (the composer grew, the window shrank): a following stream keeps its end in view.
-      if (!moved) { scroll.pin(); return; }
-      if (following.current && followProp.current && !held.current) scroll.pin();
-      else {
-        node.scrollTop += moved;
-        lastTop.current = node.scrollTop;
-      }
-    });
-    watch.observe(node);
-    return () => watch.disconnect();
-  }, [scroll, win]);
-  useEffect(() => {
-    const node = area.current;
-    if (!node) return;
-    const hold = () => { held.current = true; following.current = false; };
-    const release = () => { held.current = false; };
-    node.addEventListener(FIND_REVEAL, hold);
-    node.addEventListener(FIND_RELEASE, release);
-    return () => { node.removeEventListener(FIND_REVEAL, hold); node.removeEventListener(FIND_RELEASE, release); };
-  }, []);
-  return (
-    <div className="relative min-h-0 flex-1 overflow-auto [overflow-anchor:none] px-6 @4xl:px-10 [mask-image:linear-gradient(to_bottom,transparent,black_20px)]" ref={area} data-stream-area="" onScroll={({ currentTarget: area }) => {
-      const top = area.scrollTop;
-      following.current = followsAfterScroll({ fromEnd: area.scrollHeight - area.clientHeight - top, top, lastTop: lastTop.current, held: held.current, following: following.current, follow: followProp.current, grew: area.clientHeight - room.current });
-      lastTop.current = top;
-      room.current = area.clientHeight;
-    }}>
-      <div ref={content}><StreamArea value={scroll}>{children}</StreamArea></div>
-    </div>
-  );
-}
 
 export function MessageTime({ at }: { at?: number }) {
   if (at === undefined) return null;
@@ -130,13 +45,24 @@ export function MessageTime({ at }: { at?: number }) {
 }
 
 export { ToolRow } from "./ToolRows.tsx";
+export { Stream } from "./stream/Stream.tsx";
+
+/** What a turn is at, on its closed line: what its agent says now (`live`, its lane), or `doing`. A message of some length
+ *  stands under the line instead. It fades in when it is something new, not with every word that is written. */
+function Doing({ live, doing }: { live?: string; doing?: string }) {
+  const read = () => { const text = replies.of(live); return !text ? null : isMessage(text) ? "" : remark(text); };
+  const words = useSyncExternalStore(replies.subscribe, read, read) ?? doing ?? "";
+  const last = useRef({ words: "", count: 0 });
+  if (words !== last.current.words) last.current = { words, count: last.current.count + (last.current.words && words.startsWith(last.current.words) ? 0 : 1) };
+  return words ? <><span aria-hidden className="text-fg-tertiary">·</span><span key={last.current.count} className="min-w-0 animate-vx-fade truncate">{words}</span></> : null;
+}
 
 /** The line a turn starts with: "Working for 16s" while it runs; "Worked for 6m 12s, 3 files, +21 −3" once it ends, with the
  *  files its checkpoint recorded under it. Its right end is the turn's place and its menu. `fold`: in the conversation the
- *  line stands for what the agent did, and opens to it in place; while it runs it says the step under way (`doing`). A
+ *  line stands for what the agent did, and opens to it in place; while it runs it says what that is now (`Doing`). A
  *  step that was refused is said on it too: closed, nothing else would. */
-function WorkLine({ group, agent, thread, column, rowKey: key, fold, doing, numbered, stop }: {
-  group: WorkGroup; agent: AgentKind; thread: string | null; column: RewindColumn; rowKey: string; fold?: Fold; doing?: string; numbered?: boolean; stop?: () => void;
+function WorkLine({ group, agent, thread, column, rowKey: key, fold, doing, live, numbered, stop }: {
+  group: WorkGroup; agent: AgentKind; thread: string | null; column: RewindColumn; rowKey: string; fold?: Fold; doing?: string; live?: string; numbered?: boolean; stop?: () => void;
 }) {
   const checkpoints = useStoreValue((state) => state.checkpoints);
   const turn = thread && group.turn !== null ? findTurn(checkpoints[thread]?.turns, group.turn) : undefined;
@@ -174,7 +100,7 @@ function WorkLine({ group, agent, thread, column, rowKey: key, fold, doing, numb
   const changed = thread && turn && turn.files.length > 0 && <TurnFiles thread={thread} turn={turn.number} files={turn.files} more={turn.filesChanged - turn.files.length} />;
   if (fold) {
     const refused = !fold.open && group.denied > 0 && <span className="shrink-0 text-xs text-fg-tertiary">{troubles(Array<Outcome>(group.denied).fill("Denied"))}</span>;
-    const step = doing && !fold.open && <><span aria-hidden className="text-fg-tertiary">·</span><span key={doing} className="min-w-0 animate-vx-fade truncate">{doing}</span></>;
+    const step = !fold.open && (doing || live) && <Doing live={live} doing={doing} />;
     return (
       <li data-key={key} data-find-skip="" data-no-anchor="" aria-live="off" className="mt-1 mb-2 text-[13px] text-fg-secondary first:mt-0">
         <div className="flex min-h-7 items-center gap-2">
@@ -211,9 +137,11 @@ interface StepsShown { changes: ReadonlyMap<string, RowChange>; opened: Readonly
 type RowProps = { row: Row; active: boolean; lane: boolean; agent: AgentKind; enter: string; day: string;
   open: boolean; toggle: (key: string) => void; thread: string | null; shown?: StepsShown; numbered?: boolean; stop?: () => void;
   /** A turn's line in the conversation: whether something is under it, and what the turn is at. */
-  folds?: "empty" | "full"; doing?: string;
+  folds?: "empty" | "full"; doing?: string; live?: string;
   /** The answer its turn ended with, and nothing came after it. */
-  answer?: boolean };
+  answer?: boolean;
+  /** A message that stands in the conversation: what of it may fold (`open`: it is open). `fresh`: it came while this was open. */
+  details?: Folds; fresh?: boolean };
 
 const sameTools = (a: readonly Tool[], b: readonly Tool[]) => a.length === b.length && a.every((tool, index) => tool === b[index]);
 const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b.size && [...a].every((each) => b.has(each));
@@ -225,7 +153,7 @@ const sameShown = (a?: StepsShown, b?: StepsShown) => a === b || (!!a && !!b && 
 /** A row changes only with its own item (steps: with their calls), so a new event redraws one row, not all. */
 function sameRow(a: RowProps, b: RowProps): boolean {
   if (a.lane !== b.lane || a.agent !== b.agent || a.enter !== b.enter || a.day !== b.day || a.open !== b.open || a.folds !== b.folds ||
-    a.doing !== b.doing || a.answer !== b.answer || a.numbered !== b.numbered || !a.stop !== !b.stop) return false;
+    a.doing !== b.doing || a.live !== b.live || a.answer !== b.answer || a.details !== b.details || a.fresh !== b.fresh || a.numbered !== b.numbered || !a.stop !== !b.stop) return false;
   if (a.row.kind === "work" && b.row.kind === "work") {
     const [x, y] = [a.row.group, b.row.group];
     return x.running === y.running && x.started === y.started && x.ended === y.ended && x.answered === y.answered && x.steps === y.steps && x.denied === y.denied &&
@@ -239,7 +167,7 @@ function sameRow(a: RowProps, b: RowProps): boolean {
   return a.row === b.row;
 }
 
-const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, open, toggle, thread, shown, folds, doing, answer, numbered, stop }: RowProps) {
+const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter, open, toggle, thread, shown, folds, doing, live, answer, details, fresh, numbered, stop }: RowProps) {
   const key = item.kind + item.id;
   switch (item.kind) {
     case "you": {
@@ -253,13 +181,13 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
         </li>
       );
       return (
-        <li data-key={key} className={`message ${COPYABLE}${enter}`} title={item.at === undefined ? undefined : clockTime(item.at, Date.now())}>
+        <li data-key={key} className={`message ${COPYABLE}${enter}`}>
           <Voice you={item.from !== "app"} at={item.at} />
           {/* What went with the words, over them: pictures as thumbnails, other files by name. The item's id begins
               with its thread's (model/thread.ts `itemID`), where Rust keeps the sent copies. */}
           {item.attachments && <SentAttachments items={item.attachments} thread={item.id.slice(0, 36)} />}
           <LongMessage id={item.id}><div className="selectable talk-words whitespace-pre-wrap"><OwnWords text={item.text} /></div></LongMessage>
-          <CopyMessage text={item.text} />
+          <CopyMessage text={item.text} at={item.at} />
         </li>
       );
     }
@@ -273,11 +201,12 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
     case "agent":
       return (
         // `data-quote`: its thread (the item's id begins with it, model/thread.ts `itemID`), for Quote in message.
-        <li data-key={key} data-quote={item.id.slice(0, 36)} className={`message ${COPYABLE}${enter}`} title={item.at === undefined ? undefined : clockTime(item.at, Date.now())}>
+        <li data-key={key} data-quote={item.id.slice(0, 36)} className={`message ${COPYABLE}${enter}`}>
           {item.at !== undefined && <span className="sr-only" data-find-skip=""><MessageTime at={item.at} />: </span>}
-          <Markdown className="selectable md-talk" text={item.text} action={runAction(item.id.slice(0, 36))} />
+          {details ? <Answer id={item.id} text={item.text} folds={details} fresh={fresh} action={runAction(item.id.slice(0, 36))} open={open} toggle={() => toggle(detailsOf(key))} />
+            : <Words id={item.id} text={item.text} fresh={fresh} action={runAction(item.id.slice(0, 36))} />}
           <KeepInNotes thread={item.id.slice(0, 36)} item={item.id} text={item.text} />
-          <CopyMessage text={item.text} always={answer} />
+          <CopyMessage text={item.text} at={item.at} always={answer} />
         </li>
       );
     case "steps":
@@ -296,28 +225,37 @@ const EventRow = memo(function EventRow({ row: item, active, lane, agent, enter,
       // Its end is said on its turn's work line (WorkLine); the row stays, drawing nothing, so the list keeps its place.
       return null;
     case "work":
-      return <WorkLine group={item.group} agent={agent} thread={item.thread} column={lane ? "lane" : "thread"} rowKey={key} fold={folds ? { open, toggle: folds === "full" ? () => toggle(item.group.key) : undefined } : undefined} doing={doing} numbered={numbered} stop={stop} />;
+      return <WorkLine group={item.group} agent={agent} thread={item.thread} column={lane ? "lane" : "thread"} rowKey={key} fold={folds ? { open, toggle: folds === "full" ? () => toggle(item.group.key) : undefined } : undefined} doing={doing} live={live} numbered={numbered} stop={stop} />;
     case "rewind":
       return <RewindPanel thread={item.thread} rowKey={key} />;
   }
 }, sameRow);
 
-/** `name`: whose words they are when nothing above says it ("" is Vix Code). */
-function Writing({ of, name }: { of: string; name: string | null }) {
-  if (!useReply(of)) return null;
+/** What stands for the open details of a message among the rows the person turned. */
+const detailsOf = (key: string) => `details:${key}`;
+
+/** `name`: whose words they are when nothing above says it ("" is Vix Code). `details`: in the conversation, where only a
+ *  message stands, as it will once it's whole; words on the way are on the turn's line, which begins with the first of them. */
+function Writing({ of, name, details, onLine }: { of: string; name: string | null; details?: Folds; onLine: boolean }) {
+  const text = useReply(of);
+  if (!text || (onLine && !isMessage(text))) return null;
   return <>
     {name !== null && <li aria-hidden="true" data-find-skip="" className="message said-by"><Voice name={name || undefined} /></li>}
-    <li className="message"><LiveReply of={of} /></li>
+    <li className="message">{details ? <LiveAnswer of={of} folds={details} /> : <LiveReply of={of} />}</li>
   </>;
 }
 
 /** `voice`: the name the agent's words stand under (an agent of several, by its work); absent, Vix Code. `continued`: words
  *  of the same voice stand right above, so its first line needs no name. `writing`: the lane whose message, while its agent
  *  writes it, stands after the last row. */
-export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false, writing, folds = false, earlier = false, numbered = true, asides, stop }: {
+export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voice, continued = false, writing, folds = false, question = "", changed = false, over = false, earlier = false, numbered = true, asides, stop }: {
   items: ChatItem[]; active: boolean; lane?: boolean; agent?: AgentKind; voice?: string; continued?: boolean; writing?: string;
-  /** The conversation with Vix Code: each turn is its line and the agent's newest words, until the person opens it. */
+  /** The conversation with Vix Code: each turn is its line and the agent's answer, until the person opens it. */
   folds?: boolean;
+  /** The person's words that what is shown came of, and whether a file changed for them: what of an answer may fold. */
+  question?: string; changed?: boolean;
+  /** The agent is done, and the engine still checks what it made: its answer is there already. */
+  over?: boolean;
   /** What came of an earlier message. */
   earlier?: boolean;
   /** Whether a turn says its number: not in a conversation with Vix Code, where an agent's turns aren't the person's messages. */
@@ -364,11 +302,12 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   const day = new Date().toDateString(); // a message's time gains its date when the day changes
   // Shown elsewhere: a tool outside a lane, a question still waiting for its answer (laneRows, which find reads too).
   const shown = laneRows(items, lane);
-  const groups = workGroups(shown, active);
+  const groups = workGroups(shown, active, lane ? items[0]?.at : undefined);
   const ended = (group: WorkGroup) => (thread && group.turn !== null ? findTurn(checkpoints[thread]?.turns, group.turn) : undefined);
-  // While its next words are written, the ones before them go with the rest.
-  const speaks = useSpeaks(writing);
-  const under = folds ? foldedRows(shown, groups, { earlier, writing: speaks }) : null;
+  // While the next message is written, the one before it goes with the rest.
+  const reads = () => isMessage(replies.of(writing));
+  const speaks = useSyncExternalStore(replies.subscribe, reads, reads);
+  const under = folds ? foldedRows(shown, groups, { earlier, writing: speaks, over }) : null;
   // What each ended turn recorded for the files its steps edited.
   const changes = new Map<string, RowChange>();
   groups.forEach((group, index) => {
@@ -391,6 +330,8 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
       const [turn] = [...under ?? []].find(([, rows]) => rows.includes(at)) ?? [];
       if (steps?.kind === "steps") setOpened((now) => new Set([...now, key, ...steps.rows.flatMap((row) => row.kind === "reads" ? [rowKey(row)] : [])]));
       if (turn) setOpened((now) => new Set([...now, turn]));
+      // Its details count among its matches, so they are there to go to.
+      if (steps?.kind === "agent") setOpened((now) => new Set([...now, detailsOf(key)]));
     };
     area.addEventListener(FIND_REVEAL, reveal);
     return () => area.removeEventListener(FIND_REVEAL, reveal);
@@ -407,7 +348,13 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   let speaking = continued;
   const folded = new Set([...under ?? []].flatMap(([key, rows]) => (opened.has(key) ? [] : rows)));
   // The answer of a conversation at rest, when nobody wrote since.
-  const answer = active || earlier || shown.at(-1)?.kind === "you" ? -1 : answerAt(shown);
+  const answer = (active && !over) || earlier || shown.at(-1)?.kind === "you" ? -1 : answerAt(shown);
+  // The engine counts files when a turn ends; its agent may speak of them before that.
+  const wrote = !folds || changed || shown.some((row) => row.kind === "steps" && stepsTools(row).some((tool) => tool.allowed !== false && toolWork(tool.summary).kind === "edit"));
+  const detailsAt = (index: number): Folds => {
+    const asked = shown.slice(0, index).findLast((row) => row.kind === "you" && !row.from);
+    return foldsFor(asked?.kind === "you" ? asked.text : question, wrote);
+  };
   const places = placeAsides(asides ?? [], asides?.length ? shown.map((row) => (row.kind === "steps" ? stepsTools(row)[0]?.at : row.at)) : []);
   const place = (index: number) => {
     for (const aside of places.get(index) ?? []) {
@@ -424,14 +371,18 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
       rows.push({ ...base, row: { kind: "voice", id: item.kind + item.id, name: voice }, enter: "" });
     }
     if (folded.has(index)) stood.current.add(rowKey(item));
-    const enter = fresh[index] && index > lastShownAtOpen && !stood.current.has(rowKey(item)) && !(item.kind === "agent" && replies.wasRead(item.id)) ? " animate-vx-enter" : "";
+    const came = fresh[index]! && index > lastShownAtOpen, lay = stood.current.has(rowKey(item));
+    // Words that were on the turn's line take their place under it: they fade in there, and nothing moves.
+    const answers = !!folds && item.kind === "agent" && ![...under!.values()].some((rows) => rows.includes(index));
+    const read = item.kind === "agent" && replies.wasRead(item.id);
+    const enter = !came || (lay && !answers) || (read && !(answers && !isMessage(item.text))) ? "" : lay || read ? " animate-vx-fade" : " animate-vx-enter";
     while (next < groups.length && groups[next]!.at === index) {
       const group = groups[next++]!;
       // Its key is the group's own ("work" and its first row's key), so it keeps its place as the turn grows.
-      const turn = ended(group), doing = asked.size ? "Waiting for you" : speaks ? null : stepUnderWay(shown.at(-1));
+      const turn = ended(group), waits = asked.size > 0, doing = waits ? "Waiting for you" : over ? "Checking the result" : speaks ? null : stepUnderWay(shown);
       if (!folds || group.answered || group.running || turn) rows.push({
         ...base, row: { kind: "work", id: group.key.slice("work".length), group, thread }, enter: "", numbered, ...(group.running && stop ? { stop } : {}),
-        ...(under ? { folds: under.get(group.key)!.length || turn?.files.length ? "full" : "empty", open: opened.has(group.key), ...(group.running && doing ? { doing } : {}) } : {}),
+        ...(under ? { folds: under.get(group.key)!.length || turn?.files.length ? "full" : "empty", open: opened.has(group.key), ...(group.running && doing ? { doing } : {}), ...(group.running && !waits && writing ? { live: writing } : {}) } : {}),
       });
     }
     if (folded.has(index)) return;
@@ -443,7 +394,8 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
         opened: new Set(keys.filter((each) => opened.has(each))),
         asked: new Set(stepsTools(item).map((tool) => tool.summary).filter((summary) => asked.has(summary))),
       } });
-    } else rows.push({ ...base, row: item, enter, ...(index === answer ? { answer: true } : {}) });
+    } else rows.push({ ...base, row: item, enter, ...(index === answer ? { answer: true } : {}), ...(item.kind === "agent" && came ? { fresh: true } : {}),
+      ...(answers ? { details: detailsAt(index), open: opened.has(detailsOf(key)) } : {}) });
     if (item.kind === "turn" && spot === item.number && panel) rows.push({ ...base, row: panel, enter: "" });
   });
   if (asides?.length) place(shown.length);
@@ -456,6 +408,6 @@ export function Events({ items, active, lane = false, agent = DEFAULT_AGENT, voi
   const keep = rows.flatMap((props, index) => props.row.kind === "rewind" ? [index] : []);
   return <>
     <EventWindow keys={rows.map((props) => props.row.kind + props.row.id)} draw={draw} keep={keep} />
-    {writing && <Writing of={writing} name={speaking ? null : voice ?? ""} />}
+    {writing && <Writing of={writing} name={speaking ? null : voice ?? ""} details={folds ? detailsAt(shown.length) : undefined} onLine={groups.some(({ running }) => running)} />}
   </>;
 }

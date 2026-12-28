@@ -515,12 +515,15 @@ export function parseMarkdown(source: string, options: ParseOptions = {}): Block
   return blocks;
 }
 
-/** Re-parses the last paragraph (or the last one in the last list item or quote) with its spans left open. */
+/** Re-parses the last paragraph, heading or table cell (or the last one in the last list item or quote) with its spans left open. */
 function openTail(blocks: Block[]) {
   const last = blocks[blocks.length - 1];
   if (!last) return;
-  const source = last.kind === "paragraph" ? (last as ParagraphWithSource).source : undefined;
-  if (source !== undefined) blocks[blocks.length - 1] = { kind: "paragraph", children: parseInline(source, 0, true) };
+  const source = tails.get(last);
+  if (source !== undefined && last.kind === "table") {
+    const row = last.rows[last.rows.length - 1] ?? last.head;
+    row[source.at] = parseInline(source.text, 0, true);
+  } else if (source !== undefined) blocks[blocks.length - 1] = { ...last as Extract<Block, { kind: "paragraph" | "heading" }>, children: parseInline(source.text, 0, true) };
   else if (last.kind === "quote") openTail(last.children);
   else if (last.kind === "list") {
     const item = last.items[last.items.length - 1];
@@ -528,8 +531,9 @@ function openTail(blocks: Block[]) {
   }
 }
 
-/** A paragraph keeps its source (not enumerable, so it isn't part of the tree) for the streaming pass. */
-type ParagraphWithSource = Extract<Block, { kind: "paragraph" }> & { source?: string };
+/** What the streaming pass parses again: a paragraph's or heading's text, or the last filled cell of a table and its column. */
+const tails = new WeakMap<Block, { text: string; at: number }>();
+const withTail = (block: Block, text: string, at = 0): Block => { tails.set(block, { text, at }); return block; };
 
 function parseBlocks(lines: string[], depth: number): Block[] {
   const blocks: Block[] = [];
@@ -577,7 +581,8 @@ function parseBlocks(lines: string[], depth: number): Block[] {
 
     const heading = HEADING.exec(line);
     if (heading) {
-      blocks.push({ kind: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, children: parseInline((heading[2] ?? "").trim(), 0) });
+      const words = (heading[2] ?? "").trim();
+      blocks.push(withTail({ kind: "heading", level: heading[1]!.length as 1 | 2 | 3 | 4 | 5 | 6, children: parseInline(words, 0) }, words));
       i += 1;
       continue;
     }
@@ -629,9 +634,7 @@ function parseBlocks(lines: string[], depth: number): Block[] {
 }
 
 function paragraph(text: string): Block {
-  const block: ParagraphWithSource = { kind: "paragraph", children: parseInline(text, 0) };
-  Object.defineProperty(block, "source", { value: text, enumerable: false });
-  return block;
+  return withTail({ kind: "paragraph", children: parseInline(text, 0) }, text);
 }
 
 function parseList(lines: string[], from: number, first: ItemStart, depth: number): { list: Block; end: number } {
@@ -709,6 +712,7 @@ function parseTable(lines: string[], from: number): { table: Block; end: number 
     return left && right ? "center" : right ? "right" : left ? "left" : null;
   });
   const rows: Inline[][][] = [];
+  let newest = head;
   let i = from + 2;
   while (i < lines.length && lines[i]!.trim() && rows.length < MAX_ROWS) {
     if (!lines[i]!.includes("|") && startsBlock(lines, i)) break;
@@ -716,9 +720,11 @@ function parseTable(lines: string[], from: number): { table: Block; end: number 
     const row = cells(lines[i]!).slice(0, head.length);
     while (row.length < head.length) row.push("");
     rows.push(row.map((cell) => parseInline(cell, 0)));
+    newest = row;
     i += 1;
   }
-  return { table: { kind: "table", align, head: head.map((cell) => parseInline(cell, 0)), rows }, end: i };
+  const at = Math.max(0, newest.findLastIndex(Boolean));
+  return { table: withTail({ kind: "table", align, head: head.map((cell) => parseInline(cell, 0)), rows }, newest[at] ?? "", at), end: i };
 }
 
 // ---------------------------------------------------------------------------------------------------------------

@@ -5,7 +5,7 @@
 import type { GlyphKind } from "@vixentio/ui";
 
 import type { Environment } from "./environment.ts";
-import { builders, cap, failures, finishOf, heldByReview, isCheck, isOver, making, passing, together, told, verdicts, type Finish, type Verdict } from "./finish.ts";
+import { builders, cap, cutOff, failures, finishOf, heldByReview, isCheck, isOver, making, outside, passing, together, told, verdicts, type Finish, type Verdict } from "./finish.ts";
 import { allFindings, holdsUp, isSettled, stateOf, type Finding } from "./findings.ts";
 import { neverBegan } from "./publication.ts";
 import { racing } from "./race.ts";
@@ -97,7 +97,7 @@ export function requestProgress(request: Request, env: Pick<Environment, "state"
 
   const finish = finishOf(request);
   const pass = finish?.by ? request.lanes.find((lane) => lane.threadId === finish.by) : request.lanes.findLast((lane) => isFinalPass(lane) && !lane.replaced);
-  const list = finish ? verdicts(finish, env) : [];
+  const list = finish ? checkRows(finish, env) : [];
   // At work before or after everyone's work was checked: on the person's reply to it, or settling what an agent that only
   // reads waits for. All of it is put together and checked after this.
   const replying = !!pass && !passing(finish) && ["running", "needs-you", "waiting", "ready"].includes(laneStage(pass, request.lanes));
@@ -126,6 +126,24 @@ function reviewStage(request: Request, found: readonly Finding[], rechecks: read
   const held = found.filter(holdsUp);
   if (held.length) return { ...stage, mark: "needs-you", label: "The review needs you", note: held[0]!.title, count };
   return { ...stage, mark: "review", label: "Reviewed", note: "", count: found.every(isSettled) ? `${found.length} settled` : count };
+}
+
+/** Everything that was looked at, and what wasn't, each in a row: once it's over nothing is left out without a word. */
+export function checkRows(finish: Finish, env?: Pick<Environment, "state" | "lines" | "step">): Verdict[] {
+  const list = verdicts(finish, env);
+  if (making(finish) || finish.server === undefined) return list;
+  const none = !finish.checks || (finish.checked && !finish.checks.length), page = list.findIndex(({ id }) => id === "page"), at = page < 0 ? list.length : page;
+  return [...(finish.server || finish.started === false ? [] : [{ id: "app", label: "App starts", state: "notRun" as const, detail: "Nothing to start" }]), ...list.slice(0, at),
+    ...(none ? [{ id: "checks", label: "Checks", state: "notRun" as const, ...(finish.checks ? { detail: "The project has none" } : {}) }] : []), ...list.slice(at)];
+}
+
+const WORDS: Record<Exclude<Verdict["state"], "notRun">, string> = { waiting: "", running: "Running", passed: "Passed", failed: "Failed", tooWide: "Too wide" };
+/** How one stands, in a word, from what is known of it only: a check of the project's was kept from running (Blocked), stopped
+ *  before it said anything, or left out; the rest was never tried, or there is nothing here to try (its `detail` says so). */
+export function checkWord(check: Verdict): string {
+  if (check.state !== "notRun") return WORDS[check.state];
+  if (isCheck(check)) return cutOff(check) ? "Took too long" : outside(check) ? "Blocked" : "Skipped";
+  return check.detail ? "Not applicable" : "Not performed";
 }
 
 const starts = (list: readonly Verdict[]) => list.some(({ id, state }) => id === "app" && state === "passed");

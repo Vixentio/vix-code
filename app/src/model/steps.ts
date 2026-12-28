@@ -31,13 +31,22 @@ const COMMANDS: [RegExp, Words][] = [
 const COMMAND: Words = ["Running a command", "Ran a command"];
 
 /** What a command does, from its first part that isn't only going to a folder. */
+const partsOf = (command: string): string[] => command.split(/&&|\|\||[;|\n]/).map((part) => part.trim().replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, "")).filter(Boolean);
 function commandWords(command: string): Words {
-  const parts = command.split(/&&|\|\||[;|\n]/).map((part) => part.trim().replace(/^(?:[A-Z_][A-Z0-9_]*=\S*\s+)+/, "")).filter(Boolean);
-  const first = parts.find((part) => !/^(?:cd|export|set|echo)\b/.test(part)) ?? "";
+  const first = partsOf(command).find((part) => !/^(?:cd|export|set|echo)\b/.test(part)) ?? "";
   // Words in quotes are what it was given, not what it does.
   const bare = first.replace(/(["']).*?\1/g, "");
   return COMMANDS.find(([pattern]) => pattern.test(bare))?.[1] ?? COMMAND;
 }
+
+/** Whether a command looks at something or starts it, by its first part: nothing an agent would have to report on. */
+export const onlyLooks = (command: string): boolean => /^(?:Looking|Asking)/.test(commandWords(command)[0]) || /\b(?:dev|start|serve|preview|open|sleep|kill)\b/.test(partsOf(command)[0] ?? "");
+const READS = /^(?:cd|echo|sleep|sort|uniq|cut|jq|ls|find|cat|head|tail|grep|rg|wc|tree|pwd|stat|file|sed\s+-n|git\s+(?:status|diff|show|log|blame|rev-parse))\b/;
+/** Whether a command can't have changed a file: each part of it reads, and what it prints goes nowhere. */
+export const onlyReads = (command: string): boolean => !/>(?!\s*(?:&\d|\/dev\/null))|\s-(?:delete|exec|ok)|`|\$\(/.test(command) && partsOf(command).every((part) => READS.test(part));
+
+/** Whether a command runs the project's tests, by its first part, and doesn't only ask the test program something. */
+export const runsTests = (command: string): boolean => commandWords(command)[1] === "Ran the tests" && !/\s(?:--?(?:version|help|listTests|list|collect-only|co|dry-run|showConfig|init)|-[hvV])(?=\s|$)|\binstall\b/.test(command);
 
 const capital = (text: string) => text.charAt(0).toLocaleUpperCase() + text.slice(1);
 const spaced = (name: string) => capital(name.replace(/([a-z0-9])([A-Z])/g, "$1 $2").replace(/[_-]+/g, " ").trim().toLowerCase());

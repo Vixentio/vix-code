@@ -7,7 +7,7 @@ import { Tooltip } from "@vixentio/ui/affect/tooltip-clean";
 import { Checkbox } from "@vixentio/ui/affect/checkbox-clean";
 import { Button, FIELD, ICON_TRIGGER, Menu, MenuItem, OBJECT, Select, StatusDot } from "@vixentio/ui";
 import {
-  ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, CircleUserRound, UserRound, ChevronRight, Copy, Download, Ellipsis, FileText, Folder, FolderOutput, FolderPlus, Folders, GitFork, GripVertical,
+  ArrowLeft, ArrowUpRight, ChartNoAxesColumn, Check, CircleUserRound, UserRound, ChevronRight, Copy, Download, Ellipsis, FileText, Folder, FolderMinus, FolderOutput, FolderPlus, Folders, GitFork, GripVertical,
   HardDrive, Info, Keyboard, LibraryBig, Link, LogIn, LogOut, MessagesSquare, Minus, Pencil, Plug, Plus, ScrollText, Search, RefreshCw, Server, SlidersHorizontal, SquareTerminal, Trash2, Ungroup, Users, Volume2, X,
 } from "lucide-react";
 import { useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
@@ -901,6 +901,7 @@ function Projects() {
         {loose.length ? rows(loose)
           : <p className="px-4 py-4 text-fg-secondary">{projects.length ? "Every project is in a group." : "No project folders yet."}</p>}
       </SettingsGroup>
+      <RemovedProjects />
       {looked && <AgentRecords project={looked} projects={projects} choose={setLooked} />}
       {looked && <ProjectVariables project={looked} projects={projects} choose={setLooked} />}
       <LessonsGroup />
@@ -1019,6 +1020,31 @@ function NewGroup({ projects, groups, chosen, onDone }: { projects: readonly Pro
   );
 }
 
+/** Projects taken out of Vix Code whose data is still here: adding the folder brings one back, and only this deletes it. */
+function RemovedProjects() {
+  const [{ removedProjects }, store] = useStore();
+  if (!removedProjects.length) return null;
+  return (
+    <SettingsGroup title="Removed projects" note={removedProjects.length} terms={removedProjects.flatMap((project) => [project.name, project.root])}
+      description={`${THIS_HOST.name} still has their conversations, variables, drafts and settings. Add a folder again to get them back.`}>
+      <ul className="divide-y divide-hairline">
+        {removedProjects.map((project) => (
+          <li key={project.id} className={SETTING}>
+            <Folder size={16} className="shrink-0 text-fg-tertiary" aria-hidden />
+            <div className="min-w-0 flex-1 basis-36">
+              <p className="truncate font-medium text-fg">{project.name}</p>
+              <p className={`selectable mt-0.5 truncate ${META}`} title={project.root}>{shownFolder(project.root)}</p>
+            </div>
+            <Button size="sm" aria-haspopup="dialog" aria-label={`Permanently remove the data of ${project.name}`} onClick={() => store.askRemoveProject(project.id, true)}>
+              Permanently Remove Data…
+            </Button>
+          </li>
+        ))}
+      </ul>
+    </SettingsGroup>
+  );
+}
+
 function AddProject() {
   const [, store] = useStore();
   return <Button size="sm" onClick={() => store.newProject.open()}><FolderPlus size={14} />New project…</Button>;
@@ -1059,7 +1085,7 @@ function ProjectRow({ project, busy, dragging, handle, onNewGroup, unfolds }: {
         {busy && <span className="text-xs text-fg-tertiary">Agents running</span>}
         <div className="flex items-center gap-1.5">
           <ModeOverride target={{ project: project.id }} name={project.name} />
-          <Menu label={`More for ${project.name}`} trigger={<span className="flex" title="More"><Ellipsis size={15} aria-hidden /></span>} triggerClassName={ICON_TRIGGER} place="below-right" width="w-60">
+          <Menu label={`More for ${project.name}`} trigger={<span className="flex" title="More"><Ellipsis size={15} aria-hidden /></span>} triggerClassName={ICON_TRIGGER} place="below-right" width="w-72">
             <MenuItem aria-expanded={showSetup} title="Instruction files, the default preset and the folders agents get" onClick={() => setShowSetup(!showSetup)}>
               <FileText size={14} aria-hidden className={icon} />{showSetup ? "Close set up" : "Set up"}
             </MenuItem>
@@ -1079,7 +1105,10 @@ function ProjectRow({ project, busy, dragging, handle, onNewGroup, unfolds }: {
             <MenuItem onClick={onNewGroup}><Plus size={14} aria-hidden className={icon} />New group with this project…</MenuItem>
             <div role="separator" className="mx-2 my-1 h-px bg-hairline" />
             <MenuItem aria-haspopup="dialog" aria-label={`Remove ${project.name}`} onClick={() => store.askRemoveProject(project.id)}>
-              <Trash2 size={14} aria-hidden className={icon} />Remove…
+              <FolderMinus size={14} aria-hidden className={icon} />Remove Project…
+            </MenuItem>
+            <MenuItem aria-haspopup="dialog" aria-label={`Permanently remove the data of ${project.name}`} onClick={() => store.askRemoveProject(project.id, true)}>
+              <Trash2 size={14} aria-hidden className={icon} />Permanently Remove Project Data…
             </MenuItem>
           </Menu>
         </div>

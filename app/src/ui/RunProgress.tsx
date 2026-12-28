@@ -3,10 +3,10 @@ import { ChevronRight, ExternalLink } from "lucide-react";
 import { useId, useState, type ReactNode } from "react";
 
 import { laneFeature } from "../model/engineFeatures.ts";
-import { cutOff, isOver, making, passing, stoppable, type Verdict } from "../model/finish.ts";
+import { isOver, making, passing, stoppable, triesOf, type Verdict } from "../model/finish.ts";
 import { stateOf, unconfirmed, wordsOn, type Finding, type FindingState } from "../model/findings.ts";
 import { plainLine } from "../model/markdown.ts";
-import { MARK, requestProgress, type Progress, type Stage, type StageID } from "../model/requestProgress.ts";
+import { checkWord, MARK, requestProgress, type Progress, type Stage, type StageID } from "../model/requestProgress.ts";
 import { laneStage, laneStateWord, missed, type Lane, type Request } from "../model/request.ts";
 import { taskStatusWord } from "../model/words.ts";
 import { Markdown } from "./Markdown.tsx";
@@ -121,7 +121,7 @@ function insideOf(stage: StageID, progress: Progress, request: Request, past: bo
           <span className="shrink-0 text-fg-tertiary">{[task.lanes.length > 1 ? `${task.lanes.length} agents` : "", after.length ? `after ${names.format(after)}` : ""].filter(Boolean).join(", ")}</span>
         </li>
       );
-    })}</ol><Tries request={request} />{!!request.planCosts?.length && !past && <p className="mt-1.5 pb-1 text-fg-tertiary"><PlanCost request={request} /></p>}</>;
+    })}</ol><Tries tries={triesOf(request)} />{!!request.planCosts?.length && !past && <p className="mt-1.5 pb-1 text-fg-tertiary"><PlanCost request={request} /></p>}</>;
     case "build": return <>
       {progress.lanes.map(agent)}
       <Handovers request={request} />
@@ -151,10 +151,9 @@ function insideOf(stage: StageID, progress: Progress, request: Request, past: bo
   }
 }
 
-/** What the plan says to try once everyone's work is in one app. */
-export function Tries({ request }: { request: Request }) {
-  const tries = request.proposal?.status === "planned" ? request.proposal.tries : undefined;
-  if (!tries?.length) return null;
+/** What the plan, or the person since then, says to try once everyone's work is in one app. */
+export function Tries({ tries }: { tries: readonly string[] }) {
+  if (!tries.length) return null;
   return <>
     <p className="mt-1.5">Once it’s all in one app, one agent tries:</p>
     <ul className="mt-0.5 list-disc pl-4">{tries.map((each) => <li key={each}>{each}</li>)}</ul>
@@ -234,22 +233,18 @@ function Found({ finding, request, past }: { finding: Finding; request: Request;
   </>;
 }
 
-const CHECK = {
-  waiting: { mark: "waiting", word: "" }, running: { mark: "running", word: "Running" }, passed: { mark: "review", word: "Passed" },
-  failed: { mark: "failed", word: "Failed" }, notRun: { mark: "waiting", word: "Not run" }, tooWide: { mark: "waiting", word: "Too wide" },
-} as const;
+const CHECK = { waiting: "waiting", running: "running", passed: "review", failed: "failed", notRun: "waiting", tooWide: "waiting" } as const;
 
 /** One thing that was looked at, with its lines when it failed or couldn't be run. */
 export function Check({ check }: { check: Verdict }) {
-  const { mark } = CHECK[check.state], word = cutOff(check) ? "Took too long" : CHECK[check.state].word;
   const [open, setOpen] = useState<boolean | null>(null);
   const lines = check.state === "failed" || check.state === "notRun" ? check.lines : undefined;
   const shown = !!lines && (open ?? false);
   const row = <>
-    <StateGlyph kind={mark} />
+    <StateGlyph kind={CHECK[check.state]} />
     <span className="shrink-0 text-fg">{check.label}</span>
     <span className="min-w-0 flex-1 truncate font-mono text-[11px]">{check.detail}</span>
-    <span className={`shrink-0 tabular-nums ${check.state === "failed" ? "text-danger" : ""}`}>{check.id === "page" && check.state === "notRun" ? (check.detail ? "" : "Not looked at") : word}{check.seconds !== undefined && (check.state === "passed" || check.state === "failed") ? (check.seconds < 1 ? " in under a second" : ` in ${Math.round(check.seconds)}s`) : ""}</span>
+    <span className={`shrink-0 tabular-nums ${check.state === "failed" ? "text-danger" : ""}`}>{checkWord(check)}{check.seconds !== undefined && (check.state === "passed" || check.state === "failed") ? (check.seconds < 1 ? " in under a second" : ` in ${Math.round(check.seconds)}s`) : ""}</span>
     {lines && <Chevron open={shown} />}
   </>;
   return <>

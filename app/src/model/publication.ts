@@ -1,3 +1,4 @@
+import { splitAnswer } from "./answer.ts";
 import { cloudReviewable } from "./cloudReview.ts";
 import { changedFiles, type ChangedFile } from "./diff.ts";
 import { parsePublishPreflight, type PublishPreflight } from "./host.ts";
@@ -254,8 +255,8 @@ export function generateDraft(request: Request, turns: Record<string, LaneTurns 
   } else {
     const results = lanes.flatMap((lane) => {
       const result = answers(lane, turns[lane.threadId]);
-      // A list item's later paragraphs are indented to stay in it.
-      return result.length ? [lanes.length > 1 ? `- ${lane.name}: ${result.map((text, index) => index ? text.replace(/^(?=.)/gm, "  ") : text).join("\n\n")}`
+      // Of several, each without its details: the diff has them. A list item's later paragraphs are indented to stay in it.
+      return result.length ? [lanes.length > 1 ? `- ${lane.name}: ${result.map((text) => splitAnswer(text).main).join("\n\n").replace(/\n(?=.)/g, "\n  ")}`
         : result.join("\n\n")] : [];
     });
     body = [...plans, results.join("\n")].filter(Boolean).join("\n\n");

@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { base, version, type Finish } from "../src/model/finish.ts";
 import { changedNothing, needsYouItems, summariseRequest, type Lane, type Request } from "../src/model/request.ts";
 import { requestProgress } from "../src/model/requestProgress.ts";
+import { checkRows, checkWord } from "../src/model/requestProgress.ts";
 import { requestTalk } from "../src/model/requestTalk.ts";
 import { changesByAgent, taskGroups, taskTitle } from "../src/model/requestTasks.ts";
 import type { ChatItem, Thread } from "../src/model/thread.ts";
@@ -71,7 +72,7 @@ test("what an agent answers to the person is said after the message; that it sta
   const planned = lane("api", "needsReview", {}, [says("p", "Here is my plan.", 1500), turn(1, 1600), says("s1", "Built the route.", 2000), turn(2, 2100)], done);
   assert.deepEqual(requestTalk({ lanes: [planned, lane("ui", "failed")] }), [], "two turns of its own are no news");
   const asked = lane("api", "needsReview", {}, [says("s1", "Built the route.", 2000), turn(1, 2100), you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500), says("s3", "# Answer\n\nTo keep the order.\n\nMore.", 4000), turn(2, 4100)], done);
-  assert.deepEqual(requestTalk({ lanes: [asked, lane("ui", "applying")] }).map((entry) => (entry.kind === "you" ? ["you", entry.text, entry.to] : [entry.name, entry.text])),
+  assert.deepEqual(requestTalk({ lanes: [asked, lane("ui", "applying")] }).map((entry) => (entry.kind === "you" ? ["you", entry.text, entry.to] : entry.kind === "answer" ? [entry.name, entry.text] : [])),
     [["you", "Why a queue?", ["API"]], ["API", "# Answer\n\nTo keep the order.\n\nMore."]], "one that answers alone is heard out");
   const still = lane("api", "applying", {}, [you("y", "Why a queue?", 3000), says("s2", "Looking.", 3500)]);
   assert.equal(requestTalk({ lanes: [still] }).length, 1, "not before it's done");
@@ -159,6 +160,14 @@ test("all agents being done isn't a finished request until their work was put to
   assert.deepEqual([requestProgress(neither, undefined, true)!.summary, lines(neither).at(-1)], ["Built 2 tasks · put together · not checked", ["review", "Not checked", "", "2 not run"]]);
   const down = finish({ phase: "needsYou", server: true, started: false, checks: [{ name: "npm test", role: "test", state: "passed" }], why: "x" });
   assert.deepEqual(lines(down).at(-1), ["needs-you", "Checked", "The app didn’t start", "1 of 1 passed"]);
+  // Every row says how it stands, what was left out too.
+  const words = (more: Partial<Finish>) => checkRows(finish(more).finish!).map((check) => [check.label, checkWord(check), check.detail ?? ""]);
+  const test = { name: "npm test", role: "test" as const };
+  assert.deepEqual(words({ server: true, started: true, page: null, checks: null }), [["App starts", "Passed", ""], ["Checks", "Not performed", ""], ["Page opens", "Not performed", ""]]);
+  assert.deepEqual(words({ server: false, checks: [] }), [["App starts", "Not applicable", "Nothing to start"], ["Checks", "Not applicable", "The project has none"]]);
+  assert.deepEqual(words({ server: true, started: true, page: { opened: true, blank: false, errors: ["/ was answered with 404"] }, checks: [{ ...test, state: "passed" }] }).at(-1), ["Page opens", "Not applicable", "No page at /"]);
+  assert.deepEqual([{}, { kind: "refused" as const }, { kind: "timedOut" as const, seconds: 300 }, { kind: "timedOut" as const }].map((why) => words({ server: false, checks: [{ ...test, state: "notRun", ...why }] })[1]![1]), ["Skipped", "Blocked", "Took too long", "Skipped"]);
+  assert.deepEqual(words({ phase: "checking", server: true, checks: [], checked: false }).map(([label, word]) => [label, word]), [["App starts", "Running"], ["Page opens", ""]], "nothing is said of what may still come");
   const stuck = requestProgress(finish({ phase: "needsYou", overlaps: ["src/styles.css"], why: "x" }), undefined, true)!;
   assert.deepEqual([stuck.settled, stuck.stages.at(-2)!.mark, stuck.stages.at(-2)!.label], [false, "needs-you", "Not put together"]);
 });

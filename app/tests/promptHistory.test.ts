@@ -135,11 +135,11 @@ test("a request the secret check stopped, here or at the planner, is forgotten",
   assert.deepEqual(redacted.get().prompts, {});
 });
 
-test("a removed project takes its history with it", async () => {
+test("a removed project's history stays for when it's back", async () => {
   const store = createStore(ports());
   await store.load();
   store.prompts.remember("p1", "Fix it");
   store.askRemoveProject("p1");
   assert.equal(await store.confirmRemoveProject(), true);
-  assert.deepEqual(store.get().prompts, {});
+  assert.deepEqual(Object.keys(store.get().prompts), ["p1"]);
 });

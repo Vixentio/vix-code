@@ -19,7 +19,7 @@ export function arrivedAfterOpen(seenAtOpen: Set<string>, opened: boolean, key: 
 }
 
 /** Whether the page of the window it's drawn in can be seen now. */
-const pageVisible = (win: AppWindow) => win.document === undefined || win.document.visibilityState !== "hidden";
+export const pageVisible = (win: AppWindow) => win.document === undefined || win.document.visibilityState !== "hidden";
 
 /** For a list: call the answer with each row's key while rendering; true for rows that arrived after the list opened. */
 export function useArrivals(): (key: string) => boolean {

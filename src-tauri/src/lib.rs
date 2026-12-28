@@ -38,6 +38,7 @@ pub mod diagnostics;
 mod disk;
 pub mod engine;
 mod environments;
+mod erase_project;
 mod export_all;
 mod extra_windows;
 pub mod failure;
@@ -424,6 +425,8 @@ pub fn run() {
             new_project::project_put_on_github,
             commands::projects_scratch,
             commands::projects_remove,
+            commands::projects_removed,
+            erase_project::projects_erase,
             commands::project_groups_list,
             commands::project_group_create,
             commands::project_group_rename,

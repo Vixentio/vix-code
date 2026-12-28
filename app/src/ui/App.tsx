@@ -202,6 +202,9 @@ export function Workbench() {
     sync();
     return terminalSessions.subscribe(sync);
   }, [signedIn, store, own]);
+  // One that's added again has the terminals it had.
+  const projectIds = state.projects.map(({ id }) => id).join();
+  useEffect(() => { if (signedIn && !own && projectIds) void terminalSessions.readPages(); }, [projectIds]);
   // On the right (rightPanel.ts): several agents' tasks, or one agent's own page in their place, which follows the agent followed.
   useSyncExternalStore(rightPanel.subscribe, rightPanel.version);
   const panelOpen = !!request && rightPanel.isOpen(request.lanes);

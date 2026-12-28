@@ -202,11 +202,6 @@
   & > * { animation: vx-fade 260ms var(--ease-out-quart) 260ms both; }
   @media (prefers-reduced-motion: reduce) { animation: none; & > * { animation: none; } }
 }
-/* Words said one after another (ui/PlanThinking.tsx); each has its own delay. */
-@utility animate-vx-word {
-  animation: vx-fade 220ms var(--ease-out-quart) both;
-  @media (prefers-reduced-motion: reduce) { animation: none; }
-}
 /* `vx-leave` takes out what is going (an open card's panel), the reverse of `vx-enter`, before it is removed. */
 @keyframes vx-leave {
   to { opacity: 0; transform: translateY(-4px); }

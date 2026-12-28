@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use uuid::Uuid;
 
@@ -435,22 +435,25 @@ impl PersonalEnv {
         Ok(self.describe(&held, project))
     }
 
-    /// The project left Vix Code: its values leave the credential store. A name whose value can't be removed now stays
-    /// listed.
-    fn forget(&self, project: Uuid) {
-        let _ = self.shell.turn_off(project);
+    /// The project's data goes for good: its values leave the credential store. A name whose value can't be removed now
+    /// stays listed, and that's a failure.
+    fn forget(&self, project: Uuid) -> Result<(), Failure> {
+        self.shell.turn_off(project)?;
         let mut held = self.held.lock().unwrap();
-        if held.locked {
-            return;
-        }
+        Self::writable(&held)?;
         let mut projects = held.projects.clone();
-        let Some(listed) = projects.get_mut(&project) else { return };
+        let Some(listed) = projects.get_mut(&project) else { return Ok(()) };
         listed.references.clear();
         listed.names.retain(|name| self.secrets.remove(project, name).is_err());
+        let refused = !listed.names.is_empty();
         if listed.is_empty() {
             projects.remove(&project);
         }
-        let _ = self.commit(&mut held, projects);
+        self.commit(&mut held, projects)?;
+        if refused {
+            return Err(credential_store());
+        }
+        Ok(())
     }
 
     /// How many of the project's own variables these names don't replace.
@@ -477,6 +480,10 @@ impl PersonalEnv {
     /// `project.variables`' parameters: the whole of one project's. A name without a value is left out, and so is one
     /// that's looked up, the shell's value of that name too: only a start of the dev server gets those.
     pub(crate) fn params(&self, project: Uuid) -> Value {
+        // Kept for a project that's out of Vix Code, and given to nothing until its folder is added again.
+        if self.shell.is_out(project) {
+            return json!({ "project": project, "variables": {}, "agents": false });
+        }
         let held = self.held.lock().unwrap();
         let listed = held.projects.get(&project).cloned().unwrap_or_default();
         let mut variables: Map<String, Value> = self
@@ -711,11 +718,29 @@ async fn change(
     told.map(|()| variables)
 }
 
-/// The project was removed from Vix Code.
-pub(crate) async fn project_removed(state: &AppState, store: &Arc<PersonalEnv>, project: Uuid) {
+/// A project came into Vix Code. One that was here before has its variables again: the engine gets them as at its start.
+pub(crate) async fn project_added(app: &AppHandle, project: Uuid) {
+    let (state, store) = (app.state::<AppState>(), app.state::<Arc<PersonalEnv>>());
+    let shell = store.shell.chosen_projects().contains(&project);
+    if !shell && !store.projects().contains(&project) {
+        return;
+    }
+    let _ = tell(&state, &store, project).await;
+    // What it chose of the login shell isn't read for a project that's out.
+    if shell && store.shell.values(project).is_empty() {
+        store.shell.refresh().await;
+        let _ = tell(&state, &store, project).await;
+    }
+}
+
+/// Permanently Remove Project Data: its values leave the credential store and the engine.
+pub(crate) async fn project_erased(state: &AppState, store: &Arc<PersonalEnv>, project: Uuid) -> Result<(), Failure> {
     let own = store.clone();
-    let _ = tauri::async_runtime::spawn_blocking(move || own.forget(project)).await;
+    let forgotten = tauri::async_runtime::spawn_blocking(move || own.forget(project))
+        .await
+        .map_err(|_| storage())?;
     let _ = tell(state, store, project).await;
+    forgotten
 }
 
 #[tauri::command]
@@ -975,19 +1000,53 @@ mod tests {
     }
 
     #[test]
-    fn projects_never_see_each_others_and_a_removed_project_takes_its_values_along() {
+    fn projects_never_see_each_others_and_an_erased_project_takes_its_values_along() {
         let (folder, secrets) = (Folder::new(), Fake::default());
         let (first, second) = (Uuid::new_v4(), Uuid::new_v4());
         let store = folder.store(&secrets);
         store.set_all(first, one("KEY_A", "a")).unwrap();
         store.set_all(second, one("KEY_A", "b")).unwrap();
         assert_eq!(store.params(second)["variables"], json!({ "KEY_A": "b" }));
-        store.forget(first);
+        // A value the credential store won't let go stays listed, so it can be tried again.
+        *secrets.refuses.lock().unwrap() = true;
+        assert_eq!(store.forget(first).unwrap_err().reason, "credentialStore");
+        assert_eq!(store.projects().len(), 2);
+        *secrets.refuses.lock().unwrap() = false;
+        store.forget(first).unwrap();
         assert_eq!(store.projects(), [second]);
         assert_eq!(secrets.values.lock().unwrap().len(), 1);
         let many: Vec<_> = (0..51).map(|n| (format!("V{n}"), "x".to_owned())).collect();
         assert_eq!(store.set_all(first, many).unwrap_err().reason, "tooManyVariables");
         assert_eq!(store.projects(), [second]);
+    }
+
+    #[tokio::test]
+    async fn a_removed_projects_values_stay_kept_reach_no_engine_and_are_back_with_its_folder() {
+        let (folder, secrets) = (Folder::new(), Fake::default());
+        let elsewhere = Folder::new();
+        let root = elsewhere.0.join("acme");
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let projects = Arc::new(crate::projects::Projects::load(elsewhere.0.join("settings.json")));
+        let project = projects.add(&root).await.unwrap().id;
+        let store = folder.store(&secrets);
+        store.shell.with_projects(projects.clone());
+        store.set_all(project, one("KEY_A", "a")).unwrap();
+        store.set_agents(project, true).unwrap();
+        let whole = store.params(project);
+        assert_eq!(whole["variables"], json!({ "KEY_A": "a" }));
+
+        projects.remove(project).await.unwrap();
+        assert_eq!(
+            store.params(project),
+            json!({ "project": project, "variables": {}, "agents": false })
+        );
+        // Still there after a restart, in the credential store and not in the list's file.
+        let next = folder.store(&secrets);
+        next.shell.with_projects(projects.clone());
+        assert_eq!(secrets.values.lock().unwrap().len(), 1);
+        assert!(!folder.text().contains("\"a\""));
+        assert_eq!(projects.add(&root).await.unwrap().id, project);
+        assert_eq!(next.params(project), whole);
     }
 
     #[test]
@@ -1027,7 +1086,7 @@ mod tests {
         assert!(next.remove(project, "DB").unwrap().variables.is_empty());
         assert!(next.projects().is_empty());
         next.set_reference(project, "DB", "op://a/b/c").unwrap();
-        next.forget(project);
+        next.forget(project).unwrap();
         assert!(next.projects().is_empty());
     }
 
@@ -1037,7 +1096,7 @@ mod tests {
         std::fs::write(folder.file(), r#"{"version":3,"projects":{}}"#).unwrap();
         let store = folder.store(&secrets);
         assert_eq!(store.set_all(project, one("A_KEY", "1")).unwrap_err().reason, "variablesReadOnly");
-        store.forget(project);
+        assert_eq!(store.forget(project).unwrap_err().reason, "variablesReadOnly");
         assert!(folder.text().contains("\"version\":3"));
         assert!(secrets.values.lock().unwrap().is_empty());
         std::fs::write(folder.file(), "{").unwrap();

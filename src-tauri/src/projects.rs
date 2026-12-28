@@ -64,14 +64,40 @@ struct Settings {
     /// on with that one (new_project.rs).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     github_started: BTreeMap<Uuid, String>,
-    /// Folders the person took out of Vix Code, the latest last: one that's added again gets its old id, so its
-    /// conversations are its own again. Absent in an older file: none.
+    /// Projects the person took out of Vix Code, the latest last. What's kept under their ids stays (their settings above,
+    /// their variables, their conversations), and a folder that's added again gets its old id, so all of it is its own
+    /// again. Only `erase` forgets one. Absent in an older file: none.
     #[serde(default, skip_serializing_if = "Vec::is_empty", deserialize_with = "load_removed")]
     removed: Vec<Project>,
 }
 
-/// The most removed folders remembered; past it the oldest is forgotten, and would be a new project if added again.
-const MAX_REMOVED: usize = 100;
+impl Settings {
+    /// Whether the project is in Vix Code now.
+    fn has(&self, id: Uuid) -> bool {
+        self.projects.iter().any(|p| p.id == id)
+    }
+
+    /// What the person allowed the project to run without asking ends with its place in Vix Code.
+    fn revoke(&mut self, id: Uuid) {
+        self.environment_trust.remove(&id);
+        self.runs_trust.remove(&id);
+        self.confirmed.bypass.remove(&id);
+    }
+
+    fn tidy(&mut self) {
+        let groups = std::mem::take(&mut self.project_groups);
+        self.project_groups = tidy_groups(groups, self.projects.iter().chain(&self.removed));
+    }
+
+    /// The groups with the projects that are in Vix Code now; one that has none isn't shown.
+    fn shown_groups(&self) -> Vec<ProjectGroup> {
+        let shown = self.project_groups.iter().cloned().map(|mut group| {
+            group.projects.retain(|id| self.has(*id));
+            group
+        });
+        shown.filter(|group| !group.projects.is_empty()).collect()
+    }
+}
 
 // A damaged section remembers nothing; the rest of the file survives.
 fn load_removed<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<Vec<Project>, D::Error> {
@@ -137,11 +163,11 @@ fn group_name(name: &str) -> Option<String> {
     (length > 0 && length <= MAX_GROUP_NAME && !name.chars().any(char::is_control)).then(|| name.to_owned())
 }
 
-/// Groups as they are kept: only projects in Vix Code, each in the first group that names it, no group without one, no
-/// repeated id, well-formed names, at most `MAX_GROUPS`. Run on load and after every change, so a hand-edited or older
-/// file can never show a project twice or a group of nothing.
-fn tidy_groups(groups: Vec<ProjectGroup>, projects: &[Project]) -> Vec<ProjectGroup> {
-    let known: BTreeSet<Uuid> = projects.iter().map(|p| p.id).collect();
+/// Groups as they are kept: only projects Vix Code knows (`known`: a removed one keeps its place), each in the first group
+/// that names it, no group without one, no repeated id, well-formed names, at most `MAX_GROUPS`. Run on load and after
+/// every change, so a hand-edited or older file can never show a project twice or a group of nothing.
+fn tidy_groups<'a>(groups: Vec<ProjectGroup>, known: impl Iterator<Item = &'a Project>) -> Vec<ProjectGroup> {
+    let known: BTreeSet<Uuid> = known.map(|p| p.id).collect();
     let mut placed = BTreeSet::new();
     let mut ids = BTreeSet::new();
     let mut kept = Vec::new();
@@ -373,7 +399,7 @@ impl Projects {
             .ok()
             .and_then(|input| serde_json::from_reader(input.take(MAX_SETTINGS_BYTES as u64)).ok())
             .unwrap_or_default();
-        settings.project_groups = tidy_groups(std::mem::take(&mut settings.project_groups), &settings.projects);
+        settings.tidy();
         Projects {
             file,
             settings: Mutex::new(settings),
@@ -651,9 +677,9 @@ impl Projects {
         Ok(())
     }
 
-    /// The projects the person took out of Vix Code whose folders are remembered.
-    pub(crate) fn removed(&self) -> Vec<Uuid> {
-        self.settings.lock().unwrap().removed.iter().map(|p| p.id).collect()
+    /// The projects the person took out of Vix Code, whose data is still kept.
+    pub(crate) fn removed(&self) -> Vec<Project> {
+        self.settings.lock().unwrap().removed.clone()
     }
 
     /// Adds a chosen folder (or answers the project it already is). One that was here before is the same project again.
@@ -680,31 +706,43 @@ impl Projects {
         Ok(project)
     }
 
-    /// Takes a project out of Vix Code. Only this file changes: nothing in its folder is read or written.
+    /// Takes a project off the list. What's kept for it stays under its id, out of use until its folder is added again; what
+    /// the person allowed it to run without asking doesn't, and is asked again then. Only this file changes: nothing in
+    /// its folder is read or written.
     pub async fn remove(&self, id: Uuid) -> Result<(), Failure> {
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.clone();
         if let Some(at) = next.projects.iter().position(|p| p.id == id) {
             let project = next.projects.remove(at);
             next.removed.push(project);
-            let over = next.removed.len().saturating_sub(MAX_REMOVED);
-            next.removed.drain(..over);
         }
-        next.environment_trust.remove(&id);
-        next.runs_trust.remove(&id);
+        next.revoke(id);
+        self.save(&next)?;
+        *settings = next;
+        Ok(())
+    }
+
+    /// Forgets a project, listed or removed before, with every setting kept for it: its folder would be a new project if
+    /// added again. The last step of Permanently Remove Project Data (erase_project.rs). Nothing in its folder is read or
+    /// written.
+    pub(crate) fn erase(&self, id: Uuid) -> Result<(), Failure> {
+        let mut settings = self.settings.lock().unwrap();
+        let mut next = settings.clone();
+        next.projects.retain(|p| p.id != id);
+        next.removed.retain(|p| p.id != id);
+        next.revoke(id);
         next.dependencies_off.remove(&id);
         next.lane_folders.remove(&id);
         next.github_started.remove(&id);
-        next.confirmed.bypass.remove(&id);
         next.run_without_asking.projects.remove(&id);
-        next.project_groups = tidy_groups(std::mem::take(&mut next.project_groups), &next.projects);
+        next.tidy();
         self.save(&next)?;
         *settings = next;
         Ok(())
     }
 
     pub fn groups(&self) -> Vec<ProjectGroup> {
-        self.settings.lock().unwrap().project_groups.clone()
+        self.settings.lock().unwrap().shown_groups()
     }
 
     /// Makes a group of these projects (each leaves the group it was in). It needs a name and at least one project.
@@ -772,12 +810,12 @@ impl Projects {
         let mut settings = self.settings.lock().unwrap();
         let mut next = settings.clone();
         edit(&mut next)?;
-        next.project_groups = tidy_groups(std::mem::take(&mut next.project_groups), &next.projects);
+        next.tidy();
         if next.project_groups != settings.project_groups {
             self.save(&next)?;
             *settings = next;
         }
-        Ok(settings.project_groups.clone())
+        Ok(settings.shown_groups())
     }
 
     /// Written whole to a temporary file and renamed, so a crash never leaves half a file.
@@ -855,31 +893,109 @@ mod tests {
         // Until something is removed the file has no new section: an older build reads it as before.
         let saved: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         assert!(saved.get("removed").is_none());
-        projects.approve_file(acme.id, &"a".repeat(64)).unwrap();
         projects.remove(acme.id).await.unwrap();
         projects.remove(Uuid::new_v4()).await.unwrap();
 
-        // After a restart too, and it has nothing the person allowed it before.
+        // After a restart too, and without a second record of it.
         let again = Projects::load(file.clone());
-        assert_eq!((again.list().await, again.removed()), (vec![beta.clone()], vec![acme.id]));
+        assert_eq!((again.list().await, again.removed()), (vec![beta.clone()], vec![acme.clone()]));
+        assert_eq!(again.add(&base.join("acme")).await.unwrap(), acme);
         assert_eq!(again.add(&base.join("acme")).await.unwrap(), acme);
         assert_eq!((again.list().await, again.removed()), (vec![beta, acme.clone()], vec![]));
-        assert_eq!(again.approved_file(acme.id), None);
 
-        // The oldest is forgotten past the most that are kept, and a damaged section remembers nothing.
-        for at in 0..=MAX_REMOVED {
+        // None is forgotten to make room (its data would be nobody's), and a damaged section remembers nothing.
+        for at in 0..120 {
             let path = base.join(format!("more-{at}"));
             std::fs::create_dir_all(path.join(".git")).unwrap();
             let more = again.add(&path).await.unwrap().id;
             again.remove(more).await.unwrap();
         }
-        assert_eq!(again.removed().len(), MAX_REMOVED);
+        assert_eq!(again.removed().len(), 120);
         assert_eq!(Projects::load(file.clone()).removed(), again.removed());
         let mut damaged: serde_json::Value = serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
         damaged["removed"] = serde_json::json!("many");
         std::fs::write(&file, serde_json::to_vec(&damaged).unwrap()).unwrap();
         let loaded = Projects::load(file);
         assert_eq!((loaded.list().await.len(), loaded.removed()), (2, vec![]));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    /// Every setting a project can have and everything it can be allowed, all set for `id`.
+    fn set_everything(projects: &Projects, id: Uuid) {
+        projects.approve_file(id, &"a".repeat(64)).unwrap();
+        projects.approve_runs(id, &"b".repeat(64)).unwrap();
+        projects.set_shares_dependencies(id, false).unwrap();
+        projects.set_lane_folders(id, vec!["web".into()]).unwrap();
+        projects.set_github_started(id, Some("ada/acme")).unwrap();
+        projects.remember(Remembered::LocalBypass { project: id }).unwrap();
+        projects
+            .set_override(&OverrideTarget::Project(id), Some(Override::BypassPermissions))
+            .unwrap();
+    }
+
+    fn has_settings(projects: &Projects, id: Uuid) -> bool {
+        !projects.shares_dependencies(id)
+            && projects.lane_folders(id) == ["web"]
+            && projects.github_started(id).as_deref() == Some("ada/acme")
+            && projects.run_without_asking().projects.get(&id) == Some(&Override::BypassPermissions)
+    }
+
+    fn allowed(projects: &Projects, id: Uuid) -> [bool; 3] {
+        let bypass = Remembered::LocalBypass { project: id };
+        [
+            projects.approved_file(id).is_some(),
+            projects.approved_runs(id).is_some(),
+            projects.remembers(bypass),
+        ]
+    }
+
+    #[tokio::test]
+    async fn a_removed_project_has_its_settings_again_after_a_restart_and_asks_again_before_it_runs_anything() {
+        let (base, file, projects, [app, website, _]) = three_projects("kept").await;
+        set_everything(&projects, app);
+        let groups = projects.create_group("Vixentio", &[app, website]).unwrap();
+        projects.remove(app).await.unwrap();
+
+        let loaded = Projects::load(file.clone());
+        assert!(loaded.registered(app).is_none());
+        assert_eq!(allowed(&loaded, app), [false; 3]);
+        assert!(!loaded.runs_without_asking(app, "claudeCode"));
+        assert_eq!(loaded.set_lane_folders(app, vec![]).unwrap_err().reason, "projectMissing");
+        assert_eq!(loaded.groups()[0].projects, vec![website], "it isn't shown in its group");
+
+        assert_eq!(loaded.add(&base.join("app")).await.unwrap().id, app);
+        assert!(has_settings(&loaded, app));
+        assert_eq!(loaded.groups(), groups, "its place in the group too");
+        assert!(has_settings(&Projects::load(file), app));
+        assert_eq!(allowed(&loaded, app), [false; 3], "Never ask is still its mode, and asks once more");
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[tokio::test]
+    async fn erasing_forgets_every_setting_of_that_project_alone_listed_or_removed() {
+        let (base, file, projects, [app, website, tools]) = three_projects("erased").await;
+        for id in [app, website, tools] {
+            set_everything(&projects, id);
+        }
+        projects.create_group("Vixentio", &[app, website]).unwrap();
+        projects.create_group("Tools", &[tools]).unwrap();
+        let before = everything(&base.join("app"));
+        projects.remove(app).await.unwrap();
+        projects.erase(app).unwrap();
+        projects.erase(tools).unwrap();
+        projects.erase(Uuid::new_v4()).unwrap();
+
+        assert_eq!(everything(&base.join("app")), before, "its folder is as it was");
+        let text = std::fs::read_to_string(&file).unwrap();
+        assert!(!text.contains(&app.to_string()) && !text.contains(&tools.to_string()), "{text}");
+        let loaded = Projects::load(file);
+        assert_eq!(
+            (loaded.list().await.len(), loaded.removed().len(), loaded.groups().len()),
+            (1, 0, 1)
+        );
+        assert!(has_settings(&loaded, website) && allowed(&loaded, website) == [true; 3]);
+        let new = loaded.add(&base.join("app")).await.unwrap().id;
+        assert!(new != app && loaded.approved_file(new).is_none(), "added again it's a new project");
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -950,7 +1066,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_actions_trust_dependency_sharing_and_archive_days_survive_reload_and_go_with_their_project() {
+    async fn run_actions_trust_dependency_sharing_and_archive_days_survive_reload_and_removal_revokes_the_trust() {
         let base = folder("workspaces");
         std::fs::create_dir_all(base.join(".git")).unwrap();
         let file = base.join("settings.json");
@@ -1007,7 +1123,7 @@ mod tests {
         projects.remove(id).await.unwrap();
         let removed = Projects::load(file);
         assert_eq!(removed.approved_runs(id), None);
-        assert!(removed.shares_dependencies(id));
+        assert!(!removed.shares_dependencies(id), "a setting stays");
         let _ = std::fs::remove_dir_all(base);
     }
 
@@ -1069,7 +1185,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn run_without_asking_is_off_by_default_survives_reload_and_its_overrides_go_with_their_project() {
+    async fn run_without_asking_is_off_by_default_and_survives_reload() {
         let base = folder("unasked");
         std::fs::create_dir_all(base.join("acme/.git")).unwrap();
         std::fs::create_dir_all(base.join("other/.git")).unwrap();
@@ -1113,7 +1229,6 @@ mod tests {
         assert_eq!(loaded.run_without_asking().projects.get(&acme), Some(&Override::AlwaysAsk));
         assert_eq!(loaded.run_without_asking().agents.get("codex"), Some(&Override::Auto));
         projects.remove(acme).await.unwrap();
-        assert!(!Projects::load(file.clone()).run_without_asking().projects.contains_key(&acme));
         projects.set_override(&OverrideTarget::Agent("codex".into()), None).unwrap();
         projects.set_run_without_asking(false).unwrap();
         assert!(!Projects::load(file.clone()).runs_without_asking(other, "claudeCode"));
@@ -1212,7 +1327,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn removing_a_project_drops_it_from_its_group_and_an_empty_group_goes() {
+    async fn a_removed_project_isnt_shown_in_its_group_nor_a_group_of_nothing_else() {
         let (base, file, projects, [app, website, tools]) = three_projects("remove").await;
         projects.create_group("Vixentio", &[app, website]).unwrap();
         projects.create_group("Tools", &[tools]).unwrap();
@@ -1285,7 +1400,7 @@ mod tests {
             repeated,
             group(" Padded ", &[d]),
         ];
-        let tidy = tidy_groups(groups, &projects);
+        let tidy = tidy_groups(groups, projects.iter());
         assert_eq!(tidy.len(), 3);
         assert_eq!(tidy[0].projects, vec![a, b], "unknown and repeated projects go");
         assert_eq!(tidy[1].projects, vec![c], "b stays in the group it was in first");
@@ -1295,7 +1410,7 @@ mod tests {
         let many: Vec<_> = (0..MAX_GROUPS + 5)
             .map(|n| group(&format!("g{n}"), &[projects[n % 4].id]))
             .collect();
-        assert!(tidy_groups(many, &projects).len() <= MAX_GROUPS);
+        assert!(tidy_groups(many, projects.iter()).len() <= MAX_GROUPS);
     }
 
     #[tokio::test]

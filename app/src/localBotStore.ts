@@ -97,6 +97,7 @@ export const emptyLocalBots: LocalBots = {
 };
 
 const STARTED_KEY = "botSuggestionsStarted";
+const UNLINKED_KEY = "vix.unlinkedBots";
 const RUN_OUTCOMES: readonly string[] = ["message", "quiet", "failed", "stopped", "timedOut"];
 
 export interface LocalBotContext {
@@ -465,13 +466,45 @@ export function createLocalBots(
     return ok;
   }
 
-  /** A project left Vix Code's list: its bots stop reading its folder (they keep their other sources and schedule). */
-  async function forgetProject(project: string) {
-    for (const { id } of bots().list.filter((b) => b.project?.id === project)) {
-      // A bot that is being saved or run right now is waited for, then read again: `save` does
-      // nothing while a control is pending, and the bot would keep the folder.
-      // (A run is at most two minutes of reading and five of writing; this waits a little longer, then says so on the bot.)
-      for (let tries = 0; tries < 1800 && bots().pending[id]; tries += 1) await new Promise((done) => setTimeout(done, 250));
+  /** The bots that read a removed project's folder, by project, kept in this window's storage until it's back. */
+  function unlinked(): Record<string, string[]> {
+    try {
+      const kept: unknown = JSON.parse(ports.preferences?.getItem(UNLINKED_KEY) ?? "{}");
+      return Object.fromEntries(Object.entries(kept && typeof kept === "object" ? kept : {}).filter(([, ids]) => Array.isArray(ids) && ids.every((id) => typeof id === "string")));
+    } catch {
+      return {};
+    }
+  }
+  function keepUnlinked(project: string, ids: string[]) {
+    const { [project]: _before, ...others } = unlinked();
+    if (!ids.length && !_before) return;
+    try { ports.preferences?.setItem(UNLINKED_KEY, JSON.stringify(ids.length ? { ...others, [project]: ids } : others)); } catch { /* They stay without it. */ }
+  }
+
+  /** A bot that is being saved or run right now is waited for: `save` does nothing while a control is pending.
+   *  (A run is at most two minutes of reading and five of writing; this waits a little longer.) */
+  async function atRest(id: string) {
+    for (let tries = 0; tries < 1800 && bots().pending[id]; tries += 1) await new Promise((done) => setTimeout(done, 250));
+  }
+
+  /** A project's folder is back: the bots that read it do again, unless the person gave them another meanwhile. */
+  async function projectBack(project: string) {
+    for (const id of unlinked()[project] ?? []) {
+      await atRest(id);
+      const bot = bots().list.find((b) => b.id === id);
+      if (bot && !bot.project && get().projects.some((each) => each.id === project)) await save({ ...formOf(bot), project });
+    }
+    if (get().projects.some((each) => each.id === project)) keepUnlinked(project, []);
+  }
+
+  /** A project left Vix Code's list: its bots stop reading its folder (they keep their other sources and schedule), until
+   *  it's back, or `forGood`. */
+  async function forgetProject(project: string, forGood = false) {
+    const mine = bots().list.filter((b) => b.project?.id === project);
+    if (forGood || mine.length) keepUnlinked(project, forGood ? [] : mine.map(({ id }) => id));
+    for (const { id } of mine) {
+      // Read again after the wait: the bot would keep the folder.
+      await atRest(id);
       if (bots().pending[id]) { say(id, "Its project was removed from Vix Code, but the bot was busy. Open its Settings and save it once.", "failed"); continue; }
       const bot = bots().list.find((b) => b.id === id);
       if (bot?.project?.id === project) await save(formOf(bot));
@@ -732,6 +765,7 @@ export function createLocalBots(
     save,
     draft,
     forgetProject,
+    projectBack,
     setEnabled: (form: BotForm, enabled: boolean) => save({ ...form, enabled }),
     /** A request was started from a suggestion: remembered by id so Recent can list it while the app holds it. */
     started(bot: string, suggestion: string, request: string) {

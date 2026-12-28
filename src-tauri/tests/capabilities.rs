@@ -261,6 +261,8 @@ fn release_builds_contain_no_test_hook_and_the_command_list_is_pinned() {
         "new_project::project_put_on_github",
         "commands::projects_scratch",
         "commands::projects_remove",
+        "commands::projects_removed",
+        "erase_project::projects_erase",
         "commands::project_groups_list",
         "commands::project_group_create",
         "commands::project_group_rename",

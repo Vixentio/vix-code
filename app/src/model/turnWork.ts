@@ -2,8 +2,13 @@
 // for 6m 12s" once it ends). What the agent did stays where it did it, folded into lines of its own (model/steps.ts).
 // Pure: the list (ui/Events.tsx) asks where each line goes.
 
+import { leftOpen } from "./answer.ts";
 import { rowKey, type LaneRow } from "./findInLane.ts";
-import { stepNow, stepsTools, stepsWords, stepTools } from "./steps.ts";
+import { plainLine } from "./markdown.ts";
+import { onlyLooks, onlyReads, runsTests, stepNow, stepsTools, stepsWords, stepTools } from "./steps.ts";
+import type { ChatItem } from "./thread.ts";
+import { inBrowser } from "./toolLine.ts";
+import { isCheck, toolWork } from "./toolRows.ts";
 import type { Invocation } from "./usage.ts";
 
 /** One turn's work: where its line goes, the rows it folds and what the line can honestly say. */
@@ -50,8 +55,9 @@ function turnEnd(turnAt: number | null, started: number | null, latest: number |
 }
 
 /** Each turn of `rows` that has something to say on its line: tool work, a recorded end, or work still running. A turn
- *  is the rows after the person spoke (or after the last recorded end) up to the next one; a `turn` row closes it. */
-export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup[] {
+ *  is the rows after the person spoke (or after the last recorded end) up to the next one; a `turn` row closes it.
+ *  `asked`: when they wrote what the first rows are for, which isn't among them. */
+export function workGroups(rows: readonly LaneRow[], active: boolean, asked?: number): WorkGroup[] {
   const groups: WorkGroup[] = [];
   let start = 0;
   const close = (end: number, closedBy: "you" | "turn" | "end") => {
@@ -82,6 +88,11 @@ export function workGroups(rows: readonly LaneRow[], active: boolean): WorkGroup
     }
     const running = active && closedBy === "end";
     if (!steps && turn === null && !running) return;
+    // An answer alone has only the time it was whole: it began when the person wrote.
+    if (!steps && !running) {
+      const before = rows[start - 1];
+      started = (start === 0 ? asked : before?.kind === "you" ? before.at : undefined) ?? started;
+    }
     groups.push({
       key: "work" + rowKey(rows[start]!), at: start, steps, turn, running, started,
       ended: running ? null : turnEnd(turnAt, started, unfinished ? null : latest),
@@ -118,41 +129,99 @@ const SIGN_OFF = 200;
 /** After "Done." or "All set." even one line can be the answer: when it's this many times as long. */
 const TIMES = 10;
 
-/** Where the answer of an ended turn starts, up to its row `end`: the agent's last words, or, when those are short, the last
- *  long ones before them in the turn (a list, a second paragraph, or a last word like "Done." makes shorter ones an answer
- *  too). -1 when it said nothing. */
-export function answerAt(rows: readonly LaneRow[], end = rows.length): number {
-  let newest = -1, last = 0;
-  for (let index = end - 1; index >= 0; index -= 1) {
-    const row = rows[index]!;
-    if (row.kind === "you" || (row.kind === "turn" && newest >= 0)) break;
-    if (row.kind !== "agent") continue;
-    const text = row.text.trim();
-    if (text.length >= SIGN_OFF || (newest >= 0 && (text.includes("\n") || text.length >= TIMES * last))) return index;
-    if (newest < 0) [newest, last] = [index, text.length];
-  }
-  return newest;
+/** Whether what an agent says while it works is a message to read, or a word on the way ("Now the edits."), which goes on its
+ *  turn's line. */
+export const isMessage = (text: string): boolean => text.length >= SIGN_OFF || /\n\s*\n\s*\S/.test(text.trimStart());
+
+/** Whether a step may have changed a file: it edited one, or ran a command that is no check and doesn't only read. */
+export function mayChange(tool: { summary: string; allowed?: boolean }): boolean {
+  const { kind, target } = toolWork(tool.summary);
+  return tool.allowed !== false && (kind === "edit" || (kind === "run" && !(isCheck(target) ? !/\s--(?:fix|write|update)\b|\s-u\b/.test(target) : onlyReads(target))));
+}
+/** Whether an agent would report on these steps: not when they only look, check or start something. */
+const changes = (row: LaneRow): boolean => row.kind === "steps" && stepsTools(row).some((tool) => {
+  const { kind, target } = toolWork(tool.summary);
+  return tool.allowed !== false && (kind === "edit" || (kind === "run" && !isCheck(target) && !onlyLooks(target)));
+});
+
+/** What an agent's own steps show of its change since it last changed something: whether its tests passed (undefined: it can't
+ *  be told from them), and whether it may have opened a page. Null when it changed nothing here. */
+export function ownProof(items: readonly ChatItem[]): { tests?: boolean; opened: boolean } | null {
+  const at = items.findLastIndex((item) => item.kind === "tool" && mayChange(item));
+  if (at < 0) return null;
+  const tools = (list: readonly ChatItem[]) => list.flatMap((item) => (item.kind === "tool" && item.allowed !== false ? [item] : [])), since = tools(items.slice(at + 1));
+  const run = since.findLast(({ summary }) => toolWork(summary).kind === "run" && runsTests(toolWork(summary).target)), command = run && toolWork(run.summary).target;
+  // Of several commands in one, or one whose result went through another, the end says nothing about the tests.
+  const told = !!command && isCheck(command) && typeof run.succeeded === "boolean" && (run.succeeded || !command.includes("&&"));
+  // Commands after a look at the page don't undo that it was looked at.
+  const edited = items.findLastIndex((item) => item.kind === "tool" && item.allowed !== false && toolWork(item.summary).kind === "edit");
+  return { ...(told ? { tests: run.succeeded } : {}), opened: tools(items.slice(edited + 1)).some(({ summary }) => !/\binstall\b/.test(summary) && (/\b(?:browser|playwright|puppeteer|cypress|chrome|chromium|screenshot)|_browser_/i.test(summary) || !!inBrowser(summary))) };
 }
 
-/** What the line of a closed turn stands for, by its key: every row but the agent's newest words, which end as its answer
- *  (`answerAt`, with all it said after that), and what went wrong. Nothing of a turn the agent never took up: that is all
- *  there is to see. `earlier`: of an earlier message, where passing news is history too. `writing`: the agent is writing
- *  its next words, so the ones before them aren't the newest any more. */
-export function foldedRows(rows: readonly LaneRow[], groups: readonly WorkGroup[], { earlier = false, writing = false } = {}): Map<string, number[]> {
-  return new Map(groups.map(({ key, at, running, answered }) => {
+/** The answer of an ended turn, up to its row `end`: the agent's last words, and, when those are short, the last long ones
+ *  before them (a list, a second paragraph, or a last word like "Done." makes shorter ones an answer too). Once something was
+ *  changed in between, what was said before can't be the report of it: only of one last step it still is, when that was no
+ *  edit or when it leaves something for the person. Nothing when it said nothing. */
+function answerRows(rows: readonly LaneRow[], end: number): number[] {
+  let newest = -1, last = 0, step: "command" | "edit" | null = null;
+  for (let index = end - 1; index >= 0; index -= 1) {
+    const row = rows[index]!;
+    if (row.kind === "you" || (newest >= 0 && row.kind === "turn")) break;
+    if (newest >= 0 && row.kind === "steps" && changes(row)) {
+      if (step) break;
+      step = stepsTools(row).some((tool) => toolWork(tool.summary).kind === "edit" && tool.allowed !== false) ? "edit" : "command";
+    }
+    if (row.kind !== "agent") continue;
+    const text = row.text.trim();
+    if (step) {
+      if (!isMessage(text)) continue;
+      return step === "command" || leftOpen(text).length ? [index, newest] : [newest];
+    }
+    if (newest >= 0 && (text.length >= SIGN_OFF || text.includes("\n") || text.length >= TIMES * last)) return [index, newest];
+    if (newest < 0) [newest, last] = [index, text.length];
+    if (last >= SIGN_OFF) break;
+  }
+  return newest < 0 ? [] : [newest];
+}
+
+/** Where the answer of an ended turn starts, up to its row `end`; -1 when it said nothing. */
+export const answerAt = (rows: readonly LaneRow[], end = rows.length): number => answerRows(rows, end)[0] ?? -1;
+
+const newestOf = (rows: readonly LaneRow[]): LaneRow | undefined => rows.findLast((row) => row.kind !== "notice");
+
+/** What the line of a closed turn stands for, by its key: every row but the agent's answer and what went wrong. While the
+ *  turn runs that is all but a message of some length that is the newest there is; what is said on the way is on the line
+ *  (`stepUnderWay`). Nothing of a turn the agent never took up: that is all there is to see. `earlier`: of an earlier
+ *  message, where passing news is history too. `writing`: the agent writes a message now, so the one before it isn't the
+ *  newest any more. `over`: it is done, and only its turn's checks go on. */
+export function foldedRows(rows: readonly LaneRow[], groups: readonly WorkGroup[], { earlier = false, writing = false, over = false } = {}): Map<string, number[]> {
+  return new Map(groups.map(({ key, at, running, answered, turn }) => {
     const span: number[] = [];
     for (let index = at; answered && index < rows.length && rows[index]!.kind !== "you" && rows[index]!.kind !== "turn"; index += 1) span.push(index);
-    const from = !running ? answerAt(rows, at + span.length) : writing ? -1 : span.findLast((index) => rows[index]!.kind === "agent") ?? -1;
+    const end = at + span.length, newest = newestOf(rows.slice(at, end));
+    // The person wrote while it worked: its last words were on the way, not its answer.
+    const cut = turn === null && rows[end]?.kind === "you" && newest?.kind === "steps";
+    const stand = running && !over ? (!writing && newest?.kind === "agent" && isMessage(newest.text) ? [rows.lastIndexOf(newest)] : [])
+      : answerRows(rows, end).filter((index) => !cut || isMessage((rows[index] as { text: string }).text));
     return [key, span.filter((index) => {
       const row = rows[index]!;
-      return !(row.kind === "agent" && from >= 0 && index >= from) && !(row.kind === "notice" && (row.tone === "failed" || !earlier));
+      return !stand.includes(index) && !(row.kind === "notice" && (row.tone === "failed" || !earlier));
     })];
   }));
 }
 
-/** What a turn under way is at, beside its closed line, from its newest row: the step it takes, or the last one it took. Null
- *  when that row is its own words, which stand under the line, and for a step that was denied. */
-export function stepUnderWay(row: LaneRow | undefined): string | null {
+/** What an agent says on the way, in one line: its first sentence, as plain words. */
+export function remark(text: string): string {
+  const line = plainLine(text);
+  return /^.+?[.!?…](?=\s+["“'(]?[\p{Lu}\d])/u.exec(line)?.[0] ?? line;
+}
+
+/** What a turn under way is at, beside its closed line, from its newest row: the step it takes or the last one it took, or
+ *  what its agent said on the way. Null when that row is a message, which stands under the line, and for a step that was
+ *  denied. */
+export function stepUnderWay(rows: readonly LaneRow[]): string | null {
+  const row = newestOf(rows);
+  if (row?.kind === "agent") return isMessage(row.text) ? null : remark(row.text);
   if (row?.kind !== "steps") return null;
   const last = row.rows.at(-1)!, tools = stepTools(last);
   if (tools.at(-1)!.allowed === false) return null;

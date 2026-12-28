@@ -10,10 +10,12 @@
 //! The next message of a conversation comes with the agents whose work counts and what was asked before (`FollowUp`,
 //! `planFollowUpsV1`): the engine then reads a copy that has all of that work, which isn't in the project's folder yet. One
 //! that only asks about that work is answered instead (`collab1`): what the planner said is the answer, and there is no
-//! plan. While the agents still work (`at_work`) the project's own folder is read, and a message is answered or left to them.
+//! plan. While the agents still work (`at_work`) the project's own folder is read, and a message is answered or left to them:
+//! to those it concerns, each with its part of it, when the window says who works on it (`agents`, `messageRoutesV1`).
 
 use std::time::Duration;
 
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::State;
 use uuid::Uuid;
@@ -22,13 +24,17 @@ use crate::across_plan::{chosen, readable, REASONS};
 use crate::commands::{bounded, AppState};
 use crate::engine::{Busy, Session, REQUEST_LANES};
 use crate::failure::Failure;
-use crate::features::{self, Feature};
+use crate::features::{self, Availability, Feature};
 use crate::projects::Projects;
 
 const INSTRUCTION_CHARS: usize = 20_000;
 const CONTEXT_CHARS: usize = 24_000;
 const SO_FAR_CHARS: usize = 20_000;
 const PROPOSAL_CHARS: usize = 16_000;
+/// What the engine takes of the agents at work: how many, and the characters of a name and of what each does.
+const AGENTS: usize = 32;
+const NAME_CHARS: usize = 80;
+const PART_CHARS: usize = 600;
 /// The engine ends the run itself after 75 seconds, and after 40 while agents work.
 const DEADLINE: Option<Duration> = Some(Duration::from_secs(100));
 
@@ -37,6 +43,30 @@ const DEADLINE: Option<Duration> = Some(Duration::from_secs(100));
 struct FollowUp {
     after: Option<Vec<Uuid>>,
     so_far: String,
+    at_work: Vec<AtWorkAgent>,
+    /// Their work is tried as one app once all of them are done.
+    together: bool,
+}
+
+/// One agent of the work that goes on, by the name the window knows it by.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct AtWorkAgent {
+    name: String,
+    part: String,
+    stands: Stand,
+    /// Whose work is in its folder besides its own.
+    has: Vec<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum Stand {
+    Working,
+    Finished,
+    Waiting,
+    Stopped,
+    Failed,
 }
 
 impl FollowUp {
@@ -47,7 +77,12 @@ impl FollowUp {
                 return Err(Failure::invalid("Say what was asked and done before, and no earlier threads."));
             };
             let so_far = bounded(&so_far, SO_FAR_CHARS, "What was asked before")?;
-            return Ok(Some(Self { after: None, so_far }));
+            return Ok(Some(Self {
+                after: None,
+                so_far,
+                at_work: vec![],
+                together: false,
+            }));
         }
         let (after, so_far) = match (after, so_far) {
             (None, None) => return Ok(None),
@@ -63,7 +98,24 @@ impl FollowUp {
         Ok(Some(Self {
             after: Some(after),
             so_far,
+            at_work: vec![],
+            together: false,
         }))
+    }
+
+    /// Who works on it, for a message that comes meanwhile.
+    fn among(mut self, agents: Vec<AtWorkAgent>, together: bool) -> Result<Self, Failure> {
+        let names: Vec<&str> = agents.iter().map(|agent| agent.name.as_str()).collect();
+        let named = names.iter().enumerate().all(|(i, name)| {
+            !name.trim().is_empty() && !name.contains(char::is_control) && readable(name, NAME_CHARS) && !names[..i].contains(name)
+        });
+        let known = |agent: &AtWorkAgent| readable(&agent.part, PART_CHARS) && agent.has.iter().all(|name| names.contains(&name.as_str()));
+        if self.after.is_some() || agents.len() > AGENTS || !named || !agents.iter().all(known) {
+            return Err(Failure::invalid("Say who works on it, each with a name of its own."));
+        }
+        self.together = together && !agents.is_empty();
+        self.at_work = agents;
+        Ok(self)
     }
 }
 
@@ -105,6 +157,11 @@ async fn make(
             None => {
                 at_work = true;
                 params["atWork"] = json!(true);
+                // An older engine answers the message or doesn't, and the window decides who gets it.
+                if session.features.message_routes == Availability::Available && !follow_up.at_work.is_empty() {
+                    params["agents"] = json!(follow_up.at_work);
+                    params["together"] = json!(follow_up.together);
+                }
             }
         }
     }
@@ -125,6 +182,10 @@ fn heard(answer: &Value, asked: bool, at_work: bool) -> Value {
     } else if at_work || asked && answer["answered"] == true {
         heard["succeeded"] = json!(true);
         heard["answered"] = json!(answer["answered"] == true);
+        let route = &answer["route"];
+        if at_work && answer["answered"] != true && route.is_object() && all_readable(route) {
+            heard["route"] = route.clone();
+        }
     } else if proposal.is_object() && proposal.to_string().chars().count() <= PROPOSAL_CHARS && all_readable(proposal) {
         heard["succeeded"] = json!(true);
         heard["proposal"] = proposal.clone();
@@ -155,8 +216,13 @@ pub async fn here_plan_make(
     after: Option<Vec<Uuid>>,
     so_far: Option<String>,
     at_work: Option<bool>,
+    agents: Option<Vec<AtWorkAgent>>,
+    together: Option<bool>,
 ) -> Result<Value, Failure> {
-    let follow_up = FollowUp::read(after, so_far, at_work == Some(true))?;
+    let mut follow_up = FollowUp::read(after, so_far, at_work == Some(true))?;
+    if let (Some(agents), true) = (agents, at_work == Some(true)) {
+        follow_up = follow_up.map(|next| next.among(agents, together == Some(true))).transpose()?;
+    }
     let session = state.engine.session().await?;
     state.engine.check_new_agents()?;
     // The request starts from its answer: the engine isn't replaced under it.
@@ -335,6 +401,58 @@ mod tests {
         let (older, asked) = engine_answering(json!(["threadsV1", "planHereV1", "planFollowUpsV1"]), json!({}));
         assert_eq!(ask(&older, next(None, true)).await.unwrap_err().reason, "protocolMismatch");
         assert!(asked.lock().unwrap().is_empty());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_message_while_several_work_comes_back_with_who_it_concerns() {
+        let (base, registry, ids) = registered(&["api"]).await;
+        let agent = |name: &str, has: &[&str]| AtWorkAgent {
+            name: name.into(),
+            part: "The totals page.".into(),
+            stands: Stand::Finished,
+            has: has.iter().map(|name| name.to_string()).collect(),
+        };
+        let next = || FollowUp::read(None, Some("Totals are being built.".into()), true).unwrap().unwrap();
+        let route = json!({ "to": [{ "agent": "Totals", "message": "Check it on a phone." }], "together": ["Open the report"], "said": "I'm on it." });
+        let ask = async |with: Value, answer: Value| {
+            let (session, requests) = engine_answering(with, answer);
+            let agents = vec![agent("Base", &[]), agent("Totals", &["Base"])];
+            let follow_up = next().among(agents, true).unwrap();
+            let heard = make(&session, &registry, Uuid::new_v4(), ids[0], "Check it.", None, Some(follow_up))
+                .await
+                .unwrap();
+            let sent = requests.lock().unwrap()[0]["params"].clone();
+            (heard, sent)
+        };
+        let with = json!(["threadsV1", "planHereV1", "planFollowUpsV1", "collab1", "messageRoutesV1"]);
+        let (heard, sent) = ask(with.clone(), json!({ "succeeded": true, "answered": false, "route": route })).await;
+        assert_eq!(heard, json!({ "succeeded": true, "answered": false, "route": route }));
+        assert_eq!(
+            sent["agents"][1],
+            json!({ "name": "Totals", "part": "The totals page.", "stands": "finished", "has": ["Base"] })
+        );
+        assert_eq!(sent["together"], true);
+        // An answer goes to nobody, and neither do words that would show other than they are.
+        let hidden = json!({ "to": [{ "agent": "Totals", "message": "a\u{202e}b" }], "together": [], "said": "" });
+        for answer in [
+            json!({ "succeeded": true, "answered": true, "route": route }),
+            json!({ "succeeded": true, "answered": false, "route": hidden }),
+        ] {
+            assert_eq!(ask(with.clone(), answer).await.0.get("route"), None);
+        }
+        // An older engine isn't told, and answers as it did.
+        let older = json!(["threadsV1", "planHereV1", "planFollowUpsV1", "collab1"]);
+        let (heard, sent) = ask(older, json!({ "succeeded": true, "answered": false })).await;
+        assert_eq!((heard, sent.get("agents")), (json!({ "succeeded": true, "answered": false }), None));
+        for wrong in [
+            vec![agent("Totals", &[]), agent("Totals", &[])],
+            vec![agent("Totals", &["Base"])],
+            vec![agent(" ", &[])],
+            vec![agent("a\nb", &[])],
+        ] {
+            assert_eq!(next().among(wrong, false).err().unwrap().reason, "invalidInput");
+        }
         std::fs::remove_dir_all(base).unwrap();
     }
 

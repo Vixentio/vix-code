@@ -73,5 +73,7 @@ export function createSavedCommands(storage: Pick<Storage, "getItem" | "setItem"
       return true;
     },
     remove(id: string) { keep(list.filter((one) => one.id !== id)); },
+    /** A project's data was deleted: the commands that were only for it go. */
+    forgetProject(project: string) { if (list.some((one) => one.project === project)) keep(list.filter((one) => one.project !== project)); },
   };
 }

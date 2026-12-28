@@ -9,6 +9,7 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 
+import { replies } from "../src/model/replies.ts";
 import type { ChatItem } from "../src/model/thread.ts";
 import { createStore, type Ports } from "../src/store.ts";
 
@@ -28,14 +29,14 @@ const hooks = registerHooks({
 after(() => hooks.deregister());
 
 const store = createStore({} as unknown as Ports);
-type How = { active?: boolean; earlier?: boolean; folds?: boolean };
+type How = { active?: boolean; earlier?: boolean; folds?: boolean; question?: string; changed?: boolean; over?: boolean; writing?: string };
 /** A lane's events as the conversation draws them: `running`, ended, or of an `earlier` message. */
-async function drawn(items: ChatItem[], { active = false, earlier = false, folds = true }: How = {}) {
+async function drawn(items: ChatItem[], { active = false, earlier = false, folds = true, ...more }: How = {}) {
   const { Events } = await import("../src/ui/Events.tsx"), { StoreContext } = await import("../src/ui/useStore.ts");
-  const html = renderToStaticMarkup(createElement(StoreContext, { value: store }, createElement(Events, { items, active, earlier, folds, lane: true, numbered: !folds })));
+  const html = renderToStaticMarkup(createElement(StoreContext, { value: store }, createElement(Events, { items, active, earlier, folds, lane: true, numbered: !folds, ...more })));
   const words = (part: string) => part.replace(/<svg.*?<\/svg>/g, "").replace(/<[^>]+>/g, " ").replace(/&#x27;/g, "'").replace(/\s+/g, " ").trim();
   const line = /<li data-key="work[^"]*"[^>]*>(.*?)<\/li>/s.exec(html)?.[1] ?? "";
-  return { words: words(html), line: words(line), always: [...html.matchAll(/data-copies="([^"]*)" data-always="true"/g)].map(([, text]) => text) };
+  return { html, words: words(html), line: words(line), always: [...html.matchAll(/data-copies="([^"]*)" data-always="true"/g)].map(([, text]) => text) };
 }
 const moments: [string, How][] = [["running", { active: true }], ["ended", {}], ["earlier", { earlier: true }]];
 
@@ -45,17 +46,69 @@ const step = (id: string, summary: string, more: object = {}): ChatItem => ({ ki
 const refused = (id: string, summary: string) => step(id, summary, { succeeded: undefined, durationMs: undefined, allowed: false });
 const answer = "Stock is kept per warehouse. " + "An archived warehouse still counts, so the total is too high. ".repeat(4).trim();
 
-test("an ended turn keeps its answer when the agent only signs off after it, with all it said in between", async () => {
+test("an ended turn keeps its answer when the agent only signs off after it, and nothing it said on the way", async () => {
   const items = [you, says("a", "I’ll look at the stock first."), step("r", "Read src/stock.ts"), says("b", answer), step("l", "Update its plan"), says("c", "The list is up to date."), step("m", "Read src/list.ts"), says("d", "All set.")];
   for (const how of [{}, { earlier: true }]) {
     const { words, always } = await drawn(items, how);
-    assert.match(words, /Stock is kept per warehouse.*The list is up to date\..*All set\./, words);
-    assert.doesNotMatch(words, /look at the stock first|stock\.ts|list\.ts/, "the way there stays under the line");
+    assert.match(words, /Stock is kept per warehouse.*All set\./, words);
+    assert.doesNotMatch(words, /look at the stock first|up to date|stock\.ts|list\.ts/, "the way there stays under the line");
     assert.deepEqual(always, "earlier" in how ? [] : [answer], "and the answer is what its Copy always offers");
   }
-  const running = (await drawn(items, { active: true })).words;
-  assert.match(running, /All set\./);
-  assert.doesNotMatch(running, /Stock is kept|up to date/, "while it runs, only the newest words");
+  const running = await drawn(items, { active: true });
+  assert.match(running.line, /· All set\.$/);
+  assert.doesNotMatch(running.words.replace(running.line, ""), /All set|Stock is kept|up to date/, "while it runs they are on its line only");
+});
+
+test("what is being written is on the turn's line, and stands under it once it is a message", async () => {
+  const items = [you, step("r", "Read src/stock.ts")];
+  after(() => replies.clear());
+  replies.write("lane", "Now the **form**. It has two");
+  const short = await drawn(items, { active: true, writing: "lane" });
+  assert.match(short.line, /· Now the form\.$/, short.line);
+  assert.equal(short.words.split("Now the").length - 1, 1, "once: " + short.words);
+  replies.write("lane", answer);
+  const long = await drawn(items, { active: true, writing: "lane" });
+  assert.doesNotMatch(long.line, /Stock is kept|·/, "it stands under the line, so the line says nothing more");
+  assert.match(long.words, /Stock is kept per warehouse/);
+  // A message that stands goes when the next one is one too, not at its first word.
+  replies.write("lane", "Now");
+  const next = await drawn([...items, says("a", answer)], { active: true, writing: "lane" });
+  assert.match(next.words, /· Now Stock is kept per warehouse/);
+  replies.write("lane", "Before any step.");
+  assert.match((await drawn([you], { active: true, writing: "lane" })).words, /Before any step/, "with no line yet they stand themselves");
+  replies.end("lane");
+});
+
+test("a question that waits is said on the line, whatever the agent writes", async () => {
+  replies.write("lane", "I need to know this");
+  const asks = { kind: "question", id: "q", summary: "Which place?" } as ChatItem;
+  const { line } = await drawn([you, step("r", "Read a.ts"), step("q0", "Which place?", { succeeded: undefined, durationMs: undefined }), asks], { active: true, writing: "lane" });
+  assert.match(line, /· Waiting for you$/, line);
+  replies.end("lane");
+});
+
+test("the answer stands while the engine still checks the result", async () => {
+  const { words, line, always } = await drawn([you, step("e", "Edit a.ts"), says("b", "The total is right again.")], { active: true, over: true });
+  assert.match(words, /The total is right again\.$/);
+  assert.match(line, /^Working.* · Checking the result$/);
+  assert.deepEqual(always, ["The total is right again."]);
+});
+
+test("the technical part of an answer is one press away, and Copy takes all of it", async () => {
+  const text = "The total leaves archived warehouses out now.\n\n## Implementation details\n\n- `stock.ts` asks for the open ones", items = [you, step("e", "Edit a.ts"), says("b", text)];
+  const { html, words, always } = await drawn(items, { question: "Fix the total", changed: true });
+  assert.match(words, /archived warehouses out now\. Implementation details$/, words);
+  assert.match(html, /<button[^>]*aria-expanded="false"[^>]*>.*?Implementation details<\/button>/s);
+  assert.deepEqual(always, [text]);
+  const open = /stock\.ts asks for the open ones/;
+  assert.match((await drawn(items, { question: "How is the total made?" })).words, /Implementation details/, "an agent that marked it, on what may be a question");
+  assert.match((await drawn([you, says("b", text)], { question: "Fix the total" })).words, open, "nothing changed: it's an answer to read");
+  assert.match((await drawn(items, { folds: false })).words, open, "the agent's own page shows its message as it is");
+  assert.match((await drawn([...items.slice(0, 2), { kind: "you", id: "1", text: "And explain it in detail" }, says("b", text)], { question: "Fix the total", changed: true })).words, open, "what was asked last counts");
+  replies.write("lane", text);
+  const live = await drawn(items.slice(0, 2), { active: true, writing: "lane", question: "Fix the total" });
+  assert.match(live.words, /archived warehouses out now\. Implementation details$/, "so it does while it is written: " + live.words);
+  replies.end("lane");
 });
 
 test("a short answer in lines, or before a mere “All set.”, counts as one, and a long last message needs nothing before it", async () => {

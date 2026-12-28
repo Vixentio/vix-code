@@ -4,6 +4,7 @@
 
 import type { SavedCommand } from "../terminal/savedCommands.ts";
 import { agentVoice } from "./agents.ts";
+import { routedBy, writerOf } from "./laneMessages.ts";
 import type { Goal } from "./goals.ts";
 import type { Lesson } from "./lessons.ts";
 import type { LocalBot } from "./localBots.ts";
@@ -26,7 +27,7 @@ export const requestFile = (request: Request, index: number) => `requests/${Stri
 
 function itemText(item: ChatItem, voice: string): string | null {
   switch (item.kind) {
-    case "you": return `**${item.from === "coordinator" ? "Coordinator" : item.from === "app" ? "Vix Code" : "You"}:** ${item.text.trim()}`
+    case "you": return `**${item.from === "coordinator" ? "Coordinator" : item.from === "app" || routedBy(item.from) ? "Vix Code" : writerOf(item.from) ? `${writerOf(item.from)}, another agent` : "You"}:** ${item.text.trim()}`
       + (item.attachments?.length ? `\n\n(Attached: ${item.attachments.map((one) => one.name).join(", ")})` : "");
     case "agent": return `**${voice}:** ${item.text.trim()}`;
     case "tool": return `- ${line(item.summary)}${item.allowed === false ? " (not allowed)" : item.succeeded === false ? " (failed)" : ""}`;

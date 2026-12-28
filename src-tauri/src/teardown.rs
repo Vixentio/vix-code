@@ -72,9 +72,24 @@ pub(crate) fn logs(folder: &Path) -> Vec<Log> {
     kept.iter().take(MAX_LOGS).filter_map(log).collect()
 }
 
+static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// The logs of these lanes go.
+pub(crate) fn forget(folder: &Path, threads: &[Uuid]) {
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let mut kept = logs(folder);
+    let before = kept.len();
+    kept.retain(|log| !threads.contains(&log.thread));
+    if kept.len() == before {
+        return;
+    }
+    if let Ok(bytes) = serde_json::to_vec(&kept) {
+        let _ = crate::workspaces::save_private(&folder.join(LOG_FILE), &bytes);
+    }
+}
+
 /// Keeps one more. A log that can't be written is let go: the copy is already gone, and nothing waits for it.
 pub(crate) fn keep(folder: &Path, thread: Uuid, project: String, teardown: &Teardown) {
-    static ONE_AT_A_TIME: std::sync::Mutex<()> = std::sync::Mutex::new(());
     let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let at = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -178,6 +193,8 @@ mod tests {
             let mode = std::fs::metadata(folder.join(LOG_FILE)).unwrap().permissions().mode();
             assert_eq!(mode & 0o777, 0o600);
         }
+        forget(&folder, &threads[3..]);
+        assert_eq!(logs(&folder).iter().map(|log| log.thread).collect::<Vec<_>>(), [threads[2]]);
         std::fs::write(folder.join(LOG_FILE), "[{\"thread\":1}, 3]").unwrap();
         assert!(logs(&folder).is_empty());
         let _ = std::fs::remove_dir_all(&folder);

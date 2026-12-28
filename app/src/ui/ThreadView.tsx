@@ -117,7 +117,7 @@ export function ThreadView({ request, followed, header, review }: { request: Req
       <LaneFindBar exchanges={views.map((view, index) => ({
         said: turnsOf(view).map(({ text }) => text), plan: view.phase === "active" ? view.herePlan?.words || planSaid(view) : "", items: loneItems(view), end: lastSaid(request, view, index),
       }))} />
-      <Stream follow={request.phase === "active" || now > 0} end={now}>
+      <Stream follow={request.phase === "active" || now > 0} end={now} place={request.id}>
         <ol className={`${TALK} pt-[26px] pb-5`} aria-live="polite" aria-relevant="additions">
           <li className={`message ${COPYABLE}`} data-key={exchangeRow(0)}>
             <Voice you={!request.cloud?.movedFromMac} name={request.cloud?.movedFromMac ? "Team request" : undefined} at={request.createdAt}>

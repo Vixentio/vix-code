@@ -46,6 +46,14 @@ test("words for a lane this window doesn't have are nothing, and a stopped engin
   assert.equal(replies.of("t1"), "");
 });
 
+test("an item knows what wrote it", () => {
+  const own = createReplies();
+  own.read("item", "a");
+  assert.equal(own.wasRead("item"), true);
+  assert.equal(own.from("item"), "a");
+  assert.equal(own.from("other"), undefined);
+});
+
 test("only a change tells the rows", () => {
   const own = createReplies();
   let told = 0;

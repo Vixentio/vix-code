@@ -205,6 +205,46 @@ test("F: what was changed before a stop is put together and checked once it goes
   assert.equal(joins(), 1);
 });
 
+test("F: asked to go on with nothing unfinished, one agent does what the message says, and nothing is said to be untried", async () => {
+  const { reply, now, works, calls } = await built([one({ continues: true, tries: ["Look at Tickets in dark mode"] })]);
+  await reply("Also look at the tickets in dark mode.");
+  assert.equal(calls.filter((call) => /^(start|tell)/.test(call)).length, 1, calls.join());
+  assert.deepEqual(triesOf(now()), []);
+  await works(now().lanes.at(-1)!.name, "They look right.", { files: 0, added: 0 });
+  assert.doesNotMatch(newestSaid(now()), /didn’t try/);
+});
+
+test("F: more to check before it ends joins what was asked before, message after message", async () => {
+  const { reply, now, works, checked } = await conversation({ plans: [{ ...several("Support app", "Tickets", "Customers"), tries: ["A ticket can be answered"] }, one({ continues: true, tries: ["Open every page"] }), one({ continues: true, tries: ["Look at Tickets in dark mode"] })] });
+  await works("Tickets");
+  await works("Customers");
+  await reply("Before finishing, check every page.");
+  assert.equal(now().finish?.phase, "checking", "nobody had to stop anything");
+  await reply("Also look at the tickets in dark mode.");
+  assert.deepEqual(triesOf(now()), ["Open every page", "Look at Tickets in dark mode", "A ticket can be answered"]);
+  await checked();
+  assert.match(summary(now()), /I didn’t try:[^]*Open every page[^]*dark mode/);
+});
+
+test("F: a message that has the open check go on reaches the agent that checks, with its own part, and what it asks to have checked is tried first", async () => {
+  const words = "Before finishing, check the remaining pages at desktop and mobile widths.", page = "Open every page at desktop and phone width.";
+  const { reply, store, id, now, works, checked, starts } = await conversation({ plans: [{ ...several("Support app", "Tickets", "Customers"), tries: ["A ticket can be answered"] }, one({ continues: true, summary: "Check the pages.", tries: [page] }), one({ tries: ["Not for a new change"] })] });
+  await works("Tickets");
+  await works("Customers");
+  await store.stopAll(id);
+  await reply(words);
+  assert.deepEqual(triesOf(now()), [page, "A ticket can be answered"], "what the person asks for, and what the plan wanted");
+  const saved = parseSaved(JSON.parse(JSON.stringify(snapshotOf(store.get()))).requests[0], 9_999_999)!;
+  assert.deepEqual(triesOf(saved), triesOf(now()), "also after a restart");
+  await checked("failed");
+  assert.match(starts["Final pass"]!.words, /^Before finishing, check[^]*Your part: Final pass\. Fix what the checks found\.[^]*npm test/, "it knows what failed");
+  await works("Final pass", "Fixed.");
+  await checked();
+  assert.match(summary(now()), /I didn’t try: (?:• )?Open every page at desktop and phone width/i, "its page never opened here, and that is said");
+  await reply("Add a theme toggle");
+  assert.deepEqual(triesOf(now()), [], "a small change lists nothing");
+});
+
 test("F: 'continue' after a stop while the work was put together or checked goes on with that, and starts nobody", async () => {
   const { reply, store, id, now, works, checked, calls, asked, at } = await conversation({ plans: [{ ...several("Support app", "Tickets", "Customers"), tries: ["A ticket can be answered"] }, one({ readOnly: true }), one({ continues: true }), one(), one({ continues: true }), one()] });
   await works("Tickets");
@@ -1166,17 +1206,18 @@ const turnLine = (html: string) => {
   return { button: /<button[^>]*aria-expanded="false"[^>]*>(.*?)<\/button>/s.exec(line)?.[1]?.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim(), line };
 };
 
-test("one agent's turn is one line and its newest words while it runs, once it ended, and after the next message", async () => {
+test("one agent's turn is one line while it runs, that and its answer once it ended, and so it stays after the next message", async () => {
   const talk = await conversation({ plans: [one(), one()], first: "Add a theme toggle" });
   const name = talk.now().lanes[0]!.name;
   await talk.state(name, { status: "applying" });
   await talk.does(name, ...onTheWay);
   const [running] = await drawn(talk);
-  assert.match(running!.words, /Every color comes from a token\./, "its newest words stand as an answer does");
-  assert.doesNotMatch(running!.words, /look at the header|Header\.tsx|Read/, "what it did is under the line: " + running!.words);
+  assert.doesNotMatch(running!.words, /look at the header|Every color|Header\.tsx|Read/, "what it did and said on the way is under the line: " + running!.words);
   assert.match(turnLine(running!.html).button ?? "", /^Working for .+ Working · Running the tests$/);
+  await talk.does(name, { kind: "toolFinished", id: "t1", succeeded: true, durationMs: 10 }, said("The tests pass. Now the settings page."));
+  assert.match(turnLine((await drawn(talk))[0]!.html).button ?? "", /Working · The tests pass\.$/, "said on the way, it is on the line too");
 
-  await talk.does(name, { kind: "toolFinished", id: "t1", succeeded: true, durationMs: 10 }, said("The toggle is in the header."));
+  await talk.does(name, said("The toggle is in the header."));
   await talk.state(name, { status: "needsReview", files: 2, added: 64, removed: 9 });
   checkpoint(talk, name, 2);
   const [ended] = await drawn(talk);
@@ -1202,8 +1243,7 @@ test("a follow-up by one agent, after several built the request, is one line too
   const running = (await drawn(talk)).at(-1)!, { button, line } = turnLine(running.html);
   assert.match(button ?? "", /Running the tests$/);
   assert.match(line, /<\/button>.*title="Stop this\.[^>]*>Stop<\/button>/s, "Stop is a button of its own");
-  assert.match(running.words, /Every color comes from a token\./);
-  assert.doesNotMatch(running.words, /look at the header/);
+  assert.doesNotMatch(running.words, /look at the header|Every color/);
 });
 
 test("the agent's own page never closes a turn", async () => {

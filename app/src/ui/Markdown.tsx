@@ -8,7 +8,7 @@
 
 import { useWindow } from "@vixentio/ui/window";
 import { Check, Copy, ImageOff, Square, SquareCheck } from "lucide-react";
-import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode, type Ref } from "react";
 
 import { inlineText, parseInline, parseMarkdown, shortAddress, splitCodeSpans, splitFences, type Block, type Inline } from "../model/markdown.ts";
 import { CodeBlock } from "./Code.tsx";
@@ -101,9 +101,25 @@ function renderInline(nodes: Inline[], key: string, compact = false, known?: Rea
 /** What a closed code block offers beside Copy (ui/RunInTerminal.tsx). */
 export type CodeAction = (lang: string | null, value: string) => ReactNode;
 
+/** A code block. One still being written is coloured anew as a whole each time, so the longer it is, the longer it waits
+ *  for the next time; closed, it is there at once. */
+function Code({ block, highlight, open, action }: { block: Extract<Block, { kind: "code" }>; highlight: boolean; open: boolean; action: ReactNode }) {
+  const win = useWindow();
+  const [drawn, setDrawn] = useState(block.value);
+  const last = useRef(0);
+  const waits = open && drawn !== block.value && block.value.startsWith(drawn);
+  if (!waits && drawn !== block.value) setDrawn(block.value);
+  useEffect(() => {
+    if (!waits) return;
+    const timer = win.setTimeout(() => { last.current = win.performance.now(); setDrawn(block.value); }, Math.max(0, last.current + block.value.length / 100 - win.performance.now()));
+    return () => win.clearTimeout(timer);
+  }, [waits, block.value, win]);
+  return <CodeBlock lang={block.lang} value={waits ? drawn : block.value} highlight={highlight} action={action} />;
+}
+
 const HEADINGS = { 1: "h3", 2: "h4", 3: "h5", 4: "h6", 5: "h6", 6: "h6" } as const;
 
-function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number; diagrams: number; action?: CodeAction }, known?: ReadonlySet<string>): ReactNode[] {
+function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number; diagrams: number; streaming: boolean; action?: CodeAction }, known?: ReadonlySet<string>): ReactNode[] {
   return blocks.map((block, index) => {
     const at = `${key}.${index}`;
     switch (block.kind) {
@@ -120,7 +136,7 @@ function renderBlocks(blocks: Block[], key: string, codeBlocks: { count: number;
         if (block.lang === "mermaid" && block.closed && codeBlocks.diagrams++ < DRAWN_DIAGRAMS) {
           return <Diagram key={at} source={block.value} code={(props) => <CodeBlock lang="mermaid" value={block.value} highlight={false} {...props} />} />;
         }
-        return <CodeBlock key={at} lang={block.lang} value={block.value} highlight={codeBlocks.count++ < HIGHLIGHTED_BLOCKS}
+        return <Code key={at} block={block} highlight={codeBlocks.count++ < HIGHLIGHTED_BLOCKS} open={codeBlocks.streaming && !block.closed}
           action={block.closed && codeBlocks.action?.(block.lang, block.value)} />;
       case "quote":
         return <blockquote key={at}>{renderBlocks(block.children, at, codeBlocks, known)}</blockquote>;
@@ -176,13 +192,14 @@ export function OwnWords({ text }: { text: string }) {
 
 /**
  * An agent's or the planner's words, rendered from Markdown. `streaming`: the message is still arriving, so a span
- * opened at its end shows as if closed instead of as raw marks. `known`: addresses to show short (`shortAddress`).
+ * opened at its end shows as if closed instead of as raw marks. `known`: addresses to show short (`shortAddress`). `busy`:
+ * more of a whole message is about to be drawn, so a screen reader waits for it.
  */
-export function Markdown({ text, streaming = false, known, action, className = "" }: {
-  text: string; streaming?: boolean; known?: readonly string[]; action?: CodeAction; className?: string;
+export function Markdown({ text, streaming = false, known, action, className = "", ref, busy = false }: {
+  text: string; streaming?: boolean; known?: readonly string[]; action?: CodeAction; className?: string; ref?: Ref<HTMLDivElement>; busy?: boolean;
 }) {
   const blocks = useMemo(() => parseMarkdown(text, { streaming }), [text, streaming]);
-  return <div className={`md ${className}`}>{renderBlocks(blocks, "b", { count: 0, diagrams: 0, action }, known && new Set(known))}</div>;
+  return <div ref={ref} aria-busy={busy || undefined} className={`md ${className}`}>{renderBlocks(blocks, "b", { count: 0, diagrams: 0, streaming, action }, known && new Set(known))}</div>;
 }
 
 /**

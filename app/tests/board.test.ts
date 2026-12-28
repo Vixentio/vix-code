@@ -71,8 +71,8 @@ test("drafts are added, edited, deleted and found", () => {
   assert.equal(addTodo(list, todo("c", "   ")), list);
   assert.equal(editTodo(list, "a", " "), list, "blank words never delete one");
   assert.equal(editTodo(list, "a", "Fix the footer")[1]!.text, "Fix the footer");
-  assert.deepEqual(boardTodos(list, "p1", ""), [list[1]]);
-  assert.deepEqual(boardTodos(list, null, "react"), [list[0]]);
+  assert.deepEqual(boardTodos(list, [{ id: "p1" }, { id: "p2" }], "p1", ""), [list[1]]);
+  assert.deepEqual(boardTodos(list, [{ id: "p1" }, { id: "p2" }], null, "react"), [list[0]]);
   assert.deepEqual(removeTodo(list, "a").map((t) => t.id), ["b"]);
   assert.deepEqual(forgetTodos(list, "p2").map((t) => t.id), ["a"]);
   const full = Array.from({ length: TODO_LIMITS.count }, (_, i) => todo(String(i), "x"));
@@ -115,11 +115,14 @@ test("a draft is kept on this computer, opens New request with its words, and go
   assert.equal(kept.get(TODO_KEY), "[]");
 });
 
-test("removing a project removes its drafts", async () => {
+test("a removed project's drafts stay, and aren't on the board while it's out", async () => {
   const store = createStore(ports());
   await store.load();
   store.todo.add("p1", "Fix");
+  const { projects } = store.get();
   store.askRemoveProject("p1");
   assert.equal(await store.confirmRemoveProject(), true);
-  assert.deepEqual(store.get().todos, []);
+  assert.deepEqual(store.get().todos.map(({ text }) => text), ["Fix"]);
+  assert.deepEqual(boardTodos(store.get().todos, store.get().projects, null, ""), []);
+  assert.equal(boardTodos(store.get().todos, projects, null, "").length, 1);
 });

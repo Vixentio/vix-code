@@ -65,6 +65,9 @@ export function pendingRevert(lane: LaneCheckpoints | undefined): boolean {
 /** Refusals that say nothing about the file: a revert the engine should take over is asked for again. */
 const RETRIED = new Set(["laneRunning", "engineNotReady", "engineStopped", "engineTimeout", "engineUnavailable"]);
 
+/** Where a lane's reverted files are noted on this computer. */
+export const reviewKey = (thread: string) => `vix.reverts.${thread}`;
+
 export function createCheckpoints(
   ports: Ports,
   read: () => State,
@@ -74,7 +77,6 @@ export function createCheckpoints(
   changed: (thread: string) => void = () => {},
 ) {
   const api = ports.checkpoints;
-  const reviewKey = (thread: string) => `vix.reverts.${thread}`;
   function restoreNotes(thread: string): ReviewEdit[] {
     try {
       const raw = JSON.parse(ports.preferences?.getItem(reviewKey(thread)) ?? "[]");

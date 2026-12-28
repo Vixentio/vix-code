@@ -280,7 +280,10 @@ mod tests {
         again.set_lane_folders(id, vec![]).unwrap();
         assert!(again.all_lane_folders().is_empty());
         again.set_lane_folders(id, vec!["web".into()]).unwrap();
+        // Kept for a project that's removed, until its data is.
         again.remove(id).await.unwrap();
+        assert_eq!(Projects::load(file.clone()).all_lane_folders()[&id], ["web"]);
+        again.erase(id).unwrap();
         assert!(Projects::load(file.clone()).all_lane_folders().is_empty());
         let _ = std::fs::remove_file(file);
     }

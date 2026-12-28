@@ -113,6 +113,11 @@ export function createLessons(ports: { preferences?: Pick<Storage, "getItem" | "
       const next = answer(read().lessons, id);
       if (!put(next)) set({ answered: next.answered, problem: null });
     },
+    /** A project's data was deleted: what was kept here for it goes. What the team has stays the team's. */
+    forgetProject(project: string) {
+      const now = read().lessons;
+      if (now.kept.some((each) => each.project === project)) put({ kept: now.kept.filter((each) => each.project !== project), answered: now.answered });
+    },
     /** Take one back. The team's is withdrawn while it waits, or retired by who may; else it stays and says why. */
     async remove(id: string): Promise<boolean> {
       const { kept, busy } = read().lessons;

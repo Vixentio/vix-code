@@ -199,6 +199,28 @@ test("input a program isn't reading is refused by the core and the tab stays ope
   assert.equal(sessions.tab("x1")?.message, "The terminal stopped taking input.");
 });
 
+test("a removed project's terminals leave the window, those under its conversations too, and are read again when it's back", async () => {
+  const fake = fakePort();
+  const sessions = createTerminalSessions(fake.port);
+  const web = { id: "kept", project: "web", title: "acme-web" }, api = { id: "other", project: "api", title: "acme-api" };
+  fake.keep([web, api]);
+  await sessions.loadPages();
+  await sessions.wheel("lane", 80, 24);
+  await sessions.wheel("elsewhere", 80, 24);
+  assert.equal(sessions.lane("lane").tabs.length, 1);
+  fake.keep([api]);
+  sessions.dropProject("web", ["lane"]);
+  assert.deepEqual([sessions.pages(), sessions.lane("lane").tabs.length, sessions.lane("elsewhere").tabs.length], [[api], 0, 1]);
+  await sessions.readPages();
+  assert.deepEqual(sessions.pages(), [api]);
+  fake.keep([web, api]);
+  await sessions.readPages();
+  assert.deepEqual(sessions.pages(), [web, api]);
+  fake.port.tabs = async () => [{ id: "back", title: "Shell", state: "waiting", scrollback: "$ ls" }];
+  await sessions.load("lane");
+  assert.deepEqual(sessions.lane("lane").tabs.map(({ id, state }) => [id, state]), [["back", "waiting"]]);
+});
+
 test("a project's terminal is a tab of its own: named by its first shell, split inside, gone with its last", async () => {
   const fake = fakePort();
   const sessions = createTerminalSessions(fake.port);

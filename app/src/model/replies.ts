@@ -5,8 +5,8 @@
 
 export function createReplies() {
   const writing = new Map<string, string>();
-  /** Items that were read while they were written: they take the row's place without moving in. */
-  const seen = new Set<string>();
+  /** Items that were read while they were written, and what wrote them: they take the row's place without moving in. */
+  const seen = new Map<string, string | undefined>();
   const listeners = new Set<() => void>();
   const changed = () => { for (const listener of listeners) listener(); };
   return {
@@ -27,8 +27,10 @@ export function createReplies() {
       writing.clear();
       changed();
     },
-    read(item: string) { seen.add(item); },
+    read(item: string, from?: string) { seen.set(item, from); },
     wasRead: (item: string) => seen.has(item),
+    /** What wrote an item while it was read. */
+    from: (item: string) => seen.get(item),
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };

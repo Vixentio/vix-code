@@ -41,7 +41,7 @@ the webview; it guards work that would be lost, not a widening.
 | Who may ask this computer (`host_set_access`: every editor, or more chosen people) | Stays | The first time, per account and team. Limiting or removing people never asks | `…teams.<team>`: `whoMayAsk` |
 | A local lane in Bypass Permissions (`thread_confirm_mode`, `thread_start`; more words for such a lane: `thread_steer`, `thread_resume`, `thread_approve_plan`) | Stays | The first time for a project, ever. The mode of an existing lane comes from the engine's own record, never the page. A project that isn't in Vix Code asks every time | `confirmed.bypass` (project ids); removing the project forgets it |
 | Run without asking (`run_without_asking_set`; the owner's request of 2026-12-19) | Added | Every time it goes from off to on (never remembered, so page script can't turn it back on after the person turned it off). Turning it off, or giving a project or an agent a mode of its own that asks more (`run_without_asking_override`: Always ask or Auto), never asks. Letting one that asks follow the switch again always asks, on or off (it would widen the next time the switch is turned on, whose question promises that projects and agents set to ask keep asking); the switch's and the overrides' changes are serialised, so a call made while a dialog is open waits for it. While it's on, the Bypass row above doesn't ask for a project and agent that follow it (the lane's agent is the session's record of the engine's); a team's request (its start, its follow-ups and its forks, including a team's lane the engine put back after a restart, known from the engine's own `thread.list` record), a project or agent with its own mode, and an agent the session can't name still ask it. Hosting, bots and cloud runs never read it (`tests/capabilities.rs`) | `settings.json` › `run_without_asking` (`on`, `projects`, `agents`); a damaged section is off; removing a project forgets its mode |
-| Never ask as a project's own default (`run_without_asking_override` with `bypassPermissions`; the owner's decision of 2026-12-21) | Added | Every time a project is given it. Its yes is also the project's yes for local lanes (the row above), so nothing asks again there. An agent's own setting can't be it: Rust refuses the word. Taking it back never asks | `run_without_asking.projects`, `confirmed.bypass` |
+| Never ask as a project's own default (`run_without_asking_override` with `bypassPermissions`; the owner's decision of 2026-12-21) | Added | Every time a project is given it. Its yes is also the project's yes for local lanes (the row above), so nothing asks again there. An agent's own setting can't be it: Rust refuses the word. Taking it back never asks | `run_without_asking.projects`, `confirmed.bypass`; removing the project keeps the setting and forgets the yes, so the first such lane after it's added again asks |
 | Trusting a project file (`environment_trust`) | Stays | When the person presses Trust for a project file whose content (SHA-256) isn't the one last trusted for that project. Not per lane, not per app session | `environment_trust.<project>`: the latest trusted digest only, so returning to an earlier content asks again; removing the project forgets it |
 | Starting a sandboxed lane's dev server when that would run what the project doesn't have (`environment_start`; 2026-12-21) | Added | Every such start, with every command and script. Never in Never ask | Nowhere: a yes counts for exactly what was shown |
 | Always Allow on a teammate's request (`host_decide_request`) | Removed | Never. The card's button is the consent; `decide` still checks the request and the word | Not applicable |
@@ -49,6 +49,7 @@ the webview; it guards work that would be lost, not a widening.
 | Quit while agents run on this computer (`tray::hold_exit`) | Stays | Every quit (menu, tray, ⌘Q) while a local agent runs. Stop agents and quit, or Cancel | Not remembered; a yes holds only for the quit it answered |
 | The window's close button (`tray::close_requested`) | Stays as it was | Where the app can be reopened (always on macOS, elsewhere when the tray icon exists), closing while anything runs or hosting is on only hides the window and asks nothing; with nothing running the app closes. Only where it can't be reopened and a local agent runs does it ask the Quit question above | Not remembered |
 | Remove request (the webview's own sheet, `app/src/ui/RemoveRequest.tsx`) | Stays | Every removal: it says what goes (the copies here and their unpublished changes) and what stays | Not remembered |
+| Permanently Remove Project Data (`projects_erase`; the webview's own sheet, `app/src/ui/RemoveProject.tsx`) | Added | Every time: it says what's deleted, with the changes that weren't published, and that the project folder, its repository and what a team has stay. Remove Project, which deletes nothing, has a sheet of its own | Not remembered |
 
 - **Remembered only by Rust, only after the allow button.** `Projects::remember` is called only from
   `Confirmations::once`, right after the native dialog returned its allow button. Cancel, closing the dialog or a
@@ -528,6 +529,11 @@ for throwaway accounts of a local test stack, and put the file somewhere git ign
     text: the window refuses all of it for a path, link, code or unknown field, the engine for the project's folder, and it
     only fills in agents' names and tasks. In Auto those agents start without the person reading it, each held to Auto's
     ordinary rules.
+    What the person writes while several agents work is read by the same run (`messageRoutesV1`), which also gets each
+    agent's name, task and state. It can only send words to agents of that request that are there already: a name nobody
+    has, a part that names the project's folder or characters that show other than they are throw the whole answer away,
+    and the message then goes to those at work as the person wrote it. A part is outside text to the agent that gets it:
+    it is marked as Vix Code's, carries the person's own words, answers no question about a permission and changes no mode.
   - **One change across repositories** (`pull_links.rs`). `pull_request_link` adds "Part of one change with <link>" to a
     pull request's description, for up to three others. The window sends links alone; Rust checks each as it checks any
     pull request link and builds the lines from them. One fixed read of the description, then at most one `gh api
@@ -887,6 +893,9 @@ The code is `src-tauri/src/workspaces.rs`.
   run when the file changed or when the copy's package scripts aren't the project's own, because nobody may be there to
   ask. A failure never keeps the copy. The last 20 logs (60 cleaned, redacted lines each) stay owner-only in
   `<app data>/Archives/<environment>/teardowns.json` and are shown as text.
+  Permanently Remove Project Data runs none: removing the project took its approval back. Its dialog says that
+  databases or containers a setup made stay. A `requests.damaged-*.json` that an earlier crash left can still hold the
+  project's conversations: it has every project's, so it isn't touched.
 - **Agents that write to each other** (`lane_messages.rs`, `laneMessagesV1`). Off until the person turns it on in one
   request's menu. Rust passes lane ids, their names and on or off, never a message: an agent writes with a tool its own
   permission mode decides, and the engine names the target, redacts, counts (20 in all) and refuses a lane that asks the
@@ -1275,6 +1284,8 @@ A request, a terminal, a pull request or Tasks can have a window of its own (mac
 
 `src-tauri/src/personal_env.rs`, and `PersonalVariables.swift` in the engine.
 
+- **A project that's removed.** Its values stay in the credential store, and the engine is given none of them until its
+  folder is added again. Permanently Remove Project Data deletes them.
 - **Where a value is.** In the platform's credential store, one item per variable. `variables.json` has names and the
   switch only. The page sends a value once and is told "set" or "not set"; no command answers a value
   (`tests/capabilities.rs`). The engine keeps values in memory and gets them again after each of its starts.
@@ -1524,7 +1535,7 @@ that escaped rendering, say) could type into it. So the terminal is fenced in th
   arguments are never saved. On the next launch a tab comes back waiting; the first time it's shown, a fresh shell
   (never the program it ran) opens in the same copy under a dim "Restarted after Vix Code quit" line. A lane whose copy
   has gone loses its saved tabs instead (`tabs_never_come_back_into_a_folder_that_has_gone`); archiving a lane or
-  removing its project deletes its file; a damaged file, a link or a file naming another lane is removed unread.
+  permanently removing its project's data deletes its file; a damaged file, a link or a file naming another lane is removed unread.
 - **No plugin.** The webview still has no shell or file-system plugin. The terminal is twelve Vix Code
   commands (`terminal_open`, `_new`, `_tabs`, `_rename`, `_write`, `_resize`, `_ack`, `_close`, `_running`, `_pages`,
   `_page_open`, `_open_link`), each checked in Rust.

@@ -53,6 +53,13 @@ Some parts of the webview are shared by every screen:
   request each time it's drawn (`model/requestProgress.ts`), so an event that arrives twice shows once. Its stages (plan,
   building, putting together, checking) open to the tasks, agents, handovers, settled files and checks behind them. Each
   agent's whole conversation stays in the panel.
+  What an agent says on the way (one short paragraph) is read on its turn's work line and folds under it with the steps;
+  what stands in the conversation is the answer (`model/turnWork.ts`). A finished answer is drawn by one component
+  (`Answer.tsx`, `model/answer.ts`): what the person wants to know, and what a developer would under **Implementation
+  details**. The agent marks that part with a heading its instructions name (`codingFinalAnswer` in the engine); without it
+  only what is plainly technical folds, and in doubt more is shown. What isn't done, wasn't checked or is asked never folds,
+  Copy takes the whole answer, and the agent's own page shows it unfolded. What one message led to at several agents is one
+  line and one fold (`HeardBy` in `RequestTalk.tsx`).
   A long message of the person's folds to its first lines (`LongMessage.tsx`, `messageFold.ts`): only its drawing, with
   every word in the page. While an agent works on their words, one line says at what (`Thinking.tsx`), from what the run
   reported (`thinkingKind.ts`).
@@ -61,11 +68,12 @@ Some parts of the webview are shared by every screen:
   now; `Request.exchanges` keeps the others as they ended, and nothing later is written into them. `exchangeAt` gives any
   of them the shape of a request, so the same views draw them all. The planner decides afresh what a message takes
   (`plan.here` with `after` and `soFar`, `planFollowUpsV1`), reading a copy that has all the work so far: an answer,
-  several agents, one, or going on with what was left unfinished (`continues`). One agent is the one that has everyone's
-  work in its copy already, when there is one (`inHand`). New agents start after all of the work before them
+  several agents, one, or going on with what was left unfinished (`continues`; what the
+  message asks to have checked comes with it as `tries`, and is tried before what the plan wanted). One agent is the one
+  that has everyone's work in its copy already, when there is one (`inHand`). New agents start after all of the work before them
   (`thread.start` `after`), approved or not; the person's folder and branch aren't touched. Only what an exchange changed
   is put together and checked: a question, or something that is there already, ends with the answer. Words written while
-  agents work go to them and begin nothing; words written while it is planned are added to it, and so is the answer to a
+  agents work go to those they concern and begin nothing; words written while it is planned are added to it, and so is the answer to a
   question the planner asked: `instruction` has all of it for planners and agents, `turns` who said what and when, for the
   conversation. While anything is under way the message box's arrow is Stop until something is written.
 
@@ -87,6 +95,24 @@ Some parts of the webview are shared by every screen:
   agent to do something waits for nothing. Only one the record can't answer goes on (`passOn`): to those at work, to
   everyone when only a reviewer is, never to one the person stopped meanwhile, and before anything the person wrote since,
   in whichever box (`say`, `writesMore`). If nobody is there to take it, it stays where it stands and says so.
+
+  **Whom a message concerns** (`model/routes.ts`, `write` in `store.ts`, engine `messageRoutesV1`). What the person writes to
+  nobody in particular while several agents work is read by the same planner, which also hears who works on it: what each
+  does, where it stands and whose work is in its folder. It answers with a message of its own for each one that has
+  something to do because of it, and what needs everyone's work at once (`together`). Who is done is left alone unless
+  something of its own has to change: a check of finished work is tried in the combined app, which the engine sees to
+  whatever the model says (each part tells whether it `changes` anything); nobody is asked to check what isn't in its folder; one that hasn't begun reads its part when it
+  does. The window sends the parts (`passParts`): each carries the person's words below it (`passedOn`), counts as Vix
+  Code's and not as the person's (`Sender`, `routed`), and never starts one the person stopped meanwhile. Stop all ends
+  what is still being read or sent. Who has theirs is kept after each one, so a restart in between knows it. The person's
+  message, what is done about it and who got what stand as an aside, so nothing already made is set back. `together` joins
+  what the final pass tries on the combined app (`triesOf`), and the last words say when it wasn't tried. Of what the
+  agents answer, the conversation shows one line each at most: what doesn't work or waits for the person, or else the
+  first thing it didn't look at (`leftOpen`); the rest is in the fold. Two messages in a
+  row while the first is still being read are one. When everyone is done by then, it is an exchange. When the person says
+  that everybody should know, everybody gets their words. Without a planner (an older engine, another agent than Claude
+  Code, a run that failed) the message goes as it is to those at work, to whoever it names and to those that haven't begun
+  (`hearers`). In the box the person can still pick one agent or **Every agent**: then nothing is read first.
 
   A message the engine refused stays in the conversation, marked (`refused`): it is no turn, so a finding that was sent
   with it is the person's to decide, and the work goes on.
@@ -144,7 +170,16 @@ Some parts of the webview are shared by every screen:
   among them). A stream follows its newest row until the reader moves up, by however little
   (`followsAfterScroll`), and follows again at the end; while it follows, the window re-pins it after every
   measure, because WebKit has no scroll anchoring and keeps `scrollTop` as an integer (`scrollCorrection` moves a
-  reader's row back by whole pixels only). The browser's own find sees only the drawn rows, so the app has its own.
+  reader's row back by whole pixels only). `ui/stream/Stream.tsx` is the one place that holds a reader's row, through
+  folds and a window that changes its width as well, and remembers where they were in each conversation (`place`) while the
+  app runs. Content that shrank isn't the reader reaching the end. The browser's own find sees only the drawn rows, so the
+  app has its own.
+  WebKit lays out what is in a size container (`@container`, the conversation's section) in two goes, and what came in with a
+  change isn't there in the first. So the content's holder stays as tall as the content was until both are done
+  (`hold` in `ui/stream/Stream.tsx`); without it a long answer that takes the place of its own words on the way moves the
+  reader. Chrome does it in one go: measure scrolling in WebKit. The whole message is a new element, too: a reader inside
+  the words on the way is kept at the same paragraph of it (`wholeOf`), whatever line came in above it with the end. The stream's own
+  move is no scroll of the reader's: its event comes a frame later, when a window being resized has other lines already.
 - **Find in a lane** (`app/src/model/findInLane.ts`, `app/src/ui/FindBar.tsx`). ⌘F searches the conversation's
   model, not the page: the person's and the agent's words, tool rows' summaries, questions and answers. Going to a
   match asks the window to draw that row, opens a fold it is in, and brings it to the middle over a few frames
@@ -480,6 +515,11 @@ select's list, the windowed list's gaps) are set through the CSSOM, never as a `
    An agent's message also comes while it's written (`thread.writing`, the words so far, at most about 20 times a second).
    It's kept beside the store (`app/src/model/replies.ts`), so only the row that shows it (`LiveReply.tsx`) draws again;
    the whole message that follows takes its place. A coordinator's and a side chat's words come the same way.
+   How much of the words is drawn yet is the window's alone to say (`ui/stream/Words.tsx`, `pace.ts`): whole words, faster
+   the more is waiting, so a provider's large pieces don't jump, and all of it about half a second after the last one.
+   What is stored, copied, found and sent is the exact text, always. A message that comes whole is shown the same way
+   within half a second (under 200 and over 2,400 characters at once); that is how it is presented, not streaming. Reduce
+   Motion, a hidden window, a press, a selection and find show everything at once.
 5. **Review.** When the lanes finish, Review (`app/src/ui/Review.tsx`, `app/src/model/publication.ts`) shows the
    request's change (`thread_request_diff`) and the pull request's draft (what each lane's agent said at the end of its
    turns that changed files; never over text the person edited), after a preflight
@@ -680,6 +720,10 @@ when the lane opens and when a turn ends, and every ten seconds while the agent 
   are given them (`personal_env.rs`); each value is one item in the platform's credential store.
   `shell-variables.json` holds the names a project takes from the person's login shell and direnv (`shell_env.rs`);
   their values are read again at each engine start and never saved.
+  A project taken out of Vix Code moves to `settings.json`'s `removed` and keeps its id, so everything here is its own
+  again when its folder is added again. `projects_erase` (`erase_project.rs`) is what deletes it: the engine's copies and
+  task folders, then the requests, tabs, variables and archives, and the project's id last, so a failure on the way can
+  be tried again.
   The requests file never passes 8 MB and the chat's size never
   fails a save: past it, the oldest finished requests first keep fewer items, then shorter messages; a message that was
   cut and a lane whose history is full say so in the thread. The session's refresh token, user id and email live in the platform's credential store.

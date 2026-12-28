@@ -1175,18 +1175,30 @@ impl Terminals {
         }
     }
 
-    /// The project was removed from Vix Code: the same for each of its lanes.
+    /// The project's lanes and the pages in its own folder.
+    fn places_of(&self, project: Uuid) -> Vec<Uuid> {
+        let mut places = self.pages_at(Place::Project(project));
+        let lanes = self.lanes.lock().unwrap();
+        places.extend(lanes.iter().filter_map(|(&id, lane)| (lane.project == project).then_some(id)));
+        places
+    }
+
+    /// The project's data goes for good: the same for each of its lanes and pages.
     pub(crate) fn forget_project(&self, project: Uuid) {
-        let lanes: Vec<Uuid> = self
-            .lanes
-            .lock()
-            .unwrap()
-            .iter()
-            .filter_map(|(&id, lane)| (lane.project == project).then_some(id))
-            .collect();
-        for lane in lanes.into_iter().chain(self.pages_at(Place::Project(project))) {
-            self.forget_lane(lane);
+        for place in self.places_of(project) {
+            self.forget_lane(place);
         }
+    }
+
+    /// The project was removed from Vix Code: every program in it ends; the tabs stay, written to disk, and are listed
+    /// again once its folder is added again.
+    pub(crate) fn close_project(&self, project: Uuid) {
+        let places = self.places_of(project);
+        for &place in &places {
+            self.close_ports(Some(place));
+        }
+        self.close_where(|open| !places.contains(&open.lane));
+        self.book.flush();
     }
 
     /// Terminals open now.

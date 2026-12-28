@@ -43,11 +43,13 @@ export interface TaskInfo {
 
 /** Who wrote a message to a lane when it wasn't the person: a coordinator, Vix Code itself (`app`: what keeps a pull
  *  request from merging, a conflict to resolve, a picture to take), or another agent of the request by its name. */
-export type Sender = "coordinator" | "app" | { agent: string };
+export type Sender = "coordinator" | "app" | { agent: string } | { routed: string };
 
 /** A saved sender, checked; undefined for the person's own words. */
 export function savedSender(value: unknown): Sender | undefined {
   if (value === "coordinator" || value === "app") return value;
+  const routed = value && typeof value === "object" ? (value as { routed?: unknown }).routed : undefined;
+  if (typeof routed === "string" && routed) return { routed: routed.slice(0, 64) };
   const agent = value && typeof value === "object" ? (value as { agent?: unknown }).agent : undefined;
   return typeof agent === "string" && agent.trim() ? { agent: agent.trim().slice(0, 80) } : undefined;
 }

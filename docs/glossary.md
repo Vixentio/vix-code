@@ -27,8 +27,9 @@ checks and end. A request is one or more of them; each stands on the work of tho
 **Finding.** One thing a reviewer reported about other agents' work, with where it is, what it breaks and every step since:
 who has it, what they said and whether somebody else looked (`app/src/model/findings.ts`).
 
-**Aside.** A question about the work that is answered from what is known of it, without starting or stopping an agent
-(`app/src/model/asides.ts`).
+**Aside.** What the person says beside the work, which is no message of its own: a question that is answered from what is
+known, or words that went to the agents they concern, each its own part (`app/src/model/asides.ts`,
+`app/src/model/routes.ts`).
 
 **Turn.** One stretch of an agent's work, from a message to where the agent stopped. The engine records a checkpoint
 where each turn ends, and the lane shows a divider there ("Turn 2 · 14:10 · 3 files").

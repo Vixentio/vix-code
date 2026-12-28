@@ -77,8 +77,8 @@ export function boardCards(requests: readonly Request[], work: readonly WorkItem
   return { columns, olderDone };
 }
 
-/** The drafts a project filter and a search keep. */
-export function boardTodos(todos: readonly Todo[], project: string | null, query: string): Todo[] {
+/** The drafts a project filter and a search keep. A removed project's wait for its folder, unseen. */
+export function boardTodos(todos: readonly Todo[], projects: readonly { id: string }[], project: string | null, query: string): Todo[] {
   const words = query.trim().toLowerCase();
-  return todos.filter((todo) => (!project || todo.project === project) && (!words || todo.text.toLowerCase().includes(words)));
+  return todos.filter((todo) => projects.some(({ id }) => id === todo.project) && (!project || todo.project === project) && (!words || todo.text.toLowerCase().includes(words)));
 }

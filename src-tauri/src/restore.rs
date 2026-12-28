@@ -488,6 +488,26 @@ impl Requests {
         found
     }
 
+    /// The conversations of `project` on this computer go, with their lanes' histories: the lanes they had. A team's
+    /// requests are the team's, whatever folder they work in.
+    pub(crate) fn forget_project(&self, project: Uuid) -> Result<Vec<Uuid>, Failure> {
+        let Some(mut snapshot) = self.latest() else { return Ok(vec![]) };
+        let project = project.to_string();
+        let Some(requests) = snapshot["requests"].as_array_mut() else {
+            return Ok(vec![]);
+        };
+        let (mine, others): (Vec<Value>, Vec<Value>) = std::mem::take(requests)
+            .into_iter()
+            .partition(|request| request["projectId"] == project.as_str() && request["cloud"].is_null());
+        if mine.is_empty() {
+            return Ok(vec![]);
+        }
+        *requests = others;
+        self.inner.lock().unwrap().pending = Some(snapshot);
+        self.flush()?;
+        Ok(lanes_of(&json!({ "requests": mine })).into_iter().collect())
+    }
+
     /// The issue a saved request came from, as it was kept when the request was made.
     pub(crate) fn issue_of(&self, request: Uuid) -> Option<Value> {
         let snapshot = self.latest()?;
@@ -703,7 +723,7 @@ pub(crate) async fn requests_restore(
     answer["quit"] = json!(loaded.quit);
     answer["engine"] = json!(listed.is_some());
     // Whose conversations the window leaves out of its lists until their folder is added again.
-    answer["removed"] = json!(state.projects.removed());
+    answer["removed"] = json!(state.projects.removed().iter().map(|project| project.id).collect::<Vec<_>>());
     Ok(answer)
 }
 
@@ -1247,6 +1267,35 @@ mod tests {
         assert!(store.save(json!({ "version": 1 })).is_err());
         store.flush().unwrap();
         assert_eq!(load(&file).snapshot["requests"], json!([]));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_forgotten_projects_conversations_go_with_their_histories_and_a_teams_and_the_others_stay() {
+        let base = folder();
+        let file = base.join("requests.json");
+        let store = Requests::new(file.clone());
+        let (project, mine, other, teams) = (Uuid::new_v4(), id(), id(), id());
+        let of = |thread: &str, project: Option<Uuid>| {
+            let mut request = request(&id(), &[thread], MAX_ITEMS + 5, "needsReview", 1);
+            if let Some(project) = project {
+                request["projectId"] = json!(project);
+            }
+            request
+        };
+        let (first, second, mut third) = (of(&mine, Some(project)), of(&other, None), of(&teams, Some(project)));
+        third["cloud"] = json!({ "share": id(), "work": id(), "plan": false, "teamTitle": "Acme" });
+        store.save(snapshot(vec![first, second, third])).unwrap();
+        store.flush().unwrap();
+        let history = |thread: &str| base.join("LaneHistory").join(format!("{thread}.jsonl")).exists();
+        assert!(history(&mine) && history(&other));
+
+        assert_eq!(store.forget_project(project).unwrap(), [Uuid::parse_str(&mine).unwrap()]);
+        assert!(store.forget_project(project).unwrap().is_empty(), "once");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains(&mine) && saved.contains(&other) && saved.contains(&teams));
+        assert!(!history(&mine) && history(&other));
+        assert!(Requests::new(base.join("none.json")).forget_project(project).unwrap().is_empty());
         let _ = std::fs::remove_dir_all(base);
     }
 

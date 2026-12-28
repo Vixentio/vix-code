@@ -256,11 +256,21 @@ function said(request: Request): { all: string; left: string[]; halted: boolean 
   };
 }
 
-/** What the plan says to try once everyone's work is in one app. When the person had its unfinished work go on, that plan. */
+/** What the person asked to have tried of everyone's work together: while the work went on (model/asides.ts), and with
+ *  each message that had the open check go on. */
+function askedToTry(request: Request): string[] {
+  const from = Math.min(askedAt(request), ...(request.goesOn?.flatMap((on) => on.since ?? []) ?? []));
+  const messages = [...(request.exchanges ?? []).filter((_, index) => askedAt(request, index) >= from), request];
+  return [...(request.asides ?? []).filter(({ at }) => at >= from).flatMap(({ together }) => together ?? []),
+    ...messages.flatMap(({ proposal }) => (proposal?.status === "one_agent" ? proposal.tries ?? [] : []))];
+}
+
+/** What to try once everyone's work is in one app: what the person asked for meanwhile, and what the plan says. When the
+ *  person had its unfinished work go on, that plan. */
 export function triesOf(request: Request): string[] {
   const since = new Set(request.goesOn?.flatMap((on) => on.since ?? []));
   const { proposal } = request.exchanges?.findLast((past, index) => since.has(askedAt(request, index)) && past.proposal?.status === "planned") ?? request;
-  return proposal?.status === "planned" ? proposal.tries ?? [] : [];
+  return [...new Set([...askedToTry(request), ...(proposal?.status === "planned" ? proposal.tries ?? [] : [])])];
 }
 
 const TRY = "Try the tasks together.";
@@ -280,10 +290,10 @@ export function tried(request: Request): Tried | null {
   if (last?.kind !== "agent") return null;
   const lines = last.text.split("\n").flatMap((line) => {
     const [, how, what] = /^(works|doesn['’]t work|not tried):\s*(.+)$/i.exec(line.replace(/\*\*|`/g, "").replace(/^\s*(?:[-*•]|\d+[.)])\s+/, "").trim()) ?? [];
-    return how && what ? [{ how: untried(what) ? "n" : how[0]!.toLowerCase(), what: what.length > 200 ? what.slice(0, 199).trimEnd() + "…" : what.replace(/\.$/, "") }] : [];
+    return how && what ? [{ how: untried(what) ? "n" : how[0]!.toLowerCase(), what: what.replace(/\.$/, "") }] : [];
   });
   const of = (letter: string) => lines.filter(({ how }) => how === letter).map(({ what }) => what);
-  const [works, broken, not] = [of("w"), of("d"), of("n")];
+  const [works, broken, not] = [of("w"), of("d"), of("n").map(short)];
   // One it says nothing of isn't passed over: then all of its words are shown.
   const whole = broken.length > 0 || lines.length >= triesOf(request).length;
   return { works: whole ? works : [], broken, not: whole ? not : [], words: last.text.trim() };
@@ -295,13 +305,19 @@ const UNTRIED = /^(?:[^.:;,]*(?:\bnot|n['’]t)(?: been)? (?:checked|verified|te
 const WENT_WRONG = /\b(?:errors?|fail(?:s|ed|ing)?|broken?|crash\w*|blank|empty|missing|wrong|nothing|instead|stuck|lost|gone|disappear\w*|shows?|stays?|disabled|gr[ae]yed|unresponsive|hidden|covered|can(?:not|['’]t)|couldn['’]t|won['’]t|doesn['’]t)\b/i;
 const isTry = (item: ChatItem) => item.kind === "you" && item.text.startsWith(TRY);
 const listed = (all: readonly string[]) => all.slice(0, 8).join("; ");
-/** What wasn't tried comes last: one thing in the sentence, and a line for each when there are more or one says why. */
-const notTried = (all: readonly string[]) => (all.length > 1 || /[.;:]\s/.test(all[0]!) ? `\nI didn’t try:${all.slice(0, 8).map((each) => `\n• ${cap(each)}`).join("")}` : ` I didn’t try: ${all[0]}.`);
+const bullets = (all: readonly string[]) => all.slice(0, 8).map((each) => `\n• ${cap(each)}`).join("");
+/** Two of them, or one that says why: a line for each. */
+const several = (all: readonly string[]) => all.length > 1 || /[.;:]\s/.test(all[0]!);
+const short = (what: string) => (what.length > 200 ? what.slice(0, 199).trimEnd() + "…" : what);
+/** What wasn't tried comes last: one thing in the sentence, and a line for each when there are more or one says why. A line
+ *  that says itself that it wasn't ("moving a visit was not clicked through") would say so twice. */
+const notTried = (said: readonly string[], all = said.map((each) => each.replace(/,?\s+(?:was|were|is|are)(?:n[’']t| not)(?: (?:yet|actually|separately))? (?:clicked|tried|tested|checked|opened|run|done|looked|verified|exercised)[^,.;:]*$/i, "") || each)) => (several(all) ? `\nI didn’t try:${bullets(all)}` : ` I didn’t try: ${all[0]}.`);
+const notWorking = (all: readonly string[]) => (all.length === 1 ? "This doesn’t work yet:" : "These don’t work yet:") + (several(all) ? `${bullets(all)}\n` : ` ${all[0]}. `);
 
 /** Why finished work isn't ready although every check passed. */
 export function broken(request: Request): string | null {
   const list = tried(request)?.broken ?? [];
-  return list.length ? `${list.length === 1 ? "This doesn’t" : "These don’t"} work yet: ${listed(list)}.` : null;
+  return list.length ? `${list.length === 1 ? "This doesn’t" : "These don’t"} work yet: ${listed(list.map(short))}.` : null;
 }
 
 /** As much of the reason as is kept (`savedFinish`). */
@@ -344,12 +360,20 @@ export function report(request: Request, ended = false): Report {
       : isOver(request) || (ended && !cut) ? "It wasn’t checked together."
       : cut ? `The last change ${cut.thread?.task?.status === "failed" ? "broke off" : "was stopped"} halfway, so ${ended ? "it wasn’t checked." : "it isn’t checked yet. Try it brings the app up to date and checks it."}`
       : request.mode === "alwaysAsk" ? "Nothing was checked together: this request asks before every command. Try it puts the work together and starts the app." : "It wasn’t checked together yet.";
-    const held = heldBy(request);
-    if (held) return { tone: "needsYou", lead: "It needs you.", words: [held, ...notes].join(" ") };
-    return { tone: "done", lead: `${all} done.`, words: [...left, why, ...notes].join(" ") };
+    const held = heldBy(request), not = askedToTry(request), untried = not.length ? notTried(not) : "";
+    if (held) return { tone: "needsYou", lead: "It needs you.", words: [held, ...notes].join(" ") + untried };
+    return { tone: "done", lead: `${all} done.`, words: [...left, why, ...notes].join(" ") + untried };
   }
   const list = verdicts(finish);
-  if (finish.phase === "needsYou") return { tone: "needsYou", lead: "It needs you.", words: [finish.why ?? "", ...notes].join(" ").trim(), ...(finish.by && (finish.rounds || broken(request)) ? { passWords: true as const } : {}) };
+  if (finish.phase === "needsYou") {
+    const wrong = broken(request), tries = wrong && finish.why?.startsWith(wrong) ? tried(request) : null;
+    // What it tried is told here once each thing has its line; else its own words are.
+    if (tries && tries.works.length + tries.broken.length + tries.not.length >= triesOf(request).length) {
+      const works = tries.works.length ? [`I tried ${tries.works.length === 1 ? "one other thing, and it works" : `${tries.works.length} other things, and they work`}.`] : [];
+      return { tone: "needsYou", lead: "It needs you.", words: (notWorking(tries.broken) + [finish.why!.slice(wrong!.length).trim(), ...works, ...notes].filter(Boolean).join(" ")).trim() + (tries.not.length ? notTried(tries.not) : "") };
+    }
+    return { tone: "needsYou", lead: "It needs you.", words: [finish.why ?? "", ...notes].join(" ").trim(), ...(finish.by && (finish.rounds || wrong) ? { passWords: true as const } : {}) };
+  }
   if (finish.phase === "failed") return { tone: "failed", lead: "It couldn’t be checked.", words: finish.why ?? "" };
   if (finish.phase === "stopped") return { tone: "done", lead: "Stopped.", words: [`${all} done, but not checked together.`, ...left, finish.why ?? "", ...notes].filter(Boolean).join(" ") };
   const checks = list.filter(isCheck);
@@ -377,7 +401,9 @@ export function report(request: Request, ended = false): Report {
   sentences.push(...notes);
   const free = !!tries && !tries.works.length && !tries.not.length;
   if (free) sentences.push("I tried the tasks together. Here’s how that went:");
-  return { tone: "ready", lead: finish.server && !none ? "It’s ready to try." : "It’s ready.", words: sentences.join(" ") + (tries?.not.length ? notTried(tries.not) : ""), ...(free ? { passWords: true as const } : {}) };
+  // The person asked for these: when they never were tried, it says so.
+  const not = tries?.not ?? (finish.tried ? [] : askedToTry(request));
+  return { tone: "ready", lead: finish.server && !none ? "It’s ready to try." : "It’s ready.", words: sentences.join(" ") + (not.length ? notTried(not) : ""), ...(free ? { passWords: true as const } : {}) };
 }
 
 // MARK: - What the final pass is told
@@ -386,7 +412,8 @@ const LINES = 40;
 const ROOM = 6_000;
 
 const PASS = "The agents of this request each worked in a copy of their own. Your copy has all of their work together.";
-const END = "Change as little as you can, keep what every one of them made, and don’t start anything new. Say in a few lines what you did.";
+const KEEP = "Change as little as you can, keep what every one of them made, and don’t start anything new.";
+const END = `${KEEP} Say in two or three plain sentences what you did; anything more goes under “## Implementation details”.`;
 
 /** `Settle …`: the engine adds the files, what is marked in them and whose it is. */
 export function settleBrief(files: readonly string[], tries: readonly string[] = []): string {
@@ -414,8 +441,8 @@ const tryLines = (tries: readonly string[], phone?: PhoneFit) => (tries.length
 
 /** What the plan says should work once everyone's work is in one app. */
 export function tryBrief(tries: readonly string[], phone?: PhoneFit): string {
-  return [TRY, PASS, "Vix Code already checked it like that, and nothing failed.", ...tryLines(tries, phone), END,
-    "Try all of them: before you end, go back for any you haven’t seen through to its last step. Then end with one line for each, as it is now, and nothing after them. Each line starts with exactly one of these:\nWorks: the thing, when you saw it work\nDoesn’t work: the thing, and what happens instead, only when you saw it fail\nNot tried: the thing, and why you couldn’t"].join("\n\n");
+  return [TRY, PASS, "Vix Code already checked it like that, and nothing failed.", ...tryLines(tries, phone), KEEP,
+    "Try all of them: before you end, go back for any you haven’t seen through to its last step. Then end with one line for each thing on that list, as it is now: no line for anything that isn’t on it, and nothing after them. Each line starts with exactly one of these:\nWorks: the thing, when you saw it work\nDoesn’t work: the thing, and what happens instead, only when you saw it fail\nNot tried: the thing, and why you couldn’t. Also when the app was right to stop you, or it takes something you can’t bring about there, such as days going by"].join("\n\n");
 }
 
 /** The person's reply to finished work, for one agent that goes on with all of it. */

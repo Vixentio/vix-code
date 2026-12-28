@@ -75,6 +75,7 @@ const Part = memo(function Part({ request, view, index, said, past, changed, rev
     {thread && facts && <>
       {!lane.wentOn && <EarlierItems thread={thread.id} />}
       <Events items={loneItems(view).filter((item) => item !== failure?.notice)} active={!past && !!facts.active} lane agent={facts.agentKind ?? undefined} continued={!!view.proposal} writing={past ? undefined : thread.id} folds earlier={past} numbered={false} asides={asidesOf(view, index, false)}
+        question={turnsOf(view).findLast(({ by }) => by === "you")?.text} changed={changed} over={thread.task?.status === "validating"}
         stop={past || request.lanes.length < 2 ? undefined : () => void store.stopAll(request.id)} />
     </>}
     {((lane && !thread) || view.coordinator) && <Asides asides={asidesOf(view, index, false)} />}

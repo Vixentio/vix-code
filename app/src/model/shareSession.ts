@@ -7,7 +7,7 @@ import type { SecretFinding } from "./attachments.ts";
 import { secretName } from "./attachments.ts";
 import { agentVoice } from "./agents.ts";
 import { looksSecret } from "./promptHistory.ts";
-import { writerOf } from "./laneMessages.ts";
+import { routedBy, writerOf } from "./laneMessages.ts";
 import { contenders } from "./race.ts";
 import { laneAgent, summariseRequest, wordsOf, type Lane, type Request } from "./request.ts";
 import type { ChatItem } from "./thread.ts";
@@ -83,7 +83,7 @@ function resultOf(lane: Lane, items: readonly ChatItem[]): string {
 /** One item as the team reads it; null for what isn't part of the story (a turn's divider, the app's own notices). */
 function entry(item: ChatItem, voice: string): string | null {
   switch (item.kind) {
-    case "you": return `**${item.from === "coordinator" ? "Coordinator" : item.from === "app" ? "Vix Code" : writerOf(item.from) ? `${plain(writerOf(item.from)!)}, another agent` : "Follow-up"}:** ${plain(item.text).trim()}`;
+    case "you": return `**${item.from === "coordinator" ? "Coordinator" : item.from === "app" || routedBy(item.from) ? "Vix Code" : writerOf(item.from) ? `${plain(writerOf(item.from)!)}, another agent` : "Follow-up"}:** ${plain(item.text).trim()}`;
     case "agent": return `**${voice}:** ${plain(item.text).trim()}`;
     case "tool": return `- ${oneLine(item.summary)}${item.allowed === false ? " (not allowed)" : item.succeeded === false ? " (failed)" : ""}`;
     case "question": return `- Asked: ${oneLine(item.summary)}`;

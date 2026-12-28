@@ -458,6 +458,11 @@ impl ShellEnv {
         Some(self.projects.get()?.registered(project)?.root)
     }
 
+    /// Whether the project was taken out of Vix Code, its data kept.
+    pub(crate) fn is_out(&self, project: Uuid) -> bool {
+        self.projects.get().is_some_and(|projects| projects.registered(project).is_none())
+    }
+
     /// The projects that have a choice.
     pub(crate) fn chosen_projects(&self) -> Vec<Uuid> {
         self.held.lock().unwrap().projects.keys().copied().collect()

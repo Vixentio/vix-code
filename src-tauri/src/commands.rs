@@ -415,10 +415,24 @@ pub async fn projects_scratch(app: AppHandle, state: State<'_, AppState>) -> Res
         .join("Scratch");
     crate::projects::make_scratch(&folder).await?;
     let project = state.projects.add(&folder).await?;
-    state.host.projects_changed().await;
+    project_added(&app, &state, project.id).await;
     Ok(project)
 }
 
+/// After a project came into Vix Code, new or here before.
+pub(crate) async fn project_added(app: &AppHandle, state: &AppState, id: Uuid) {
+    crate::personal_env::project_added(app, id).await;
+    state.host.projects_changed().await;
+}
+
+/// The projects taken out of Vix Code whose data is still kept (Settings › Projects).
+#[tauri::command]
+pub fn projects_removed(state: State<'_, AppState>) -> Vec<Project> {
+    state.projects.removed()
+}
+
+/// Remove Project: it leaves the list, and what runs for it ends. Everything kept for it stays, and is back once its
+/// folder is added again; erase_project.rs is what deletes it.
 #[tauri::command]
 pub async fn projects_remove(
     state: State<'_, AppState>,
@@ -426,9 +440,19 @@ pub async fn projects_remove(
     variables: State<'_, Arc<crate::personal_env::PersonalEnv>>,
     id: Uuid,
 ) -> Result<(), Failure> {
+    take_out(&state, &terminals, &variables, id).await
+}
+
+pub(crate) async fn take_out(
+    state: &AppState,
+    terminals: &crate::terminal::Terminals,
+    variables: &Arc<crate::personal_env::PersonalEnv>,
+    id: Uuid,
+) -> Result<(), Failure> {
     state.projects.remove(id).await?;
-    terminals.forget_project(id);
-    crate::personal_env::project_removed(&state, &variables, id).await;
+    terminals.close_project(id);
+    // The engine has none of its variables while it's out.
+    let _ = crate::personal_env::tell(state, variables, id).await;
     state.host.projects_changed().await;
     if let Ok(session) = state.engine.session().await {
         session.remove_environments(&state.projects, id).await?;

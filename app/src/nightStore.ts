@@ -261,6 +261,11 @@ export function createNight(ports: { night?: NightPort; now(): number; newID(): 
       const last = night?.items.at(-1);
       edit((now) => ({ ...now, items: [...now.items, newItem(ports.newID(), source, project, text, last?.mode ?? "auto", last?.agent)] }));
     },
+    /** A project's data was deleted: what was queued for it goes. */
+    forgetProject(project: string) {
+      const { night, locked } = read().night;
+      if (!locked && night?.items.some((item) => item.project === project)) put({ ...night, items: night.items.filter((item) => item.project !== project) });
+    },
     remove: (id: string) => edit((night) => ({ ...night, items: night.items.filter((item) => item.id !== id) })),
     move: (id: string, by: 1 | -1) => edit((night) => {
       const from = night.items.findIndex((item) => item.id === id);

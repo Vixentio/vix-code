@@ -82,6 +82,7 @@ export const SETTINGS_INDEX: Partial<Record<SettingsPlace, readonly SettingsInde
   ],
   projects: [
     { group: ["Project folders", "New project", "Add project folder", "Clone", "Remove", "New requests", "New group"], rows: ["Default preset", ["Folders agents get", "Big repository"], ["Instruction files", "Instructions", "CLAUDE.md", "AGENTS.md", "GEMINI.md"]] },
+    { group: ["Removed projects", "Permanently Remove Project Data", "Delete data"], rows: [] },
     { group: ["What happened to agents’ results", "Best agent", "Kept", "Sent back"], rows: [] },
     { group: ["Your variables", "Environment variables", ".env", "1Password", "AWS Secrets Manager"], rows: ["Agents can read them", ["From your login shell", "direnv"]] },
     { group: ["Lessons", "Corrections"], rows: [] },

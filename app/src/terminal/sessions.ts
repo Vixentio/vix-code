@@ -631,8 +631,20 @@ export function createTerminalSessions(port: TerminalPort) {
     },
     /** A machine was taken off the list: the core closed its terminals, so they leave the window too. */
     dropMachine(machine: string) { drop((page) => page.machine === machine); },
-    /** Its terminals ended with a project that was taken out of Vix Code: their tabs go. */
-    dropProject(project: string) { drop((page) => page.project === project); },
+    /** A project was taken out of Vix Code, and its programs ended: its terminals leave the window, those under its
+     *  conversations (`lanes`) too. What the core kept of them is read again once the project is back (`readPages`). */
+    dropProject(project: string, under: readonly string[] = []) {
+      const places = [...pages.filter((page) => page.project === project).map(({ id }) => id), ...under];
+      for (const place of places) for (const item of lane(place).tabs) forget(item.id);
+      drop((page) => page.project === project);
+      for (const place of places) lanes.delete(place);
+      notify();
+    },
+    /** The project terminals as the core lists them now: a project that's back has its own again. */
+    readPages(): Promise<void> {
+      pagesLoaded = null;
+      return sessions.loadPages();
+    },
     /** The person closes a project terminal: every shell in it, asking first while something runs. */
     async closePage(page: string) {
       await load(page);

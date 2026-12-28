@@ -22,7 +22,7 @@ const hooks = registerHooks({
   load(url, context, next) {
     if (/\.(css|png|svg|jpg|webp|woff2)(\?.*)?$/.test(url)) return { shortCircuit: true, format: "module", source: "export default ''" };
     if (url.endsWith("/ui/useStore.ts")) return { shortCircuit: true, format: "module", source: STORE };
-    if (url.endsWith("/terminal/live.ts")) return { shortCircuit: true, format: "module", source: "export const terminalSessions = { dropProject() {}, load: async () => undefined, lane: (id) => ({ tabs: globalThis.shells[id] ?? [] }), subscribe: () => () => undefined, version: () => 0 };" };
+    if (url.endsWith("/terminal/live.ts")) return { shortCircuit: true, format: "module", source: "export const savedCommands = { forgetProject() {} }; export const terminalSessions = { dropProject() {}, load: async () => undefined, lane: (id) => ({ tabs: globalThis.shells[id] ?? [] }), subscribe: () => () => undefined, version: () => 0 };" };
     if (!/\.tsx?$/.test(url) || url.includes("/node_modules/") || url.includes("/tests/")) return next(url, context);
     const read = readFileSync(new URL(url), "utf8").replaceAll(/useSyncExternalStore\((terminalSessions\.subscribe), (terminalSessions\.version)\)/g, "useSyncExternalStore($1, $2, $2)");
     const source = ts.transpileModule(read, {
@@ -41,7 +41,7 @@ const request = (id: string, title: string, change: object = {}) => ({
 });
 const state = (change: object = {}): Partial<State> => ({
   projects: [{ id: "p1", name: "acme", root: "/work/acme" }], requests: {}, ships: {}, aiReviews: {}, teamProjects: [], terminalPages: [],
-  environments: { lanes: {}, prompts: [] }, localBots: { list: [] }, host: { live: { tasks: [] } },
+  environments: { lanes: {}, prompts: [] }, localBots: { list: [] }, host: { live: { tasks: [] } }, removedProjects: [],
   removingProject: { id: "p1", busy: false, error: null }, removedRequests: [], resumeAt: {}, tries: {}, engine: { state: "ready", message: null }, ...change,
 }) as unknown as Partial<State>;
 
@@ -55,7 +55,7 @@ async function question(change: object = {}) {
 test("the question says the folder stays, and only what applies to this project", async () => {
   const bare = await question();
   assert.match(bare, /role="alertdialog" aria-modal="true" aria-labelledby="remove-project-title" aria-describedby="remove-project-body"/);
-  assert.match(text(bare), /^acme Remove this project from Vix Code\? Your project files will remain on your computer\. \/work\/acme Forgotten for good Your variables for it, with their values, its drafts and review notes, and its own settings\. Cancel Remove Project$/);
+  assert.match(text(bare), /^acme Remove this project from Vix Code\? Your project files will remain on your computer\. \/work\/acme Everything is back if you add the folder again Its variables, drafts and settings stay on [Tt]his (Mac|PC|computer)\. Permissions you gave it are asked for again\. Cancel Remove Project$/);
   assert.match(bare, /<button[^>]*autofocus=""[^>]*>Cancel/i, "Cancel has the focus");
 
   const full = text(await question({
@@ -64,7 +64,8 @@ test("the question says the folder stays, and only what applies to this project"
     terminalPages: [{ id: "t", project: "p1", title: "acme shell" }], environments: { lanes: { a: { state: "running" } }, prompts: [] },
     localBots: { list: [{ id: "b", name: "CI watch", project: { id: "p1" } }] },
   }));
-  assert.ok(full.includes(`Back if you add the folder again Its 2 conversations stay on ${THIS_HOST.inSentence}. One has changes you haven’t published, and those stay too.`), full);
+  assert.ok(full.includes(`Everything is back if you add the folder again Its 2 conversations, variables, drafts and settings stay on ${THIS_HOST.inSentence}. One has changes you haven’t published, and those stay too. Permissions you gave it are asked for again.`), full);
+  assert.ok(!/for good|Permanently/.test(full), full);
   assert.ok(full.includes("Acme keeps the project Only your folder leaves. Atlas stays with the team"), full);
   assert.ok(full.includes("Its dev servers stop and its terminals close. CI watch no longer reads it."), full);
 });
@@ -76,10 +77,11 @@ test("the question says what ends with its conversations: their terminals, a res
   drawn.shells = { a: [{ id: "s1", state: "ended" }] };
   assert.ok(!text(await question({ requests: { a: request("a", "A tracker") } })).includes("terminals"));
   drawn.shells = {};
-  const { forgottenWords } = await import("../src/ui/RemoveProject.tsx") as unknown as { forgottenWords: (goes: object, programs: string[]) => string };
+  const { endsWords } = await import("../src/ui/RemoveProject.tsx") as unknown as { endsWords: (goes: object, programs: string[]) => string };
   const goes = { servers: false, terminals: true, bots: [] };
-  assert.match(forgottenWords(goes, ["npm"]), /Its terminals close\. “npm” is still running in a terminal and will end\.$/);
-  assert.match(forgottenWords(goes, ["npm", "vim", "npm"]), /“npm” and “vim” are still running in a terminal and will end\.$/);
+  assert.equal(endsWords({ ...goes, terminals: false }, []), "");
+  assert.match(endsWords(goes, ["npm"]), /Its terminals close\. “npm” is still running in a terminal and will end\.$/);
+  assert.match(endsWords(goes, ["npm", "vim", "npm"]), /“npm” and “vim” are still running in a terminal and will end\.$/);
 
   const requests = { a: request("a", "A tracker"), b: request("b", "A glossary") };
   assert.ok(text(await question({ requests, resumeAt: { a: 9 } })).includes("“A tracker” won’t resume by itself when its usage limit resets."));
@@ -88,6 +90,24 @@ test("the question says what ends with its conversations: their terminals, a res
   const tried = { a: { ...requests.a, lanes: requests.a.lanes.map((lane) => ({ ...lane, writes: true })) } };
   assert.ok(text(await question({ requests: tried, tries: { p1: { on: { project: "p1", threads: ["a"], files: 2, left: [] } } } }))
     .includes("/work/acme “A tracker” is being tried in this folder. Its changes stay there until you take them out."));
+});
+
+test("permanent removal says what is deleted, that the folder and the repository aren't touched, and what a team keeps", async () => {
+  const forever = { id: "p1", busy: false, error: null, forever: true };
+  const html = await question({
+    removingProject: forever, requests: { a: request("a", "A tracker"), b: request("b", "A question", { lanes: [] }) },
+    teamProjects: [{ share: "s1", project: "tp", name: "Atlas", teamTitle: "Acme", localProjectIds: ["p1"] }],
+  });
+  const full = text(html);
+  assert.ok(full.includes("Permanently remove this project’s data?"), full);
+  assert.ok(full.includes(`Deleted from ${THIS_HOST.inSentence} for good Its 2 conversations with the agents’ copies of the project, its variables with their values, drafts, review notes, automations, terminals and settings. One conversation has changes you haven’t published. None of it can be brought back.`), full);
+  assert.ok(full.includes("Your project folder isn’t touched. /work/acme Its files, its Git history and its remote repository stay as they are."), full);
+  assert.ok(full.includes(`Acme keeps the project Only what’s on ${THIS_HOST.inSentence} goes. Atlas stays with the team`), full);
+  assert.match(html, /<button[^>]*autofocus=""[^>]*>Cancel/i);
+  assert.match(full, /Cancel Permanently Remove Data$/);
+  // One removed before: its name, its folder and what's still kept of it.
+  const out = text(await question({ removingProject: forever, projects: [], removedProjects: [{ id: "p1", name: "acme", root: "/work/acme" }], removedRequests: [request("a", "A tracker")] }));
+  assert.ok(out.startsWith("acme Permanently remove") && out.includes("Its conversation with the agents’ copies") && out.includes("That includes changes you haven’t published."), out);
 });
 
 test("the status bar says where a change is that's tried in a folder that was removed", async () => {
@@ -143,7 +163,7 @@ test("a row's menu opens with a right click, and with Shift+F10 or the Menu key 
 
 test("the sidebar has it last, after a line, on this computer's projects only", () => {
   const sidebar = readFileSync(new URL("../src/ui/Sidebar.tsx", import.meta.url), "utf8");
-  assert.match(sidebar, /\{here && <div role="separator"[^>]*\/>\}\s*\{here && <MenuItem aria-haspopup="dialog" onClick=\{\(\) => store\.askRemoveProject\(folder\.id\)\}>Remove Project…<\/MenuItem>\}\s*<\/ContextMenu>/);
+  assert.match(sidebar, /\{here && <div role="separator"[^>]*\/>\}\s*\{here && <MenuItem aria-haspopup="dialog" onClick=\{\(\) => store\.askRemoveProject\(folder\.id\)\}>Remove Project…<\/MenuItem>\}\s*\{here && <MenuItem aria-haspopup="dialog" onClick=\{\(\) => store\.askRemoveProject\(folder\.id, true\)\}>Permanently Remove Project Data…<\/MenuItem>\}\s*<\/ContextMenu>/);
   assert.match(sidebar, /const here = !cloud && state\.projects\.some/);
   assert.match(sidebar, /onMenu=\{cloud \? undefined : setMenu\}/, "a team's heading has no menu");
   const settings = readFileSync(new URL("../src/ui/Settings.tsx", import.meta.url), "utf8");

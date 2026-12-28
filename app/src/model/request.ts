@@ -939,11 +939,13 @@ function laneWords(whole: Request, request: Request, lane: Lane, room: number): 
   const proposal = request.proposal;
   // One that only answers has the whole record to answer from; one that builds, what it needs to go on.
   const before = earlierWork(request, lane, Math.min(lane.writes ? 3_000 : 10_000, Math.max(0, Math.floor((room - request.instruction.length) / (lane.writes ? 3 : 2)))));
-  if (!proposal || proposal.status === "unclear") return [request.instruction, ...before, ...toldWords(lane, room - request.instruction.length - before.join("\n").length - 100)].join("\n");
+  // A final pass has a part of its own, however the message it follows on was planned.
+  const part = proposal?.status === "planned" || isFinalPass(lane) ? [`Your part: ${lane.name}. ${lane.brief}`] : [];
+  if (!proposal || proposal.status === "unclear") return [request.instruction, ...before, ...part, ...toldWords(lane, room - request.instruction.length - [...before, ...part].join("\n").length - 100)].join("\n");
   const lines = [request.instruction, ...before];
   if (proposal.summary) lines.push("Plan: " + proposal.summary);
+  lines.push(...part);
   if (proposal.status === "planned") {
-    lines.push(`Your part: ${lane.name}. ${lane.brief}`);
     // The other half has to fit this one: who else is on the task, and with what.
     const partners = lane.task ? request.lanes.filter((other) => other.id !== lane.id && other.task === lane.task) : [];
     if (partners.length) lines.push(`Your task, shared with ${partners.length === 1 ? "another agent" : "other agents"}: ${lane.task}. ` +

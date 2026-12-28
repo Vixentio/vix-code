@@ -155,7 +155,7 @@ export function TasksPage({ tab = "pulls" }: { tab?: TasksTab }) {
       )}
       <div role="tabpanel" aria-label={tab === "pulls" ? "Pull requests" : board ? "Board" : night ? "Night shift" : "Requests"} className={`min-h-0 flex-1 ${board || night ? "" : "overflow-auto"}`}>
         {night ? <NightShift /> : cards ? (
-          <BoardView cards={cards} todos={chosen && !chosenID ? [] : boardTodos(state.todos, chosenID, query)} project={chosenID} filtered={!!query.trim()} open={open}
+          <BoardView cards={cards} todos={chosen && !chosenID ? [] : boardTodos(state.todos, state.projects, chosenID, query)} project={chosenID} filtered={!!query.trim()} open={open}
             showAll={() => { setStatus("done"); store.show({ kind: "tasks", tab: "requests" }); }} />
         ) : scope !== "here" ? (lists.value
           ? <PullTable rows={rows} open={open} empty={all.length === 0} filtered={filtered} clear={clear} signedIn={signedIn} signedOut={false} nothing={(lists.value.gitlab ? MERGES_EMPTY : PULLS_EMPTY)[scope]} />

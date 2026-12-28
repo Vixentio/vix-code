@@ -5,13 +5,15 @@ import { Button, StateGlyph } from "@vixentio/ui";
 import { lazy, Suspense, useEffect, useState } from "react";
 
 import { proof as engineProof, threads as engineThreads } from "../ipc.ts";
+import { foldsFor } from "../model/answer.ts";
 import { changedFiles } from "../model/diff.ts";
 import { exchangeAt, lastChange } from "../model/exchange.ts";
-import { finishOf, passSays, report, verdicts } from "../model/finish.ts";
+import { finishOf, passSays, report } from "../model/finish.ts";
 import { oneList, oneOfEach, overviews, type Overview } from "../model/oneChange.ts";
 import { CHECK_WORDS, checksNote, checkTone, pictureSource, shownPictures } from "../model/proof.ts";
 import { cloudReviewLanes, writers } from "../model/publication.ts";
 import type { Request } from "../model/request.ts";
+import { checkRows } from "../model/requestProgress.ts";
 import { wrapUp } from "../model/wrapUp.ts";
 import { laneView } from "../terminal/laneView.ts";
 import { ChangeActions, useProofs } from "./ChangeLine.tsx";
@@ -20,7 +22,7 @@ import { rightPanel } from "./rightPanel.ts";
 import { Check } from "./RunProgress.tsx";
 import { useStore } from "./useStore.ts";
 
-const Markdown = lazy(() => import("./Markdown.tsx").then(({ Markdown }) => ({ default: Markdown })));
+const Answer = lazy(() => import("./Answer.tsx").then(({ Answer }) => ({ default: Answer })));
 
 const FILES = 8;
 const HEADING = "mb-2 text-xs font-medium text-fg-tertiary";
@@ -39,7 +41,7 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
   const proofs = useProofs(request, true);
   const [all, setAll] = useState(false);
   const checks = finish ? [] : oneOfEach(proofs);
-  const verdict = finish ? verdicts(finish) : [];
+  const verdict = finish ? checkRows(finish) : [];
   const note = proofs.flatMap((proof) => (proof?.checks.length ? checksNote(proof) ?? [] : []))[0];
   const openFile = (lane: string, path: string) => {
     laneView.setTab(lane, "Diff");
@@ -52,8 +54,8 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
     <div className="mt-6 flex flex-col gap-8">
       <section aria-label="What happened" className="flex flex-col gap-5">
         {whole && <p className="selectable whitespace-pre-line"><strong className="font-semibold">{whole.lead}</strong> {whole.words}</p>}
-        {pass && <Words said={{ lane: "", name: "", text: pass }} named={false} />}
-        {said.map((each) => <Words key={each.lane} said={each} named={said.length > 1} />)}
+        {pass && <Words said={{ lane: "", name: "", text: pass }} named={false} asked={view.instruction} />}
+        {said.map((each) => <Words key={each.lane} said={each} named={said.length > 1} asked={view.instruction} />)}
         {!said.length && !whole && <p className="text-fg-secondary">The agent finished without a summary. Its files are below.</p>}
       </section>
       <Pictures request={request} proofs={proofs} />
@@ -101,11 +103,11 @@ export function FinishedWork({ request, title, onReview }: { request: Request; t
   </>;
 }
 
-function Words({ said, named }: { said: Overview; named: boolean }) {
+function Words({ said, named, asked }: { said: Overview; named: boolean; asked: string }) {
   return (
     <div className="selectable">
       {named && <h3 className="mb-1 text-[13px] font-semibold">{said.name}</h3>}
-      <Suspense fallback={<p className="whitespace-pre-wrap">{said.text}</p>}><Markdown text={said.text} className="md-talk" /></Suspense>
+      <Suspense fallback={<p className="whitespace-pre-wrap">{said.text}</p>}><Answer id={`finished:${said.lane}`} text={said.text} folds={foldsFor(asked, true)} className="md-talk" /></Suspense>
     </div>
   );
 }

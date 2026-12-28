@@ -1,6 +1,7 @@
 // A whole conversation in the store, with a planner on this computer that answers what a test says and agents that end when
 // one says so: for the tests of what follows from what.
 
+import type { AtWork } from "../src/model/routes.ts";
 import assert from "node:assert/strict";
 
 import { exchangeAt } from "../src/model/exchange.ts";
@@ -17,19 +18,19 @@ export const one = (more = {}) => ({ status: "one_agent", title: "One", summary:
 /** The whole store, with a planner on this computer that answers `plans` in order, and agents that end when a test says. */
 export async function conversation({ plans = [] as object[], first = "Build a support app", ports = {} as Partial<Ports>, features = {}, mode = "auto", choice = undefined as never } = {}) {
   let time = 1_000, ids = 0;
-  const calls: string[] = [], asked: { words: string; context?: string | null; followUp?: { after?: string[]; soFar: string; atWork?: true } }[] = [], starts: Record<string, { words: string; after: string[] }> = {}, said: Record<string, string[]> = {};
+  const calls: string[] = [], asked: { words: string; context?: string | null; followUp?: { after?: string[]; soFar: string; atWork?: true; agents?: AtWork[]; together?: boolean } }[] = [], starts: Record<string, { words: string; after: string[] }> = {}, said: Record<string, string[]> = {};
   const queue = [...plans];
   const store = createStore({
     accountState: async () => ({ signedIn: false }), signOut: async () => undefined, engineStatus: async () => ({ state: "ready", message: null }), listProjects: async () => projects, workList: async () => ({ work: [] }),
     planRequest: async () => { throw { reason: "offline", message: "" }; },
     herePlan: {
-      make: async (plan: string, _project: string, words: string, context: string | null, followUp?: { after?: string[]; soFar: string; atWork?: true }) => {
+      make: async (plan: string, _project: string, words: string, context: string | null, followUp?: { after?: string[]; soFar: string; atWork?: true; agents?: AtWork[]; together?: boolean }) => {
         calls.push("plan"); asked.push({ words, context, ...(followUp ? { followUp } : {}) });
         const proposal = queue.shift() ?? one();
         const answer = typeof proposal === "function" ? await (proposal as () => Promise<object>)() : proposal;
         if ("answered" in answer) {
           if (answer.answered) store.notification("plan.hereActivity", { plan, kind: "message", text: answer.answered });
-          return { plan, succeeded: true, answered: !!answer.answered };
+          return { plan, succeeded: true, answered: !!answer.answered, ...("route" in answer ? { route: answer.route } : {}) };
         }
         return { plan, succeeded: true, proposal: answer };
       },

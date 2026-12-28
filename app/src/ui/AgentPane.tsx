@@ -262,7 +262,7 @@ export function AgentPanel({ request, lane: laneRef, review = false, big = false
     <div className="relative flex h-full min-h-0 flex-col" data-find-scope="">
       <LaneNotices laneId={laneId} gone={gone} />
       <LaneFindBar items={lane.thread.items} />
-      <Stream>
+      <Stream place={laneId}>
         <ol className={`${TALK} pt-5 pb-4`}>
           <EarlierItems thread={laneId} />
           <Events items={lane.thread.items} active={lane.facts.active} lane agent={lane.facts.agentKind ?? undefined} voice={laneRef.name} writing={lane.thread.id} />

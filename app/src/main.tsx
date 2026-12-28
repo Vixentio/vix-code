@@ -77,6 +77,8 @@ const store = createStore({
   newProject,
   scratchProject: projects.scratch,
   removeProject: projects.remove,
+  eraseProject: projects.erase,
+  removedProjects: projects.removed,
   projectGroups,
   workList: () => backend.call("sharing", { action: "workList", archived: false, limit: 50 }),
   sharing: (action, body) => backend.call("sharing", { ...body, action }),

@@ -1,8 +1,9 @@
 import { Button, StatusDot } from "@vixentio/ui";
-import { ChevronRight, CircleX, ExternalLink } from "lucide-react";
+import { CircleX, ExternalLink } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { proof as engineProof } from "../ipc.ts";
+import { foldsFor } from "../model/answer.ts";
 import { laneFeature } from "../model/engineFeatures.ts";
 import { serverControls, whyItFailed } from "../model/environment.ts";
 import { exchangeAt } from "../model/exchange.ts";
@@ -11,12 +12,13 @@ import { checksWord, oneChange } from "../model/oneChange.ts";
 import { parseProof, type Proof } from "../model/proof.ts";
 import { writers } from "../model/publication.ts";
 import { summariseRequest, type Request } from "../model/request.ts";
+import { ownProof } from "../model/turnWork.ts";
 import { wrapUp } from "../model/wrapUp.ts";
 import { COPYABLE, CopyMessage } from "./CopyMessage.tsx";
 import { tryAgentsApp } from "./Environment.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { AgentParts } from "./AgentParts.tsx";
+import { Answer, Fold } from "./Answer.tsx";
 import { useAppeared } from "./motion.ts";
-import { rightPanel } from "./rightPanel.ts";
 import { useActions, useStoreValue } from "./useStore.ts";
 import { Voice } from "./Voice.tsx";
 
@@ -51,7 +53,6 @@ export function lastSaid(request: Request, view: Request, index: number): string
 export function ChangeLine({ request, view, past, said: before, onReview, waits = false, row }: {
   request: Request; view: Request; past: boolean; said?: { lead: string; words: string }; onReview?: (() => void) | null; waits?: boolean; row?: string;
 }) {
-  const store = useActions();
   const [open, setOpen] = useState(false);
   // While the work is put together and checked, its progress says so (RunProgress).
   const done = past || (!!oneChange(request) && !making(request.finish));
@@ -70,7 +71,7 @@ export function ChangeLine({ request, view, past, said: before, onReview, waits 
       {said && <div className={COPYABLE}>
         <Voice at={view.updatedAt} />
         <p className="selectable talk-words whitespace-pre-line"><strong className="font-semibold">{said.lead}</strong> {said.words}</p>
-        {pass && <Markdown className="selectable md-talk mt-2 text-fg-secondary" text={pass} />}
+        {pass && <div className="mt-2"><Answer id={`${view.id}:pass`} text={pass} folds={foldsFor(view.instruction, true)} className="selectable md-talk text-fg-secondary" /></div>}
         <CopyMessage text={[`${said.lead} ${said.words}`, pass].filter(Boolean).join("\n\n")} always={!past} />
       </div>}
       {(waits || onReview) && <div aria-live="off" data-find-skip="" className={said ? "mt-3" : undefined}>{waits ? (
@@ -80,18 +81,9 @@ export function ChangeLine({ request, view, past, said: before, onReview, waits 
         </div>
       ) : <ChangeActions request={request} onReview={onReview!} />}</div>}
       {said && !!parts?.length && <div aria-live="off" data-find-skip="">
-        <button type="button" className="mt-3 -ml-1 flex items-center gap-1 rounded-row px-1 text-xs text-fg-secondary hover:text-fg" aria-expanded={open} onClick={() => setOpen(!open)}>
-          <ChevronRight size={14} aria-hidden className={`transition-transform duration-150 motion-reduce:transition-none ${open ? "rotate-90" : ""}`} />What each agent did
-        </button>
-        {open && <ul className="mt-2 mb-1 flex flex-col gap-4 pl-5 animate-vx-fade">
-          {parts.filter(({ lane }) => !pass || lane !== view.finish?.by).map((part) => (
-            <li key={part.lane} className={`min-w-0 ${COPYABLE}`}>
-              <button type="button" title="Open this agent’s work" className="font-semibold hover:underline" onClick={() => rightPanel.openAgent(store, request.id, part.lane)}>{part.name}</button>
-              <Markdown className="selectable md-talk mt-0.5 text-fg-secondary" text={part.text} />
-              <CopyMessage text={part.whole} />
-            </li>
-          ))}
-        </ul>}
+        <Fold label="What each agent did" open={open} toggle={() => setOpen(!open)} className="mt-3">
+          <AgentParts request={request.id} parts={parts.filter(({ lane }) => !pass || lane !== view.finish?.by)} />
+        </Fold>
       </div>}
     </li>
   );
@@ -106,6 +98,8 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
   const proofs = useProofs(request, !!change && !several);
   const checks = checksWord(proofs);
   if (!change) return null;
+  // One agent's own steps say what it tried, as far as they are all here.
+  const alone = !several && writers(request).length === 1 ? writers(request)[0]!.thread : undefined, shows = alone && ownProof(alone.items);
   // One agent's copy is the whole of it; with an older engine, the last agent's has the most.
   const own = writers(request).at(-1)?.threadId;
   const id = several ? finish?.app : own;
@@ -117,6 +111,9 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
   const has = several ? !over && (stuck ? !!finish.started : finish?.server !== false) : request.app || !!env?.configured || proofs.some((proof) => proof?.app);
   const { status, open } = env ? serverControls(env) : { status: null, open: false };
   const starting = making(finish) || env?.state === "starting";
+  const failed = checks === "failed" ? "A check failed" : !checks && shows?.tests === false ? "Tests failed" : "";
+  const notes = [checks === "passed" ? "Checks passed" : checks === "notRun" ? "Checks not run" : !checks && shows?.tests ? "Tests passed" : "",
+    has && !open && !starting && shows && !shows.opened && !alone?.earlier ? "Not opened in the browser" : ""].filter(Boolean);
   // Its whole log is in the dev server's line over the conversation.
   const error = env?.state === "failed" && !finish ? ["The app didn’t start.", whyItFailed(env.lines)].filter(Boolean).join(" ") : env?.error;
   return (
@@ -130,8 +127,8 @@ export function ChangeActions({ request, onReview }: { request: Request; onRevie
           {starting ? <StatusDot tone="running" word={making(finish) ? summariseRequest(request).detail : "Starting the app"} /> : status && <StatusDot tone="done" word="The app is running" />}
           {open && !starting && id && <Button size="sm" variant="plain" disabled={env?.busy} onClick={() => void store.environment.stop(id)}>Stop</Button>}
         </span>}
-        {checks === "failed" && <span className="ml-1.5 flex items-center gap-1 text-xs text-danger"><CircleX size={12} aria-hidden />A check failed</span>}
-        {(checks === "passed" || checks === "notRun") && <span className="ml-1.5 text-xs text-fg-secondary">{checks === "passed" ? "Checks passed" : "Checks not run"}</span>}
+        {failed && <span className="ml-1.5 flex items-center gap-1 text-xs text-danger"><CircleX size={12} aria-hidden />{failed}</span>}
+        {notes.length > 0 && <span className="ml-1.5 text-xs text-fg-secondary">{notes.join(" · ")}</span>}
       </div>
       {error && !starting && <p role="status" className="selectable text-xs wrap-anywhere text-danger">{error}</p>}
     </div>

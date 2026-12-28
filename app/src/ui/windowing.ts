@@ -120,7 +120,9 @@ export function scrollCorrection(delta: number): number {
  */
 export function followsAfterScroll(scroll: { fromEnd: number; top: number; lastTop: number; held: boolean; following?: boolean; follow?: boolean; grew?: number }): boolean {
   if (scroll.held) return false;
-  if (scroll.fromEnd < 1) return true;
+  // A reader above the end gets there by going down. Content that shrank under them (a turn that folded) leaves them at the end
+  // too, and they didn't ask for what comes next.
+  if (scroll.fromEnd < 1) return scroll.following !== false || scroll.top > scroll.lastTop;
   // A taller area (the message box is one line again once its message is sent) moves its rows up by itself, and an agent
   // can write in that same moment.
   const { grew = 0 } = scroll;
@@ -132,4 +134,25 @@ export function followsAfterScroll(scroll: { fromEnd: number; top: number; lastT
   // a reader a few pixels above the end isn't taken back to it.
   if (scroll.top === scroll.lastTop && scroll.following !== undefined) return scroll.following;
   return scroll.fromEnd < 24;
+}
+
+/** What a reader is at: the rows in view and how far under the area's top each begins, and before them the last one above. */
+export interface Reading<Row> { above: Row | null; rows: { row: Row; offset: number }[] }
+
+export function rowsRead<Row>(rows: Iterable<Row>, boxOf: (row: Row) => { top: number; bottom: number }, area: { top: number; bottom: number }): Reading<Row> {
+  const read: Reading<Row> = { above: null, rows: [] };
+  for (const row of rows) {
+    const { top, bottom } = boxOf(row);
+    if (bottom <= top) continue; // it draws nothing now
+    if (top >= area.bottom) break;
+    if (bottom > area.top) read.rows.push({ row, offset: top - area.top });
+    else if (!read.rows.length) read.above = row;
+  }
+  return read;
+}
+
+/** Where the reader's place goes back to: the first of their rows that is still there, where it was. When all they saw went
+ *  under a line above it (a turn that folded), that line, `under` the area's top; null: nothing folded. */
+export function placeOf<Row>({ above, rows }: Reading<Row>, isThere: (row: Row) => boolean, under: number | null): { row: Row; offset: number } | null {
+  return rows.find(({ row }) => isThere(row)) ?? (under !== null && rows.length && above && isThere(above) ? { row: above, offset: under } : null);
 }

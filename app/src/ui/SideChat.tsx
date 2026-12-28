@@ -9,10 +9,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import { SIDE_NOT_SAVED, SIDE_PLACEHOLDER, SIDE_QUESTION_LIMIT, sideInFlight, type SideExchange } from "../model/laneControls.ts";
 import { LiveReply, useReply } from "./LiveReply.tsx";
-import { Markdown } from "./Markdown.tsx";
+import { useAppeared } from "./motion.ts";
 import { Stream } from "./Events.tsx";
 import { fitToWords } from "./messageBox.ts";
 import { sends, shortcutText } from "./shortcuts.ts";
+import { Words } from "./stream/Words.tsx";
 import { useStore } from "./useStore.ts";
 
 export function SideChatSheet({ thread, agent }: { thread: string; agent: string }) {
@@ -91,7 +92,7 @@ export function SideChatSheet({ thread, agent }: { thread: string; agent: string
 
 function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideExchange; agent: string }) {
   const [, store] = useStore();
-  const writing = !!useReply(exchange.side);
+  const writing = !!useReply(exchange.side), fresh = useAppeared(!!exchange.answer);
   const working = exchange.status === "asking" || exchange.status === "answering";
   return (
     <li className="mt-4 first:mt-2">
@@ -100,7 +101,7 @@ function Exchange({ thread, exchange, agent }: { thread: string; exchange: SideE
       {exchange.status !== "refused" && (
         <p className="mt-3 text-xs font-medium text-fg-secondary">{agent}</p>
       )}
-      {exchange.answer && <Markdown className="selectable mt-0.5" text={exchange.answer} />}
+      {exchange.answer && <Words id={exchange.side ?? exchange.id} text={exchange.answer} fresh={fresh} className="selectable mt-0.5" />}
       {working && <LiveReply of={exchange.side} className="mt-0.5" />}
       {working && (
         <div className="mt-1.5 flex items-center gap-2 text-xs text-fg-secondary" role="status">

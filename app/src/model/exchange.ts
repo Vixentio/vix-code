@@ -8,7 +8,7 @@
 
 import type { Attachment } from "./attachments.ts";
 import { finishOf, isOver, making, passing, report, rested, version, type Finish } from "./finish.ts";
-import type { Aside } from "./asides.ts";
+import { isPassedOn, type Aside } from "./asides.ts";
 import { allFindings, findingsRecord, holdsUp, questions, unmended, wordsOn } from "./findings.ts";
 import { lastWords, overviews } from "./oneChange.ts";
 import type { PlanProposal } from "./plan.ts";
@@ -461,7 +461,7 @@ function viewOf(request: Request, index: number, past: Exchange | undefined): Re
   });
   const { exchanges: _exchanges, askedAt: _asked, goesOn: _on, candidate: _candidate, attachments: _attached, forkedFrom, issue, race, finish: _finish, publication, proposalAt: _at, herePlan: _plan, turns: _turns, ...rest } = request;
   const view: Request = {
-    ...rest, lanes, createdAt: askedAt(request, index), followed: threads.has(request.followed ?? "") ? request.followed : lanes[0]?.threadId ?? null,
+    ...rest, ...(request.asides ? { asides: request.asides.filter((aside) => aside.exchange === index) } : {}), lanes, createdAt: askedAt(request, index), followed: threads.has(request.followed ?? "") ? request.followed : lanes[0]?.threadId ?? null,
     handoffs: request.handoffs.filter(({ from, to }) => names.has(from) && names.has(to)),
     ...(index ? {} : { ...(forkedFrom ? { forkedFrom } : {}), ...(issue ? { issue } : {}), ...(race ? { race } : {}) }),
     ...(past ? {
@@ -514,9 +514,12 @@ export const askedBefore = (request: Request, room = 6_000): string => clip([
 
 const HOW: Partial<Record<LaneStage, string>> = { stopped: " (stopped)", running: " (at work now)", "needs-you": " (waits for the person)", waiting: " (hasn’t started)", ready: " (hasn’t started)", blocked: " (can’t start)" };
 const endOf = (lane: Lane, stage: LaneStage): string => (lane.leftOut || stage === "failed" ? " (didn’t finish)" : HOW[stage] ?? "");
-/** Questions about it that were answered before, the newest last. */
+/** What was asked or said beside it before, the newest last, with who got what of it. */
 const askedAside = (request: Request, index: number, room: number): string[] => (request.asides ?? []).filter((aside): aside is Aside & { answer: string } => aside.exchange === index && !!aside.answer).slice(-3)
-  .map(({ question, answer }) => `  They also asked: ${line(question, room / 12)} It was answered: ${line(answer, room / 8)}`);
+  .map((aside) => (isPassedOn(aside) ? `  They also wrote: ${line(aside.question, room / 12)} ${[
+    ...(aside.to ?? []).flatMap(({ thread, words, state }) => { const name = request.lanes.find(({ threadId }) => threadId === thread)?.name; return name && state !== "missed" ? [`${name} was asked: ${line(words, room / 24)}`] : []; }),
+    ...(aside.together?.length ? [`To be tried once it is one app: ${line(aside.together.join("; "), room / 12)}`] : [])].join(" ")}`
+    : `  They also asked: ${line(aside.question, room / 12)} It was answered: ${line(aside.answer, room / 8)}`));
 
 /** What an agent that is at work does now and has changed so far, from its own steps. "" before its first one. That it
  *  changed none is only said while all it did was read: a command or a tool of another program can write files too, and the

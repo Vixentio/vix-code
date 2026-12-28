@@ -9,24 +9,28 @@
 import { useWindow, windowOf } from "@vixentio/ui/window";
 import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 
-import { drawsAll, emptyRows, estimatedHeights, rowsBetween, scrollCorrection, windowParts, distinctKeys } from "./windowing.ts";
+import { drawsAll, emptyRows, estimatedHeights, rowsBetween, windowParts, distinctKeys } from "./windowing.ts";
 
-/** The stream's scroll area and whether it follows the newest, from `Stream` (Events.tsx). */
+/** The stream's scroll area and whether it follows the newest, from `Stream` (stream/Stream.tsx). */
 export const StreamArea = createContext<{
   area: RefObject<HTMLDivElement | null>; following: RefObject<boolean>;
   /** Brings the end into view if the stream follows the newest (not while find holds it or the reader scrolled back). */
   pin: () => void;
   /** Says the list just moved the scroll itself, so the next scroll event isn't read as the reader moving. */
   settled?: () => void;
+  /** Puts what a reader scrolled back has in view back where it was, after rows above it were measured or drawn. */
+  keep?: () => void;
+  /** The rows they have in view, or come back to. */
+  reads?: () => string[];
 } | null>(null);
 
 /**
- * Find's request on the stream's scroll area (Stream, Events.tsx): `detail` is a row's key. The list draws that row
+ * Find's request on the stream's scroll area (stream/Stream.tsx): `detail` is a row's key. The list draws that row
  * from then on, wherever it is, so it can be scrolled to; the stream stops following the newest until `FIND_RELEASE`.
  */
 export const FIND_REVEAL = "vx-find-reveal";
 export const FIND_RELEASE = "vx-find-release";
-/** The reader opened or closed something in the stream: what is under it moves, so no list puts a row back where it was. */
+/** The reader opened or closed something in the stream: what is under it moves, so no row is put back where it was. */
 export const STREAM_TURNED = "vx-stream-turned";
 
 /** Below this many rows a list is drawn whole. */
@@ -46,8 +50,6 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
   const start = useRef<HTMLLIElement>(null);
   const end = useRef<HTMLLIElement>(null);
   const measured = useRef(new Map<string, number>());
-  // What a reader scrolled back is looking at: a drawn row's key and its distance from the area's top.
-  const anchor = useRef<{ key: string; offset: number } | null>(null);
   const [view, setView] = useState<View>({ top: 0, bottom: 1000 });
   const [, remeasured] = useState(0);
   const passes = useRef(0);
@@ -66,19 +68,16 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
     };
     // Find closed: the row it found is drawn only when the window would draw it.
     const release = () => setRevealed(null);
-    const turned = () => { anchor.current = null; };
     area.addEventListener(FIND_REVEAL, reveal);
     area.addEventListener(FIND_RELEASE, release);
-    area.addEventListener(STREAM_TURNED, turned);
-    return () => { area.removeEventListener(FIND_REVEAL, reveal); area.removeEventListener(FIND_RELEASE, release); area.removeEventListener(STREAM_TURNED, turned); };
+    return () => { area.removeEventListener(FIND_REVEAL, reveal); area.removeEventListener(FIND_RELEASE, release); };
   }, [stream]);
   const revealedIndex = revealed === null ? -1 : keys.indexOf(revealed);
-  // The row a reader scrolled back is reading stays drawn wherever it moves, so rows that come in above it (a long
-  // lane's earlier messages read back from disk, EarlierItems.tsx) can't push it out of the window before the layout
-  // effect below puts it back where the reader saw it.
-  const anchorIndex = anchor.current && stream && !stream.following.current ? keys.indexOf(anchor.current.key) : -1;
-  const kept = [...keep, ...(revealedIndex >= 0 ? [revealedIndex] : []), ...(anchorIndex >= 0 ? [anchorIndex] : [])];
-
+  // The rows a reader scrolled back is reading stay drawn wherever they move, so rows that come in above them (a long
+  // lane's earlier messages read back from disk, EarlierItems.tsx) can't push them out of the window before the layout
+  // effect below puts them back where the reader saw them.
+  const reads = keys.length < WINDOW_FROM ? [] : stream?.reads?.() ?? [];
+  const kept = [...keep, ...(revealedIndex >= 0 ? [revealedIndex] : []), ...reads.map((key) => keys.indexOf(key))];
 
   // Where the viewport is, in the list's own coordinates (the list may start below other rows of the stream).
   const viewOf = (): View | null => {
@@ -99,32 +98,9 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
   const ids = distinctKeys(keys);
   const heights = estimatedHeights(ids, measured.current, FALLBACK_HEIGHT);
   const parts = windowParts({ heights, top: at.top, bottom: at.bottom, overscan: OVERSCAN, tail: TAIL, keep: kept, from: WINDOW_FROM });
-  const remember = () => {
-    const area = stream?.area.current;
-    if (!area) return;
-    const areaTop = area.getBoundingClientRect().top;
-    for (let el = start.current?.nextElementSibling; el && el !== end.current; el = el.nextElementSibling) {
-      const key = (el as HTMLElement).dataset.key;
-      const rect = el.getBoundingClientRect();
-      // A row whose key follows the rows under it (a turn's work line is keyed by its first row) can't hold a place:
-      // the row after it does.
-      // One below what the reader sees holds nothing: another list of the stream is what they read.
-      if (key && rect.top >= areaTop + area.clientHeight) break;
-      if (key && rect.bottom > areaTop && !(el as HTMLElement).hasAttribute("data-no-anchor")) { anchor.current = { key, offset: rect.top - areaTop }; return; }
-    }
-    anchor.current = null;
-  };
-
   useLayoutEffect(() => {
-    const area = stream?.area.current;
     // A reader scrolled back keeps their row where it was, whatever was measured or drawn above it.
-    if (area && anchor.current && !stream.following.current) {
-      const el = area.querySelector<HTMLElement>(`[data-key="${CSS.escape(anchor.current.key)}"]`);
-      // Whole pixels only: WebKit keeps `scrollTop` as an integer, so a correction of a fraction of a pixel (a gap's
-      // estimate moving as rows are measured) would be cut to a whole one each time and walk the reader away.
-      const drift = el ? scrollCorrection(el.getBoundingClientRect().top - area.getBoundingClientRect().top - anchor.current.offset) : 0;
-      if (drift) { area.scrollTop += drift; stream.settled?.(); }
-    }
+    stream?.keep?.();
     // Measure the drawn rows: each row's pitch runs from the start of its top margin to the start of the next row's,
     // the same whether a row or a gap follows it (a gap has no margin of its own to collapse with). A row without a key of its own is the row
     // after the last keyed one. A drawn row that put nothing in the DOM (a turn's divider without its turn) is 0 px
@@ -167,7 +143,7 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
     if (changed) {
       if (passes.current < 6) { passes.current += 1; remeasured((n) => n + 1); }
       else if (!later.current) later.current = win.requestAnimationFrame(() => { later.current = 0; passes.current = 0; remeasured((n) => n + 1); });
-    } else { passes.current = 0; remember(); }
+    } else passes.current = 0;
     if (crossing && at !== view) setView(at);
     whole.current = keys.length < WINDOW_FROM;
     // Following: the gaps above the newest rows may have changed height (a remeasure renders only this list, not the
@@ -192,8 +168,7 @@ export function EventWindow({ keys, draw, keep = [] }: { keys: string[]; draw: (
       if (near && drawsAll(latest.current, near[0], near[1])) return;
       setView(next);
     };
-    // The anchor follows the reader at once, so a row arriving before the next frame doesn't pull them back.
-    const onScroll = () => { remember(); if (!frame) frame = win.requestAnimationFrame(update); };
+    const onScroll = () => { if (!frame) frame = win.requestAnimationFrame(update); };
     update();
     area.addEventListener("scroll", onScroll, { passive: true });
     return () => { area.removeEventListener("scroll", onScroll); if (frame) win.cancelAnimationFrame(frame); };

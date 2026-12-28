@@ -39,3 +39,12 @@ test("a project's own commands come first, and another project's aren't offered"
   assert.deepEqual(commandsFor(list, "web").map((each) => each.id), ["web", "all"]);
   assert.deepEqual(commandsFor(list, null), []);
 });
+
+test("the commands of a project whose data was deleted go, and the others stay", () => {
+  const storage = new Map<string, string>();
+  const commands = createSavedCommands({ getItem: (key) => storage.get(key) ?? null, setItem: (key, value) => void storage.set(key, value) });
+  for (const project of ["web", "api", null]) commands.save({ name: "Test", command: "npm test", project });
+  commands.forgetProject("web");
+  assert.deepEqual(commands.list().map(({ project }) => project), ["api", null]);
+  assert.ok(![...storage.values()].join().includes("web"));
+});

@@ -1106,8 +1106,14 @@ pub async fn new_project_create(app: AppHandle, state: State<'_, AppState>, name
     let home = home(&app)?;
     let parent = usual_parent(state.projects.new_project_parent(), &home);
     let project = state.projects.add(&create(&parent, &name, &home).await?).await?;
-    state.host.projects_changed().await;
+    crate::commands::project_added(&app, &state, project.id).await;
     Ok(project)
+}
+
+async fn joined(app: &AppHandle, state: &AppState, opened: &Opened) {
+    if let Opened::Added { project } = opened {
+        crate::commands::project_added(app, state, project.id).await;
+    }
 }
 
 /// Opens a folder from the system's dialog; null when the person cancels.
@@ -1117,7 +1123,7 @@ pub async fn new_project_open(app: AppHandle, state: State<'_, AppState>, new: S
         return Ok(None);
     };
     let opened = new.open(&state.projects, &folder, &home(&app)?).await?;
-    state.host.projects_changed().await;
+    joined(&app, &state, &opened).await;
     Ok(Some(opened))
 }
 
@@ -1130,7 +1136,7 @@ pub async fn new_project_set_up(
     id: Uuid,
 ) -> Result<Opened, Failure> {
     let opened = new.set_up(&state.projects, id, &home(&app)?).await?;
-    state.host.projects_changed().await;
+    joined(&app, &state, &opened).await;
     Ok(opened)
 }
 
@@ -1167,7 +1173,7 @@ pub async fn new_project_clone(
     .await;
     new.clones.lock().unwrap().remove(&id);
     let project = cloned?;
-    state.host.projects_changed().await;
+    crate::commands::project_added(&app, &state, project.id).await;
     Ok(project)
 }
 

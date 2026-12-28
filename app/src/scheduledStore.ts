@@ -90,6 +90,11 @@ export function createScheduled(ports: { scheduled?: ScheduledPort; now(): numbe
     },
     toggle(id: string) { return change(id, (task) => schedule({ ...task, enabled: !task.enabled }, ports.now())); },
     remove(id: string) { return put(read().scheduled.tasks.filter((task) => task.id !== id)); },
+    /** A project's data was deleted: nothing could start there any more. */
+    forgetProject(project: string) {
+      const { tasks, locked } = read().scheduled;
+      if (!locked && tasks.some((task) => task.project === project)) void put(tasks.filter((task) => task.project !== project));
+    },
     full: () => read().scheduled.tasks.length >= SCHEDULED_LIMITS.tasks,
 
     openSheet(id?: string, start?: Partial<ScheduledTask>) {

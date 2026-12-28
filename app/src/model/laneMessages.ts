@@ -29,14 +29,29 @@ export const MESSAGES_OFF = "This request’s agents no longer write to each oth
 export const MESSAGES_USED = "This request’s agents used all their messages. Turn them off and on again in the request’s menu to give them more.";
 
 /** Another agent's name, when it wrote the message. */
-export const writerOf = (from: Sender | undefined): string | null => (from && typeof from === "object" ? from.agent : null);
+export const writerOf = (from: Sender | undefined): string | null => (from && typeof from === "object" && "agent" in from ? from.agent : null);
+/** The message it is a part of, when Vix Code passed on what the person wrote to nobody in particular (model/asides.ts). */
+export const routedBy = (from: Sender | undefined): string | null => (from && typeof from === "object" && "routed" in from ? from.routed : null);
 
 /** Who a message that isn't the person's is from, as its label; null for the person's own and Vix Code's. */
 export const agentLabel = (from: Sender | undefined): string | null =>
-  from === "coordinator" ? "From the coordinator" : writerOf(from) ? `From ${writerOf(from)}, another agent` : null;
+  from === "coordinator" ? "From the coordinator" : routedBy(from) ? "From Vix Code" : writerOf(from) ? `From ${writerOf(from)}, another agent` : null;
 
-/** What an agent wrote, without the engine's heading that a queued message carries: its label says whose it is. */
-export const agentText = (text: string, from: Sender | undefined): string =>
+const PART = "This is your part of what the person wrote to everyone who works on this.", QUOTED = 6_000;
+/** An agent's part of a message, as it reads it: with what the person wrote, so nothing they meant is lost on the way. */
+export function passedOn(part: string, words: string): string {
+  if (part.trim() === words.trim()) return words.trim();
+  const said = words.length > QUOTED ? `${words.slice(0, QUOTED).trimEnd()}…` : words;
+  return `${part}\n\n${PART} Do only what stands above. The rest is done by others: leave it out of your answer, also that you didn’t do it. They wrote:\n${said.split("\n").map((each) => `> ${each}`).join("\n")}`;
+}
+
+/** What an agent wrote, without the engine's heading that a queued message carries: its label says whose it is. Of what
+ *  Vix Code passed on, the agent's own part. */
+export const agentText = (text: string, from: Sender | undefined): string => {
+  const part = routedBy(from) ? text.indexOf(`\n\n${PART}`) : -1;
+  return part > 0 ? text.slice(0, part) : headed(text, from);
+};
+const headed = (text: string, from: Sender | undefined): string =>
   agentLabel(from) && /^From /.test(text) && text.includes("\n\n") ? text.slice(text.indexOf("\n\n") + 2) : text;
 
 export interface LaneMessage {

@@ -374,7 +374,7 @@ export function RequestPlan({ request, past = false, later = false, row }: { req
                     ) : null}
                   </div>
                 )}
-                {host === "local" && !!proposal.tries?.length && <div className="border-t border-hairline pt-2 pb-3 text-xs text-fg-secondary"><Tries request={request} /></div>}
+                {host === "local" && !!proposal.tries?.length && <div className="border-t border-hairline pt-2 pb-3 text-xs text-fg-secondary"><Tries tries={proposal.tries} /></div>}
                 {/* However long the plan is, its answers stay in view under it. */}
                 <div className="sticky bottom-0 -mx-4 flex flex-wrap items-center justify-end gap-2 rounded-b-card border-t border-hairline bg-surface-raised px-4 py-3" ref={actions}>
                   <div className="mr-auto flex flex-wrap items-center gap-2 text-xs text-fg-secondary">

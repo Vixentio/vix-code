@@ -229,6 +229,11 @@ test("several turns are shortened, a lane's stay in its list item, and a rewound
   assert.equal(generateDraft(request, turns).body, "- Claude: First part.\n\n  Two.\n\n  More.\n- Codex: Only.");
   // Without the engine's turns it is each lane's last answer, as before.
   assert.equal(generateDraft(request).body, "- Claude: Rewound.\n- Codex: Only.");
+  // Of several, each says what it did in a few words that stay in its list item; the details are in the diff. One alone says all.
+  const detailed = "The base runs.\n\nI didn't try the menu.\n- One\n- Two\n\n## Implementation details\n- **Setup:** React.";
+  const said = (lanes: typeof request.lanes) => ({ ...request, lanes: lanes.map((lane, index) => (index ? lane : { ...lane, thread: { ...lane.thread!, items: [{ kind: "agent" as const, id: "long", at: 1, text: detailed }] } })) });
+  assert.equal(generateDraft(said(request.lanes)).body, "- Claude: The base runs.\n\n  I didn't try the menu.\n  - One\n  - Two\n- Codex: Only.");
+  assert.equal(generateDraft(said(request.lanes.slice(0, 1))).body, detailed);
   // A lane whose whole change was reverted isn't in the pull request, so its work isn't described.
   request.lanes[0]!.thread!.task!.files = 0;
   assert.equal(generateDraft(request, turns).body, "Only.");

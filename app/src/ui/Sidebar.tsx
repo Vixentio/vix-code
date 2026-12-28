@@ -196,6 +196,7 @@ function FolderItem({ folder, title, cloud = false, tight = false, open, selecte
         {count > 0 && <MenuItem onClick={() => fold.set(!fold.open)}>{fold.open ? "Hide requests" : "Show requests"}</MenuItem>}
         {here && <div role="separator" className="mx-2 my-1 h-px bg-hairline" />}
         {here && <MenuItem aria-haspopup="dialog" onClick={() => store.askRemoveProject(folder.id)}>Remove Project…</MenuItem>}
+        {here && <MenuItem aria-haspopup="dialog" onClick={() => store.askRemoveProject(folder.id, true)}>Permanently Remove Project Data…</MenuItem>}
       </ContextMenu>
     )}
   </>;

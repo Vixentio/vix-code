@@ -153,6 +153,8 @@ export type LaneFeature = "sideChat" | "fork" | "pause" | "usage" | "bots" | "co
   | "planAcross"
   /** How one request is split, worked out by a read-only run on this computer (`planHereV1`). */
   | "planHere"
+  /** What the person writes while several agents work comes back with who has something to do because of it (`messageRoutesV1`). */
+  | "messageRoutes"
   /** That run reads what the conversation's agents made so far, and plans the person's next message from there (`planFollowUpsV1`). */
   | "planFollowUps"
   /** A plan has an id, takes a change and answers, and a start says it was asked for or approved (`plansV2`). */
@@ -224,6 +226,9 @@ export const projects = {
   /** The project of requests with no project: a repository Vix Code keeps in its own folder. */
   scratch: () => call<Project>("projects_scratch"),
   remove: (id: string) => call<void>("projects_remove", { id }),
+  /** Deletes everything Vix Code keeps for it (erase_project.rs); nothing in its folder. */
+  erase: (id: string) => call<void>("projects_erase", { id }),
+  removed: () => call<Project[]>("projects_removed"),
 };
 
 /** New project (new_project.rs): no call names a path. Rust opens the folder dialogs and keeps what was chosen. */
@@ -693,10 +698,13 @@ export const acrossPlan = {
  *  one answer once Claude Code has read the project, its `proposal` still to be checked (model/plan.ts). */
 export const herePlan = {
   /** `followUp`: the agents whose work is there already, in the order it's put together, and what was asked and done.
-   *  `atWork`: they work on it now, and only a question that this answers is answered. `answered`: its words were the answer. */
-  make: (plan: string, project: string, instruction: string, context: string | null, followUp?: { after?: string[]; soFar: string; atWork?: true }) =>
-    call<{ succeeded: boolean; reason?: string; proposal?: unknown; answered?: boolean; costUSD?: number }>("here_plan_make",
-      { plan, project, instruction, context, after: followUp?.after ?? null, soFar: followUp?.soFar ?? null, ...(followUp?.atWork ? { atWork: true } : {}) }),
+   *  `atWork`: they work on it now, and only a question that this answers is answered. `answered`: its words were the answer.
+   *  `agents`: who they are; then `route` says who has something to do because of the message (model/routes.ts), and
+   *  `together` that their work is tried as one app in the end. */
+  make: (plan: string, project: string, instruction: string, context: string | null, followUp?: { after?: string[]; soFar: string; atWork?: true; agents?: import("./model/routes.ts").AtWork[]; together?: boolean }) =>
+    call<{ succeeded: boolean; reason?: string; proposal?: unknown; answered?: boolean; route?: unknown; costUSD?: number }>("here_plan_make",
+      { plan, project, instruction, context, after: followUp?.after ?? null, soFar: followUp?.soFar ?? null, ...(followUp?.atWork ? { atWork: true } : {}),
+        ...(followUp?.agents ? { agents: followUp.agents, together: !!followUp.together } : {}) }),
   stop: (plan: string) => call<unknown>("here_plan_stop", { plan }),
 };
 

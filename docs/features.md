@@ -25,6 +25,8 @@ something hasn't been tried against the real service yet, this page says so.
 - **One conversation.** A request is one conversation, however many agents work on it. Its agents are a short list in it,
   each one line: what it's called, what it's doing now and the lines it changed. Click one to open it on the right: its
   own conversation, changes, files, git, activity, terminal, browser and raw output. Esc closes it.
+- **The answer first.** The conversation shows what came of your request in a few sentences. What the agents say and do on
+  the way is one line that opens, and files, decisions and what was run stand under **Implementation details**.
 - **Questions where you write.** What an agent asks shows above the message box, one at a time: what it wants to run or
   change, and why. Answer with A or D. When the agents finish, the conversation says what changed and offers **Review**, and
   **Try it** where the project has a dev server.
@@ -32,6 +34,9 @@ something hasn't been tried against the real service yet, this page says so.
   conversation. What would break the work is looked at again after it's fixed. Ask later what was found, what was fixed and
   what is still open.
 - **Questions don't stop work.** Ask how it's going, or what was found, and Vix Code answers while the agents go on.
+- **Say it once, to nobody in particular.** What you write while several agents work goes to those it concerns, each its own
+  part. Finished work is left alone unless your words are about it, and what takes everyone's work is tried once it is one
+  app. Pick one agent, or **Every agent**, in the message box to decide yourself.
 - **Race.** Run two or more agents on the same request and compare their diffs before keeping one.
 - **Goals.** A goal's tasks can go to a coordinator that starts, follows and steers their agents ([goals](goals.md)).
 - **Steering a lane.**
@@ -83,6 +88,13 @@ something hasn't been tried against the real service yet, this page says so.
   - A folder without git shows what its commit would hold before anything changes, with `.env` files, keys, packages and
     build output left out.
   - A project can go on GitHub with your own `gh` when you make it, or later from Publish.
+- **Remove Project** (a right click on the project in the sidebar, or Settings › Projects). It leaves the list, its dev
+  servers stop and its terminals close. Everything Vix Code keeps for it stays: its conversations with the changes you
+  haven't published, its variables, drafts, automations and settings. Add the same folder again and it's all back; only
+  the permissions you gave it are asked for again.
+- **Permanently Remove Project Data** deletes what Vix Code keeps for a project, one you removed before too (Settings ›
+  Projects › Removed projects). It says what goes first, and can't be undone. Neither touches the project's folder, its
+  Git history or its remote repository, nor what a team has of it, and both wait until its agents have stopped.
 - **Try in my folder.** Before you publish, put a request's changes into your own project folder and use your own dev
   server. They follow the request as its agents go on, and Take out puts your files back. Files you changed are never
   written over, and git isn't touched.

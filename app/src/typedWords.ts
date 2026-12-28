@@ -29,9 +29,9 @@ export function restoreTyped(store: Pick<Store, "get" | "editDraft" | "keepNewRe
   for (const [place, words] of Object.entries(said && typeof said === "object" ? said : {})) {
     if (typeof words === "string" && words && !comments.has(place)) comments.set(place, words);
   }
-  const { requests, drafts: now, newRequestDraft: typed } = store.get();
+  const { requests, removedRequests, drafts: now, newRequestDraft: typed } = store.get();
   for (const [id, lanes] of Object.entries(drafts && typeof drafts === "object" ? drafts : {})) {
-    const request = Object.hasOwn(requests, id) ? requests[id] : undefined;
+    const request = Object.hasOwn(requests, id) ? requests[id] : removedRequests.find((each) => each.id === id);
     for (const [thread, words] of Object.entries((lanes ?? {}) as Record<string, unknown>)) {
       if (typeof words === "string" && words && request?.lanes.some((lane) => lane.threadId === thread) && !now[id]?.[thread]) store.editDraft(id, thread, words);
     }

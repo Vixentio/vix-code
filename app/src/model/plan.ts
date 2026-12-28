@@ -61,8 +61,8 @@ export interface PlannedAgent {
 
 export type PlanProposal =
   /** `planFirst`: the person asked to see the plan before anything changes. `continues`: they want what was left unfinished to
-   *  go on, and nothing new (model/exchange.ts). */
-  | { status: "one_agent"; title: string; summary: string; readOnly: boolean; planFirst?: true; continues?: true }
+   *  go on, and nothing new (model/exchange.ts); `tries`: what they ask to have checked or tried with it. */
+  | { status: "one_agent"; title: string; summary: string; readOnly: boolean; planFirst?: true; continues?: true; tries?: string[] }
   | { status: "unclear"; title: string; question: string; choices: PlanChoice[] }
   /** `tries`: what should work across the tasks once their work is together, for a request whose parts depend on each other. */
   | { status: "planned"; title: string; summary: string; readOnly: boolean; agents: PlannedAgent[]; tries?: string[]; planFirst?: true };
@@ -340,7 +340,8 @@ export function parsePlanProposal(raw: unknown): PlanProposal {
   }
 
   if (status === "one_agent") {
-    return { status, title, summary, readOnly, ...planFirst, ...(value.continues === true ? { continues: true as const } : {}) };
+    const asked = value.continues === true ? parseTries(value.tries) : [];
+    return { status, title, summary, readOnly, ...planFirst, ...(value.continues === true ? { continues: true as const } : {}), ...(asked.length ? { tries: asked } : {}) };
   }
 
   // status === "planned"

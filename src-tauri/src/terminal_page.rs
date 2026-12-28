@@ -99,7 +99,7 @@ impl Terminals {
     }
 
     /// Every page, in the strip's order, named by its first tab. One whose project or machine isn't in Vix Code is left
-    /// out; it goes when that is removed (`forget_project`, `forget_machine`).
+    /// out: a project's are back with it (`close_project`), a machine's go when that is removed (`forget_machine`).
     pub(crate) fn pages(&self) -> Vec<PageInfo> {
         let mut pages: Vec<(Uuid, Page)> = self.book.pages.lock().unwrap().iter().map(|(&id, &page)| (id, page)).collect();
         pages.sort_by_key(|(_, page)| page.seq);
@@ -495,7 +495,7 @@ mod tests {
             f.terminals.record(lane, web, copy.to_str().unwrap()).unwrap();
             f.terminals.open(lane, None, SIZE).await.unwrap();
         }
-        // Removing the project ends its terminals and leaves the other project's.
+        // Forgetting the project ends its terminals and leaves the other project's.
         f.terminals.forget_project(web);
         assert_eq!(titles(&f), ["acme-api"]);
         assert_eq!(f.terminals.open_count(), 1);
@@ -547,10 +547,34 @@ mod tests {
             .unwrap_err();
         assert_eq!(away.reason, "folderMissing");
         assert_eq!(f.terminals.pages().len(), 3, "its tab isn't lost");
-        // Removed from Vix Code: its tabs and files go.
+        // Its data removed for good: its tabs and files go.
         f.terminals.forget_project(web);
         assert_eq!(f.terminals.pages().len(), 1);
         assert_eq!(std::fs::read_dir(&saved).unwrap().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_removed_projects_programs_end_and_its_tabs_are_back_with_it_after_a_restart() {
+        let root = scratch();
+        let saved = root.join("Terminals");
+        let projects = Default::default();
+        let f = fixture_in(&root, Some(&saved), &projects);
+        let (web, api) = (project(&f, "acme-web"), project(&f, "acme-api"));
+        let (page, _, _) = f.terminals.open_page(web, SIZE).await.unwrap();
+        f.terminals.open_page(api, SIZE).await.unwrap();
+        let gone = {
+            let mut listed = f.projects.lock().unwrap();
+            let at = listed.iter().position(|p| p.id == web).unwrap();
+            listed.remove(at)
+        };
+        f.terminals.close_project(web);
+        assert_eq!((f.terminals.open_count(), f.terminals.pages().len()), (1, 1), "only its own");
+        drop(f);
+        let f = fixture_in(&root, Some(&saved), &projects);
+        assert_eq!(f.terminals.pages().len(), 1);
+        f.projects.lock().unwrap().push(gone);
+        assert_eq!(f.terminals.pages()[0].id, page);
+        assert_eq!(f.terminals.tabs(page).unwrap()[0].state, "waiting");
     }
 
     #[tokio::test]

@@ -638,6 +638,8 @@ async function trying(words: string, task: object = { files: 0, added: 0, remove
   await team.checks(["test", "passed"]);
   assert.equal(team.finish().phase, "trying");
   assert.match(team.now().lanes.at(-1)!.brief, /\nWorks: .*\nDoesn’t work: .*\nNot tried: /);
+  // A late fee can't be seen on the day the bike goes out: that the app takes no later date is no failure.
+  assert.match(team.now().lanes.at(-1)!.brief, /\nDoesn’t work: .*only when you saw it fail\nNot tried: .*when the app was right to stop you.*days going by$/);
   const pass = team.now().lanes.at(-1)!.threadId;
   await team.turn(pass, words, task);
   const checkAgain = async () => { await team.server("running"); await team.checks(["test", "passed"]); };
@@ -649,7 +651,9 @@ test("what the final pass tried and doesn't work keeps the request from being re
   const same = await trying(words);
   assert.equal(same.finish().phase, "needsYou");
   const said = report(same.now());
-  assert.deepEqual([said.lead, said.words, said.passWords, passSays(same.now())], ["It needs you.", "This doesn’t work yet: Data is there after a reload.", true, words]);
+  assert.deepEqual([said.lead, said.words, said.passWords, passSays(same.now())], ["It needs you.", "This doesn’t work yet: Data is there after a reload. I tried one other thing, and it works. I didn’t try: Goals can be deleted.", undefined, words], "each thing is told once, and its own lines stay with what it did");
+  const short = report((await trying("Doesn’t work: Data is there after a reload")).now());
+  assert.deepEqual([short.words, short.passWords], ["This doesn’t work yet: Data is there after a reload.", true], "what it leaves out isn't passed over: its own words are there");
   assert.equal(summariseRequest(same.now()).section, "needs-you");
   assert.equal(requestProgress(same.now(), undefined, true)!.settled, false);
 
@@ -657,7 +661,7 @@ test("what the final pass tried and doesn't work keeps the request from being re
   assert.equal(changed.finish().phase, "checking", "what it changed is checked first");
   await changed.checkAgain();
   assert.equal(changed.finish().phase, "needsYou");
-  assert.equal(report(changed.now()).words, "These don’t work yet: Data is there after a reload; Goals can be deleted.");
+  assert.equal(report(changed.now()).words, "These don’t work yet:\n• Data is there after a reload\n• Goals can be deleted\nI tried one other thing, and it works.");
 
   // Try again tries again, with the pass that has the work.
   same.clear();
@@ -728,6 +732,8 @@ test("what was tried is said once it's ready: what works, what wasn't tried, and
   const single = await trying("Works: Adding a transaction updates the dashboard\nWorks: Data is there after a reload\nNot tried: Goals can be deleted.", { files: 1 });
   await single.checkAgain();
   assert.match(report(single.now()).words, /and they work\. I didn’t try: Goals can be deleted\.$/, "one thing stays in the sentence");
+  const twice = await trying("Works: Adding a transaction updates the dashboard\nWorks: Data is there after a reload\nNot tried: Moving a goal, and the actual print dialog, were not clicked through.", { files: 1 });
+  assert.match(report(twice.now()).words, /I didn’t try: Moving a goal, and the actual print dialog\.$/, "it doesn't say so twice");
   // It only says that it didn't look, so nothing is broken: a check it left out never reads as a failure.
   const left = await trying("Works: Adding a transaction updates the dashboard\nDoesn't work: The dashboard figures after a reload were not checked. I did not open the dashboard after reloading.\nWorks: Goals can be deleted", { files: 1 });
   await left.checkAgain();
@@ -766,6 +772,7 @@ test("what was tried is said once it's ready: what works, what wasn't tried, and
   assert.match(report(stopped.now()).words, /Trying the tasks together stopped before it was done\.$/);
   const long = await trying(Array.from({ length: 12 }, () => `Doesn’t work: ${"x".repeat(500)}`).join("\n"));
   assert.ok(long.finish().why!.length < 1_700);
+  assert.ok(report(long.now()).words.includes(`\n• ${"X" + "x".repeat(499)}\n`), "what doesn't work is told in full");
 });
 
 test("Always Ask runs nothing by itself, and says so; Try it does", async () => {
